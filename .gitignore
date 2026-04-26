@@ -14,3 +14,19 @@ prisma/*.db
 *.sqlite
 *.csv
 *.pdf
+
+# Local secrets and financial data
+.env
+.env.*
+!.env.template
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.pdf
+*.xml
+*.mt940
+*.sta
+data/
+uploads/
+backups/
