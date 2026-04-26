@@ -1,0 +1,49 @@
+services:
+  expenze:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATABASE_URL=file:./data/banking.db
+      - BETTER_AUTH_SECRET
+      - BETTER_AUTH_URL
+      - BETTER_AUTH_TRUSTED_ORIGINS
+      - AI_BASE_URL
+      - AI_API_KEY
+      - AI_MODEL
+      - SMTP_HOST
+      - SMTP_PORT
+      - SMTP_USER
+      - SMTP_PASS
+      - SMTP_FROM
+    expose:
+      - "3000"
+    volumes:
+      - /srv/expenze/data:/app/data
+    networks:
+      - expenze-internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - expenze
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      - expenze-internal
+
+networks:
+  expenze-internal:
+
+volumes:
+  caddy-data:
+  caddy-config:
