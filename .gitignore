@@ -11,3 +11,6 @@ data
 .env
 .inputs
 prisma/*.db
+*.sqlite
+*.csv
+*.pdf
