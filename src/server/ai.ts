@@ -1,5 +1,6 @@
 import { prisma } from './prisma.js';
 import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
+import { getLocalAiConfig } from './localAiConfig.js';
 import type { BankTemplateConfig } from './parsers/types.js';
 
 export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
@@ -193,19 +194,30 @@ export interface BatchSuggestion {
   count: number;
 }
 
-async function callWithRetry(apiKey: string, model: string, prompt: string, zdr: boolean, retries = 3): Promise<any> {
+const LOCAL_AI_CONFIG_ERROR = 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.';
+
+function requireLocalAiConfig() {
+  const config = getLocalAiConfig();
+  if (!config) {
+    throw new Error(LOCAL_AI_CONFIG_ERROR);
+  }
+  return config;
+}
+
+async function callWithRetry(prompt: string, temperature = 0.3, retries = 3): Promise<any> {
+  const config = requireLocalAiConfig();
+
   for (let attempt = 0; attempt < retries; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
+        'Authorization': `Bearer ${config.apiKey}`,
       },
       body: JSON.stringify({
-        model,
+        model: config.model,
         messages: [{ role: 'user', content: prompt }],
-        temperature: 0.3,
-        ...(zdr ? { provider: { zdr: true } } : {}),
+        temperature,
       }),
     });
 
@@ -216,25 +228,24 @@ async function callWithRetry(apiKey: string, model: string, prompt: string, zdr:
     }
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`OpenRouter error: ${res.status} ${text}`);
+      throw new Error(`Lokale KI-Anfrage fehlgeschlagen: ${res.status}`);
     }
 
     const data: any = await res.json();
     const content = data.choices?.[0]?.message?.content || '';
     if (!content) {
-      console.error('[AI] Empty response from model. Full response:', JSON.stringify(data, null, 2));
+      console.error('[AI] Empty response from local AI model.');
       throw new Error('AI returned empty response');
     }
     const jsonMatch = content.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
-      console.error('[AI] No JSON found in response:', content.substring(0, 500));
+      console.error('[AI] Local AI response did not contain JSON.');
       throw new Error('AI returned invalid response format');
     }
     try {
       return JSON.parse(jsonMatch[0]);
     } catch (parseErr) {
-      console.error('[AI] JSON parse failed:', jsonMatch[0].substring(0, 500));
+      console.error('[AI] Local AI returned malformed JSON.');
       throw new Error('AI returned malformed JSON');
     }
   }
@@ -244,26 +255,19 @@ async function callWithRetry(apiKey: string, model: string, prompt: string, zdr:
 // ── Plain text AI call (for PDF conversion etc.) ────────────────────
 
 export async function callAiForText(prompt: string, userId: string): Promise<string> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('OPENROUTER_API_KEY nicht konfiguriert. PDF-Import benötigt KI-Analyse.');
-  }
-
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
+  const config = requireLocalAiConfig();
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
+        'Authorization': `Bearer ${config.apiKey}`,
       },
       body: JSON.stringify({
-        model,
+        model: config.model,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.1,
-        ...(zdr ? { provider: { zdr: true } } : {}),
       }),
     });
 
@@ -274,8 +278,7 @@ export async function callAiForText(prompt: string, userId: string): Promise<str
     }
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`KI-Analyse fehlgeschlagen: ${res.status} ${text}`);
+      throw new Error(`KI-Analyse fehlgeschlagen: ${res.status}`);
     }
 
     const data: any = await res.json();
@@ -337,17 +340,11 @@ export async function categorizeGroups(
   existingCategories: string[],
   userId: string,
 ): Promise<BatchSuggestion[]> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
+  requireLocalAiConfig();
 
   try {
     const prompt = buildMultiGroupPrompt(groups, existingCategories);
-    const parsed = await callWithRetry(apiKey, model, prompt, zdr);
+    const parsed = await callWithRetry(prompt);
 
     const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
 
@@ -446,15 +443,8 @@ ${csvSample}`;
 }
 
 export async function generateTemplateConfig(csvSample: string, userId: string): Promise<BankTemplateConfig> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
   const prompt = buildTemplatePrompt(csvSample);
-  const parsed = await callWithRetry(apiKey, model, prompt, zdr);
+  const parsed = await callWithRetry(prompt);
 
   // Validate required fields
   if (!parsed.detection?.headerStartsWith) {
@@ -485,14 +475,6 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
 }
 
 export async function suggestCategoryPattern(context: SuggestContext, userId: string): Promise<SuggestResult> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
-
   const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
 
 Transaktion:
@@ -512,7 +494,7 @@ Antworte NUR mit einem JSON-Objekt (keine Markdown-Formatierung):
 
 Bevorzuge einfache, robuste Muster. Verwende "keyword" wenn ein einfaches Stichwort ausreicht. Verwende "regex" nur wenn mehrere Varianten abgedeckt werden müssen.`;
 
-  const parsed = await callWithRetry(apiKey, model, prompt, zdr);
+  const parsed = await callWithRetry(prompt);
   return {
     pattern: parsed.pattern || context.counterparty,
     match_type: parsed.match_type === 'keyword' ? 'keyword' : 'regex',
