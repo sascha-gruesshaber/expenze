@@ -178,7 +178,13 @@ async function resolveAccountInMemory(
     }
   }
 
-  // 5. Auto-create
+  // 5. Fallback for CSV templates that do not expose account identifiers.
+  if (!hasIban && !hasAccNum) {
+    const existing = accounts.find(a => !a.iban && !a.account_number && a.bank === tx.bank_name);
+    if (existing) return existing.id;
+  }
+
+  // 6. Auto-create
   const name = tx.bank_name === 'C24' ? 'C24 Smartkonto' : `${tx.bank_name} Girokonto`;
   const account = await prisma.bankAccount.create({
     data: {
@@ -243,15 +249,13 @@ export function processImportInBackground(
         }
 
         // Resolve account
-        const accountKey = tx.iban || tx.account_number || '';
+        const accountKey = tx.iban || tx.account_number || `bank:${tx.bank_name}`;
         let accountId: number | null = null;
-        if (accountKey) {
-          if (accountCache.has(accountKey)) {
-            accountId = accountCache.get(accountKey)!;
-          } else {
-            accountId = await resolveAccountInMemory(tx, userId, accounts);
-            accountCache.set(accountKey, accountId);
-          }
+        if (accountCache.has(accountKey)) {
+          accountId = accountCache.get(accountKey)!;
+        } else {
+          accountId = await resolveAccountInMemory(tx, userId, accounts);
+          accountCache.set(accountKey, accountId);
         }
 
         const category = categorizeWithRules(tx.description || '', tx.counterparty || '', dbRules);

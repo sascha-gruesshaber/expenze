@@ -101,6 +101,68 @@ describe('GET /api/import/:id/status', () => {
     const txRes = await api().get('/api/transactions');
     expect(txRes.body.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('keeps template imports without account columns visible in dashboard and import details', async () => {
+    const { prisma } = await import('../prisma.js');
+    await prisma.bankTemplate.create({
+      data: {
+        id: 'test-no-account-template',
+        name: 'DKB Test Template',
+        config: JSON.stringify({
+          detection: { headerStartsWith: 'Datum;Partner;Text;Betrag' },
+          csv: { delimiter: ';', minColumnsPerRow: 4 },
+          columns: {
+            bu_date: { column: 'Datum' },
+            counterparty: { column: 'Partner' },
+            purpose: { column: 'Text' },
+            amount: { column: 'Betrag' },
+            currency: { column: '', defaultValue: 'EUR' },
+          },
+          descriptionTemplate: '{counterparty} {purpose}',
+          hashFields: ['bu_date', 'amount', 'direction', 'counterparty', 'purpose'],
+        }),
+        is_builtin: false,
+        enabled: true,
+        userId: 'test-user-id',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    });
+    invalidateTemplateCache();
+
+    const csv = [
+      'Datum;Partner;Text;Betrag',
+      '15.01.2025;REWE;Einkauf;-42,50',
+    ].join('\n');
+
+    const importRes = await api()
+      .post('/api/import')
+      .attach('files', Buffer.from(csv), 'dkb-no-account.csv');
+
+    const result = importRes.body.results[0];
+    expect(result.importId).toBeTruthy();
+
+    let status: any;
+    for (let i = 0; i < 30; i++) {
+      const statusRes = await api().get(`/api/import/${result.importId}/status`);
+      expect(statusRes.status).toBe(200);
+      status = statusRes.body;
+      if (status.status === 'done' || status.status === 'error') break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+
+    expect(status.status).toBe('done');
+    expect(status.imported).toBe(1);
+
+    const summaryRes = await api().get('/api/analysis/summary');
+    expect(summaryRes.body.stats.total_transactions).toBe(1);
+    expect(summaryRes.body.imports).toHaveLength(1);
+
+    const detailRes = await api().get(`/api/imports/${summaryRes.body.imports[0].id}/transactions`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.transactions).toHaveLength(1);
+    expect(detailRes.body.transactions[0].bank_name).toBe('DKB Test Template');
+  });
 });
 
 describe('DELETE /api/imports/:id', () => {

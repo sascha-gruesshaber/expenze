@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
-import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, PiggyBank, Archive, ArrowLeftRight, Tag } from 'lucide-react';
-import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview } from '../../api/hooks';
+import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, PiggyBank, Archive, ArrowLeftRight, Tag, Search } from 'lucide-react';
+import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview, type CategoryRule } from '../../api/hooks';
 import { fmt } from '../../lib/format';
 import { useToast } from '../layout/Toast';
 import { RuleList } from './RuleList';
@@ -90,6 +90,8 @@ export function CategoryOverviewTable({ filters }: Props) {
 
   return (
     <div className="space-y-1">
+      <RuleTestHelper rules={rules} />
+
       {/* Header — desktop only */}
       <div className="hidden md:grid grid-cols-[1fr_80px_100px_100px_60px_80px] gap-2 px-4 py-2 text-[11px] uppercase tracking-wider text-text-3 font-semibold">
         <div>Kategorie</div>
@@ -239,6 +241,85 @@ export function CategoryOverviewTable({ filters }: Props) {
 }
 
 /* ─── Sub-components ─────────────────────────────────────────────────── */
+
+function findMatchingRule(rules: CategoryRule[], description: string, counterparty: string) {
+  const sorted = [...rules].sort((a, b) => a.priority - b.priority);
+
+  for (const rule of sorted) {
+    const textToMatch =
+      rule.match_field === 'counterparty' ? counterparty :
+      rule.match_field === 'both' ? `${description} ${counterparty}` :
+      description;
+
+    if (rule.match_type === 'keyword') {
+      if (textToMatch.toLowerCase().includes(rule.pattern.toLowerCase())) {
+        return rule;
+      }
+      continue;
+    }
+
+    try {
+      if (new RegExp(rule.pattern, 'i').test(textToMatch)) {
+        return rule;
+      }
+    } catch {
+      // Invalid regexes are ignored here, matching the server behavior.
+    }
+  }
+
+  return null;
+}
+
+function RuleTestHelper({ rules }: { rules: CategoryRule[] }) {
+  const [description, setDescription] = useState('');
+  const [counterparty, setCounterparty] = useState('');
+  const hasInput = description.trim() || counterparty.trim();
+  const match = hasInput ? findMatchingRule(rules, description, counterparty) : null;
+  const inputClass = 'w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-none focus:border-accent';
+
+  return (
+    <div className="mb-4 rounded-xl border border-border bg-surface px-4 py-3">
+      <div className="flex items-start gap-3">
+        <Search size={16} className="mt-0.5 text-accent shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-semibold text-text">Regeln sicher testen</div>
+          <p className="mt-1 text-[12px] text-text-3">
+            Gib Beispieltext manuell ein. Es werden keine echten Buchungen gelesen. Spezifische Regeln sollten über breiten Regeln stehen: Wenn „miete + internet“ Miete sein soll, muss „miete“ vor „internet“ greifen. Nutze besser Anbieternamen wie „Telekom“ oder „Vodafone“ statt sehr breite Wörter wie „internet“.
+          </p>
+
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className={inputClass}
+              placeholder="Beispiel-Beschreibung, z.B. miete + internet"
+            />
+            <input
+              value={counterparty}
+              onChange={(e) => setCounterparty(e.target.value)}
+              className={inputClass}
+              placeholder="Optionaler Empfänger"
+            />
+          </div>
+
+          {hasInput && (
+            <div className="mt-3 rounded-lg bg-surface-2/70 px-3 py-2 text-[12px] text-text-2">
+              {match ? (
+                <>
+                  Erste passende Regel: <span className="font-semibold text-text">{match.category}</span>
+                  <span className="text-text-3"> · Priorität {match.priority} · {match.match_type === 'regex' ? 'Regex' : 'Stichwort'} · </span>
+                  <code className="font-mono text-text break-all">{match.pattern}</code>
+                </>
+              ) : (
+                <span>Keine Regel passt. Beim Import würde „Sonstiges“ verwendet.</span>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue, submitRename, setRenamingId }: {
   cat: CategoryOverview;

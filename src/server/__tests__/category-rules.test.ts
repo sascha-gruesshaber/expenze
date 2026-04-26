@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedRule, seedCategory, seedAccount, seedTransaction } from './helpers.js';
+import { categorizeWithRules } from '../parsers/types.js';
 
 beforeAll(async () => { await createTestApp(); });
 beforeEach(async () => { await cleanDatabase(); });
@@ -79,5 +80,16 @@ describe('DELETE /api/category-rules/:id', () => {
 
     const listRes = await api().get('/api/category-rules');
     expect(listRes.body).toHaveLength(0);
+  });
+});
+
+describe('categorizeWithRules priority', () => {
+  it('uses the lowest priority matching rule first', () => {
+    const category = categorizeWithRules('miete + internet', '', [
+      { id: 1, category: 'Telefon & Internet', pattern: 'internet', match_field: 'description', match_type: 'keyword', priority: 100 },
+      { id: 2, category: 'Wohnen & Miete', pattern: 'miete', match_field: 'description', match_type: 'keyword', priority: 10 },
+    ]);
+
+    expect(category).toBe('Wohnen & Miete');
   });
 });
