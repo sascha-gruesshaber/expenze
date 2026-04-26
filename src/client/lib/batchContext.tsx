@@ -30,13 +30,17 @@ export interface BatchFilters {
   account?: string;
 }
 
+export interface BatchAiOptions {
+  disableThinking?: boolean;
+}
+
 interface BatchContextValue {
   progress: BatchState;
   step: Step;
   rowStates: Map<string, RowState>;
   dialogMode: DialogMode;
 
-  start: (filters?: BatchFilters, promptTemplate?: string) => void;
+  start: (filters?: BatchFilters, promptTemplate?: string, aiOptions?: BatchAiOptions) => void;
   stop: () => void;
   reset: () => void;
   openDialog: () => void;
@@ -105,7 +109,7 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
     }
   }, [progress.status, step, progress.suggestions.length]);
 
-  const start = useCallback(async (filters?: BatchFilters, promptTemplate?: string) => {
+  const start = useCallback(async (filters?: BatchFilters, promptTemplate?: string, aiOptions?: BatchAiOptions) => {
     abortRef.current?.abort();
     const abort = new AbortController();
     abortRef.current = abort;
@@ -161,6 +165,9 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
             groups: chunk,
             existing_categories,
             prompt_template: promptTemplate,
+            ai_options: {
+              disable_thinking: aiOptions?.disableThinking === true,
+            },
           });
           if (abort.signal.aborted) return;
           completedSoFar += chunk.length;

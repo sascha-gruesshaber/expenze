@@ -1443,8 +1443,11 @@ router.post('/ai/batch-categorize', async (req: Request, res: Response) => {
       groups: CounterpartyGroup[];
       existing_categories: string[];
       prompt_template?: string;
+      ai_options?: { disable_thinking?: boolean };
     };
-    const suggestions = await categorizeGroups(groups, existing_categories, userId, req.body?.prompt_template);
+    const suggestions = await categorizeGroups(groups, existing_categories, userId, req.body?.prompt_template, {
+      disableThinking: req.body?.ai_options?.disable_thinking === true,
+    });
     res.json(suggestions);
   } catch (err: any) {
     console.error('Batch categorize error:', err.message || err);

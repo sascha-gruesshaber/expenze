@@ -20,6 +20,7 @@ const confidenceMeta: Record<string, { label: string; color: string; icon: typeo
 };
 
 const PROMPT_STORAGE_KEY = 'expenze.batchCategorizationPrompt.v4';
+const DISABLE_THINKING_STORAGE_KEY = 'expenze.batchCategorization.disableThinking';
 const DEFAULT_BATCH_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
 
 Vorhandene Kategorien (bevorzuge diese wenn passend):
@@ -54,6 +55,10 @@ export function BatchCategorizationDialog() {
     if (typeof window === 'undefined') return DEFAULT_BATCH_PROMPT;
     return window.localStorage.getItem(PROMPT_STORAGE_KEY) || DEFAULT_BATCH_PROMPT;
   });
+  const [disableThinking, setDisableThinking] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(DISABLE_THINKING_STORAGE_KEY) === 'true';
+  });
   const panelRef = useRef<HTMLDivElement>(null);
 
   const { filters } = useFilters();
@@ -73,6 +78,10 @@ export function BatchCategorizationDialog() {
   useEffect(() => {
     window.localStorage.setItem(PROMPT_STORAGE_KEY, promptTemplate);
   }, [promptTemplate]);
+
+  useEffect(() => {
+    window.localStorage.setItem(DISABLE_THINKING_STORAGE_KEY, String(disableThinking));
+  }, [disableThinking]);
 
   // Dirty when AI analysis has produced results the user might lose
   const isDirty = step > 1 || suggestions.length > 0;
@@ -270,6 +279,16 @@ export function BatchCategorizationDialog() {
                     Zurücksetzen
                   </button>
                 </div>
+                <label className="mt-3 flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-surface border border-border cursor-pointer">
+                  <span className="text-[12px] text-text-2">Thinking für diese KI-Kategorisierung ausschalten</span>
+                  <input
+                    type="checkbox"
+                    checked={disableThinking}
+                    onChange={(e) => setDisableThinking(e.target.checked)}
+                    disabled={isLoading}
+                    className="accent-accent"
+                  />
+                </label>
               </div>
             )}
           </div>
@@ -298,7 +317,7 @@ export function BatchCategorizationDialog() {
                     Die KI analysiert alle &quot;Sonstiges&quot;-Transaktionen gruppiert nach Empfänger und schlägt passende Kategorien vor.
                   </p>
                   <button
-                    onClick={() => start(filters, promptTemplate)}
+                    onClick={() => start(filters, promptTemplate, { disableThinking })}
                     className="px-6 py-2.5 text-[13px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90 transition-colors inline-flex items-center gap-2"
                   >
                     <Sparkles size={14} />
@@ -400,7 +419,7 @@ export function BatchCategorizationDialog() {
                             Verwerfen
                           </button>
                           <button
-                            onClick={() => start(filters, promptTemplate)}
+                            onClick={() => start(filters, promptTemplate, { disableThinking })}
                             className="px-4 py-2 text-[13px] text-accent hover:text-accent/80 rounded-lg hover:bg-accent/10 transition-colors inline-flex items-center gap-2"
                           >
                             <Sparkles size={13} />

@@ -42,6 +42,10 @@ export interface BatchSuggestion {
 
 const LOCAL_AI_CONFIG_ERROR = 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.';
 
+export interface BatchCategorizationOptions {
+  disableThinking?: boolean;
+}
+
 export const DEFAULT_BATCH_CATEGORIZATION_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
 
 Vorhandene Kategorien (bevorzuge diese wenn passend):
@@ -70,21 +74,35 @@ function requireLocalAiConfig() {
   return config;
 }
 
-async function callWithRetry(prompt: string, temperature = 0.3, retries = 3): Promise<any> {
+async function callWithRetry(
+  prompt: string,
+  temperature = 0.3,
+  retries = 3,
+  options?: BatchCategorizationOptions,
+): Promise<any> {
   const config = requireLocalAiConfig();
 
   for (let attempt = 0; attempt < retries; attempt++) {
+    const body: any = {
+      model: config.model,
+      messages: [{ role: 'user', content: prompt }],
+      temperature,
+    };
+
+    if (options?.disableThinking) {
+      body.chat_template_kwargs = {
+        enable_thinking: false,
+        preserve_thinking: false,
+      };
+    }
+
     const res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${config.apiKey}`,
       },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [{ role: 'user', content: prompt }],
-        temperature,
-      }),
+      body: JSON.stringify(body),
     });
 
     if (res.status === 429 && attempt < retries - 1) {
@@ -294,11 +312,12 @@ export async function categorizeGroups(
   existingCategories: string[],
   _userId?: string,
   promptTemplate?: string,
+  options?: BatchCategorizationOptions,
 ): Promise<BatchSuggestion[]> {
   requireLocalAiConfig();
 
   const prompt = buildMultiGroupPrompt(groups, existingCategories, promptTemplate);
-  const parsed = await callWithRetry(prompt);
+  const parsed = await callWithRetry(prompt, 0.3, 3, options);
 
   const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
   const aiResults = Array.isArray(parsed)
