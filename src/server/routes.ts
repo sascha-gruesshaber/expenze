@@ -6,11 +6,12 @@ import { Prisma } from '../generated/prisma/client.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, categorizeGroups, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, getModelForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, type CounterpartyGroup } from './ai.js';
+import { suggestCategoryPattern, categorizeGroups, type CounterpartyGroup } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
 import { createJob, getJob, processImportInBackground, createPreview, getPreview, deletePreview } from './importManager.js';
+import { getPublicLocalAiStatus } from './localAiConfig.js';
 
 const router = Router();
 
@@ -1331,12 +1332,12 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
 
     let explanation = 'KI-Vorschlag fehlgeschlagen – Fallback auf einfaches Stichwort.';
     const msg = err.message || '';
-    if (msg.includes('API-Key')) {
-      explanation = 'Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.';
+    if (msg.includes('API-Key') || msg.includes('nicht konfiguriert')) {
+      explanation = 'Lokale KI ist nicht vollständig konfiguriert. Bitte lokale KI-URL, Zugangsdaten und Modell serverseitig setzen.';
     } else if (msg.includes('403') || msg.includes('limit')) {
-      explanation = 'OpenRouter API-Limit erreicht. Bitte Limit unter openrouter.ai/settings/keys erhöhen.';
+      explanation = 'Lokale KI hat die Anfrage abgelehnt oder ein Limit gemeldet. Bitte die lokale KI-Konfiguration prüfen.';
     } else if (msg.includes('401')) {
-      explanation = 'OpenRouter API-Key ungültig. Bitte unter openrouter.ai/settings/keys prüfen.';
+      explanation = 'Lokale KI hat die Anmeldung abgelehnt. Bitte die serverseitigen KI-Zugangsdaten prüfen.';
     }
 
     res.json({
@@ -1505,48 +1506,33 @@ router.post('/ai/batch-apply', async (req: Request, res: Response) => {
 });
 
 
-// ── OpenRouter API Key (user-scoped) ─────────────────────────────────
+// ── Legacy browser-managed API key routes ────────────────────────────
 
-router.get('/settings/api-key', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const apiKey = await getApiKeyForUser(userId);
-    // Return masked key for display (show last 4 chars)
-    const masked = apiKey ? '•'.repeat(Math.max(0, apiKey.length - 4)) + apiKey.slice(-4) : '';
-    res.json({ hasKey: !!apiKey, maskedKey: masked });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/settings/api-key', async (_req: Request, res: Response) => {
+  res.json({ hasKey: false, maskedKey: '' });
 });
 
-router.put('/settings/api-key', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { apiKey } = req.body;
-    if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim().startsWith('sk-')) {
-      return res.status(400).json({ error: 'Ungültiger API-Key. OpenRouter Keys beginnen mit "sk-".' });
-    }
-    await upsertSetting('openrouter_api_key', apiKey.trim(), userId);
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.put('/settings/api-key', async (_req: Request, res: Response) => {
+  res.status(410).json({
+    error: 'Browserseitige KI-Zugangsdatenverwaltung wurde entfernt. KI wird serverseitig lokal konfiguriert.',
+  });
 });
 
-router.delete('/settings/api-key', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const existing = await prisma.setting.findFirst({ where: { key: 'openrouter_api_key', userId } });
-    if (existing) {
-      await prisma.setting.delete({ where: { id: existing.id } });
-    }
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.delete('/settings/api-key', async (_req: Request, res: Response) => {
+  res.status(410).json({
+    error: 'Browserseitige KI-Zugangsdatenverwaltung wurde entfernt. KI wird serverseitig lokal konfiguriert.',
+  });
 });
 
 // ── AI Import Consent Setting ────────────────────────────────────────
+
+router.get('/settings/ai-status', async (_req: Request, res: Response) => {
+  try {
+    res.json(getPublicLocalAiStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 router.get('/settings/ai-import', async (req: Request, res: Response) => {
   try {
@@ -1569,90 +1555,44 @@ router.put('/settings/ai-import', async (req: Request, res: Response) => {
   }
 });
 
-// ── AI Model Settings (user-scoped) ─────────────────────────────────
+// ── Local AI model status compatibility ─────────────────────────────
 
-router.get('/settings/ai-model', async (req: Request, res: Response) => {
+router.get('/settings/ai-model', async (_req: Request, res: Response) => {
   try {
-    const userId = getUserId(req);
-    const apiKey = await getApiKeyForUser(userId);
-    const [currentModel, customModels, zdrIds, availableIds] = await Promise.all([
-      getModelForUser(userId),
-      prisma.setting.findFirst({ where: { key: 'custom_models', userId } }),
-      fetchZdrModelIds().catch(() => new Set<string>()),
-      fetchAvailableModelIds(apiKey),
-    ]);
-    const custom: string[] = customModels?.value ? JSON.parse(customModels.value) : [];
+    const status = getPublicLocalAiStatus();
     res.json({
-      current: currentModel,
-      presets: PRESET_MODELS,
-      freeModel: FREE_MODEL,
-      custom,
-      hasApiKey: availableIds.size > 0,
-      zdrModelIds: [...zdrIds],
-      availableModelIds: [...availableIds],
+      configured: status.configured,
+      provider: status.provider,
+      current: status.model,
+      model: status.model,
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-router.patch('/settings/ai-model', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { model } = req.body;
-    if (!model || typeof model !== 'string') {
-      return res.status(400).json({ error: 'Model ID erforderlich' });
-    }
-    await upsertSetting('ai_model', model.trim(), userId);
-    res.json({ success: true, model: model.trim() });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.patch('/settings/ai-model', async (_req: Request, res: Response) => {
+  res.status(410).json({
+    error: 'Modellauswahl im Browser wurde entfernt. Das Modell wird serverseitig über AI_MODEL konfiguriert.',
+  });
 });
 
-router.get('/settings/ai-model/browse', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const apiKey = await getApiKeyForUser(userId);
-    const result = await fetchAllModels(apiKey);
-    res.json(result);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.get('/settings/ai-model/browse', async (_req: Request, res: Response) => {
+  res.status(410).json({
+    error: 'Modell-Browser wurde entfernt. Lokale KI wird serverseitig konfiguriert.',
+  });
 });
 
-router.post('/settings/ai-model/custom', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { model } = req.body;
-    if (!model || typeof model !== 'string' || !model.includes('/')) {
-      return res.status(400).json({ error: 'Model ID im Format "provider/model-name" erforderlich' });
-    }
-    const existing = await prisma.setting.findFirst({ where: { key: 'custom_models', userId } });
-    const custom: string[] = existing?.value ? JSON.parse(existing.value) : [];
-    const trimmed = model.trim();
-    if (!custom.includes(trimmed)) {
-      custom.push(trimmed);
-      await upsertSetting('custom_models', JSON.stringify(custom), userId);
-    }
-    res.json({ success: true, custom });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.post('/settings/ai-model/custom', async (_req: Request, res: Response) => {
+  res.status(410).json({
+    error: 'Benutzerdefinierte Browser-Modelle wurden entfernt. Das Modell wird serverseitig über AI_MODEL konfiguriert.',
+  });
 });
 
-router.delete('/settings/ai-model/custom', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { model } = req.body;
-    const existing = await prisma.setting.findFirst({ where: { key: 'custom_models', userId } });
-    const custom: string[] = existing?.value ? JSON.parse(existing.value) : [];
-    const filtered = custom.filter(m => m !== model);
-    await upsertSetting('custom_models', JSON.stringify(filtered), userId);
-    res.json({ success: true, custom: filtered });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
+router.delete('/settings/ai-model/custom', async (_req: Request, res: Response) => {
+  res.status(410).json({
+    error: 'Benutzerdefinierte Browser-Modelle wurden entfernt. Das Modell wird serverseitig über AI_MODEL konfiguriert.',
+  });
 });
 
 // ── Analysis: Flow (Sankey) ─────────────────────────────────────────

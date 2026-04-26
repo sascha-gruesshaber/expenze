@@ -1,44 +1,18 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, apiPost, apiPatch, apiDelete } from './client';
 
-// ── OpenRouter API Key ───────────────────────────────────────────────
+// ── Local AI status ─────────────────────────────────────────────────
 
-export interface ApiKeyStatus {
-  hasKey: boolean;
-  maskedKey: string;
+export interface LocalAiStatus {
+  configured: boolean;
+  provider: 'local';
+  model: string | null;
 }
 
-export function useApiKey() {
-  return useQuery<ApiKeyStatus>({
-    queryKey: ['apiKey'],
-    queryFn: () => apiFetch('/settings/api-key'),
-  });
-}
-
-export function useSaveApiKey() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (apiKey: string) =>
-      apiFetch<{ success: boolean }>('/settings/api-key', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['apiKey'] });
-      qc.invalidateQueries({ queryKey: ['aiModel'] });
-    },
-  });
-}
-
-export function useDeleteApiKey() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiDelete<{ success: boolean }>('/settings/api-key'),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['apiKey'] });
-      qc.invalidateQueries({ queryKey: ['aiModel'] });
-    },
+export function useLocalAiStatus() {
+  return useQuery<LocalAiStatus>({
+    queryKey: ['localAiStatus'],
+    queryFn: () => apiFetch('/settings/ai-status'),
   });
 }
 
@@ -61,81 +35,6 @@ export function useSaveAiImportSetting() {
         body: JSON.stringify({ allowed }),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['aiImportSetting'] }),
-  });
-}
-
-// ── AI Model Settings ───────────────────────────────────────────────
-
-export interface AiModelSettings {
-  current: string;
-  presets: { id: string; label: string }[];
-  freeModel: { id: string; label: string };
-  custom: string[];
-  hasApiKey: boolean;
-  zdrModelIds: string[];
-  availableModelIds: string[];
-}
-
-export function useAiModel() {
-  return useQuery<AiModelSettings>({
-    queryKey: ['aiModel'],
-    queryFn: () => apiFetch('/settings/ai-model'),
-  });
-}
-
-export function useSetAiModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (model: string) =>
-      apiPatch<{ success: boolean }>('/settings/ai-model', { model }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
-  });
-}
-
-export function useAddCustomModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (model: string) =>
-      apiPost<{ success: boolean }>('/settings/ai-model/custom', { model }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
-  });
-}
-
-export function useRemoveCustomModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (model: string) =>
-      apiFetch<{ success: boolean }>('/settings/ai-model/custom', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model }),
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
-  });
-}
-
-export interface BrowseModel {
-  id: string;
-  name: string;
-  isFree: boolean;
-  promptPrice: number;
-  completionPrice: number;
-  contextLength: number;
-  provider: string;
-  supportsZdr: boolean;
-}
-
-export interface BrowseModelsResponse {
-  models: BrowseModel[];
-  providers: string[];
-}
-
-export function useModelBrowser(enabled: boolean) {
-  return useQuery<BrowseModelsResponse>({
-    queryKey: ['modelBrowser'],
-    queryFn: () => apiFetch('/settings/ai-model/browse'),
-    enabled,
-    staleTime: 60 * 60 * 1000,
   });
 }
 

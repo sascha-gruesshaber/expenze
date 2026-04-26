@@ -317,9 +317,9 @@ function AiConsentPanel({
         <Brain size={18} className="text-exp-amber flex-shrink-0 mt-0.5" />
         <div className="text-[12px] text-text-2 leading-relaxed">
           {isPdf ? (
-            <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Transaktionen zu extrahieren.</>
+            <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an die lokal konfigurierte KI-API gesendet, um die Transaktionen zu extrahieren.</>
           ) : (
-            <>Für diese CSV-Datei wurde kein passendes Template gefunden. Zur automatischen Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an einen KI-Dienst (OpenRouter) gesendet.</>
+            <>Für diese CSV-Datei wurde kein passendes Template gefunden. Zur automatischen Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an die lokal konfigurierte KI-API gesendet.</>
           )}
         </div>
       </div>
