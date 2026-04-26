@@ -1,90 +1,6 @@
-import { prisma } from './prisma.js';
 import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
 import { getLocalAiConfig } from './localAiConfig.js';
 import type { BankTemplateConfig } from './parsers/types.js';
-
-export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-export const DEFAULT_MODEL = 'google/gemini-3.1-flash-lite-preview';
-
-export const PRESET_MODELS = [
-  { id: 'google/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'qwen/qwen3.5-flash-02-23', label: 'Qwen 3.5 Flash' },
-  { id: 'anthropic/claude-sonnet-4.6', label: 'Claude Sonnet 4.6' },
-  { id: 'deepseek/deepseek-v3.2', label: 'DeepSeek V3.2' },
-  { id: 'moonshotai/kimi-k2.5', label: 'Kimi K2.5' },
-  { id: 'x-ai/grok-4.1-fast', label: 'Grok 4.1 Fast' },
-];
-
-export const FREE_MODEL = { id: 'openrouter/free', label: 'Kostenlos (Auto-Router)' };
-
-// ── Per-user API key ─────────────────────────────────────────────────
-
-export async function getApiKeyForUser(userId: string): Promise<string | null> {
-  const setting = await prisma.setting.findFirst({ where: { key: 'openrouter_api_key', userId } });
-  return setting?.value || null;
-}
-
-export async function hasApiKeyForUser(userId: string): Promise<boolean> {
-  const key = await getApiKeyForUser(userId);
-  return !!key;
-}
-
-// ── Local model status compatibility ────────────────────────────────
-
-export interface BrowseModel {
-  id: string;
-  name: string;
-  isFree: boolean;
-  promptPrice: number;    // $/M tokens
-  completionPrice: number;
-  contextLength: number;
-  provider: string;       // extracted from id (before "/")
-  supportsZdr: boolean;
-}
-
-export async function fetchZdrModelIds(): Promise<Set<string>> {
-  return new Set();
-}
-
-async function isZdrSupported(model: string): Promise<boolean> {
-  return false;
-}
-
-export async function fetchAvailableModelIds(apiKey: string | null): Promise<Set<string>> {
-  const config = getLocalAiConfig();
-  return config ? new Set([config.model]) : new Set();
-}
-
-export async function fetchAllModels(apiKey: string | null): Promise<{ models: BrowseModel[]; providers: string[] }> {
-  const config = getLocalAiConfig();
-  if (!config) {
-    return { models: [], providers: [] };
-  }
-
-  return {
-    models: [{
-      id: config.model,
-      name: config.model,
-      isFree: true,
-      promptPrice: 0,
-      completionPrice: 0,
-      contextLength: 0,
-      provider: 'local',
-      supportsZdr: false,
-    }],
-    providers: ['local'],
-  };
-}
-
-export async function getModelForUser(userId: string): Promise<string> {
-  const config = getLocalAiConfig();
-  if (config) {
-    return config.model;
-  }
-
-  const setting = await prisma.setting.findFirst({ where: { key: 'ai_model', userId } });
-  return setting?.value || DEFAULT_MODEL;
-}
 
 interface SuggestContext {
   counterparty: string;
@@ -180,7 +96,7 @@ async function callWithRetry(prompt: string, temperature = 0.3, retries = 3): Pr
 
 // ── Plain text AI call (for PDF conversion etc.) ────────────────────
 
-export async function callAiForText(prompt: string, userId: string): Promise<string> {
+export async function callAiForText(prompt: string, _userId?: string): Promise<string> {
   const config = requireLocalAiConfig();
 
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -264,7 +180,7 @@ function makeFallback(group: CounterpartyGroup): BatchSuggestion {
 export async function categorizeGroups(
   groups: CounterpartyGroup[],
   existingCategories: string[],
-  userId: string,
+  _userId?: string,
 ): Promise<BatchSuggestion[]> {
   requireLocalAiConfig();
 
@@ -368,7 +284,7 @@ ${vbConfig}
 ${csvSample}`;
 }
 
-export async function generateTemplateConfig(csvSample: string, userId: string): Promise<BankTemplateConfig> {
+export async function generateTemplateConfig(csvSample: string, _userId?: string): Promise<BankTemplateConfig> {
   const prompt = buildTemplatePrompt(csvSample);
   const parsed = await callWithRetry(prompt);
 
@@ -400,7 +316,7 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
   return parsed as BankTemplateConfig;
 }
 
-export async function suggestCategoryPattern(context: SuggestContext, userId: string): Promise<SuggestResult> {
+export async function suggestCategoryPattern(context: SuggestContext, _userId?: string): Promise<SuggestResult> {
   const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
 
 Transaktion:

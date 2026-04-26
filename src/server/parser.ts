@@ -1,7 +1,8 @@
 import { detectParser, detectAllParsers, getParserByTemplateId } from './parsers/registry.js';
 import { decodeBuffer } from './parsers/csvUtils.js';
 import { extractPdfText, convertPdfToCsv, validateSaldo } from './parsers/pdfParser.js';
-import { callAiForText, generateTemplateConfig, hasApiKeyForUser } from './ai.js';
+import { callAiForText, generateTemplateConfig } from './ai.js';
+import { hasLocalAiConfig } from './localAiConfig.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
 import type { ParsedTransaction, BankTemplateConfig } from './parsers/types.js';
 
@@ -27,7 +28,7 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   // PDF path: extract text → AI convert → parse CSV
   if (ext === 'pdf') {
     if (!userId) {
-      throw new Error('OPENROUTER_API_KEY nicht konfiguriert. PDF-Import benötigt KI-Analyse.');
+      throw new Error('Lokale KI-Konfiguration fehlt. PDF-Import benötigt KI-Analyse.');
     }
     const pdfText = await extractPdfText(buffer);
     const { csv, startBalance, endBalance, accountNumber, iban, bankName } = await convertPdfToCsv(
@@ -82,7 +83,7 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   }
 
   // No built-in parser matched — try AI-generated template for CSV files
-  if (ext === 'csv' && userId && await hasApiKeyForUser(userId)) {
+  if (ext === 'csv' && userId && hasLocalAiConfig()) {
     const sample = rawText.split(/\r?\n/).slice(0, 6).join('\n');
     const config = await generateTemplateConfig(sample, userId);
 
