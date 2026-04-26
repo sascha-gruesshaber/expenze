@@ -3,7 +3,7 @@ import { chat, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
 import { createOpenaiChat } from '@tanstack/ai-openai';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { getModelForUser, getApiKeyForUser, OPENROUTER_BASE } from './ai.js';
+import { getLocalAiConfig } from './localAiConfig.js';
 
 const chatRouter = Router();
 
@@ -105,12 +105,11 @@ function buildTools(userId: string) {
       if (counterparty) { sql += ' AND t.counterparty LIKE ?'; params.push(`%${counterparty}%`); }
       sql += ' ORDER BY t.bu_date DESC LIMIT ?';
       params.push(limit);
-      console.log('[Chat Tool] queryTransactions:', { year, month, category, search, counterparty });
       const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
       return serialize({ transactions: rows, count: rows.length });
     } catch (err: any) {
-      console.error('[Chat Tool] queryTransactions error:', err.message);
-      return { transactions: [], count: 0, error: err.message };
+      console.error('[Chat Tool] queryTransactions failed.');
+      return { transactions: [], count: 0, error: 'Transaktionen konnten nicht gelesen werden.' };
     }
   });
 
@@ -139,12 +138,11 @@ function buildTools(userId: string) {
       sql += await accountFilterSql(params, { account_id, group_id }, userId);
       if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
       sql += ' GROUP BY month ORDER BY month ASC';
-      console.log('[Chat Tool] getMonthlyAnalysis:', { year });
       const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
       return serialize({ months: rows });
     } catch (err: any) {
-      console.error('[Chat Tool] getMonthlyAnalysis error:', err.message);
-      return { months: [], error: err.message };
+      console.error('[Chat Tool] getMonthlyAnalysis failed.');
+      return { months: [], error: 'Monatsanalyse konnte nicht gelesen werden.' };
     }
   });
 
@@ -176,12 +174,11 @@ function buildTools(userId: string) {
       if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
       if (month) { sql += " AND strftime('%m', t.bu_date) = ?"; params.push(month.padStart(2, '0')); }
       sql += ' GROUP BY t.category ORDER BY total DESC';
-      console.log('[Chat Tool] getCategoryBreakdown:', { year, month, direction });
       const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
       return serialize({ categories: rows });
     } catch (err: any) {
-      console.error('[Chat Tool] getCategoryBreakdown error:', err.message);
-      return { categories: [], error: err.message };
+      console.error('[Chat Tool] getCategoryBreakdown failed.');
+      return { categories: [], error: 'Kategorieanalyse konnte nicht gelesen werden.' };
     }
   });
 
@@ -206,7 +203,6 @@ function buildTools(userId: string) {
         MIN(t.bu_date) as earliest, MAX(t.bu_date) as latest
         FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE 1=1`;
       sql += await accountFilterSql(params, { account_id, group_id }, userId);
-      console.log('[Chat Tool] getSummary');
       const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
       const row = serialize(rows)[0] || {};
       return {
@@ -217,8 +213,8 @@ function buildTools(userId: string) {
         latest: row.latest || null,
       };
     } catch (err: any) {
-      console.error('[Chat Tool] getSummary error:', err.message);
-      return { total_transactions: 0, total_income: 0, total_expenses: 0, earliest: null, latest: null, error: err.message };
+      console.error('[Chat Tool] getSummary failed.');
+      return { total_transactions: 0, total_income: 0, total_expenses: 0, earliest: null, latest: null, error: 'Zusammenfassung konnte nicht gelesen werden.' };
     }
   });
 
@@ -231,7 +227,6 @@ function buildTools(userId: string) {
 
   const getAccounts = getAccountsDef.server(async () => {
     try {
-      console.log('[Chat Tool] getAccounts');
       const rows: any[] = await prisma.$queryRawUnsafe(
         `SELECT a.id, a.name, a.bank, a.iban, a.account_type, a.is_active, a.group_id,
           g.name as group_name, COUNT(t.id) as tx_count
@@ -244,8 +239,8 @@ function buildTools(userId: string) {
       );
       return serialize({ accounts: rows });
     } catch (err: any) {
-      console.error('[Chat Tool] getAccounts error:', err.message);
-      return { accounts: [], error: err.message };
+      console.error('[Chat Tool] getAccounts failed.');
+      return { accounts: [], error: 'Konten konnten nicht gelesen werden.' };
     }
   });
 
@@ -272,12 +267,11 @@ function buildTools(userId: string) {
       sql += await accountFilterSql(params, { account_id, group_id }, userId);
       if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
       sql += ' GROUP BY t.category, month ORDER BY t.category, month';
-      console.log('[Chat Tool] getCategoryMonthly:', { year });
       const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
       return serialize({ data: rows });
     } catch (err: any) {
-      console.error('[Chat Tool] getCategoryMonthly error:', err.message);
-      return { data: [], error: err.message };
+      console.error('[Chat Tool] getCategoryMonthly failed.');
+      return { data: [], error: 'Kategorie-Trends konnten nicht gelesen werden.' };
     }
   });
 
@@ -290,7 +284,6 @@ function buildTools(userId: string) {
 
   const getAccountGroups = getAccountGroupsDef.server(async () => {
     try {
-      console.log('[Chat Tool] getAccountGroups');
       const groups = await prisma.accountGroup.findMany({
         where: { userId },
         include: { accounts: true },
@@ -324,15 +317,15 @@ function buildTools(userId: string) {
         })),
       };
     } catch (err: any) {
-      console.error('[Chat Tool] getAccountGroups error:', err.message);
-      return { groups: [], error: err.message };
+      console.error('[Chat Tool] getAccountGroups failed.');
+      return { groups: [], error: 'Kontogruppen konnten nicht gelesen werden.' };
     }
   });
 
   // 8. updateCategory
   const updateCategoryDef = toolDefinition({
     name: 'updateCategory',
-    description: 'Aendert die Kategorie fuer eine oder mehrere Transaktionen. Nur existierende Kategorien verwenden. Zuerst queryTransactions aufrufen um die IDs zu ermitteln.',
+    description: 'Temporarily disabled. Kategorie-Aenderungen sind erst wieder erlaubt, wenn eine explizite serverseitige Bestaetigung implementiert ist.',
     inputSchema: z.object({
       transaction_ids: z.array(z.any()).describe('Array von Transaktions-IDs'),
       category: z.any().describe('Name der neuen Kategorie (muss existieren)'),
@@ -340,55 +333,11 @@ function buildTools(userId: string) {
   });
 
   const updateCategory = updateCategoryDef.server(async (raw: any) => {
-    try {
-      const category = str(raw.category);
-      if (!category) {
-        return { success: false, updated: 0, error: 'Kein Kategorie-Name angegeben' };
-      }
-
-      // Verify category exists for this user
-      const cat = await prisma.category.findFirst({ where: { name: category, userId } });
-      if (!cat) {
-        // List available categories to help the LLM
-        const available = await prisma.category.findMany({ where: { userId }, select: { name: true }, orderBy: { name: 'asc' } });
-        const names = available.map(c => c.name).join(', ');
-        return { success: false, updated: 0, error: `Kategorie "${category}" existiert nicht. Verfuegbare Kategorien: ${names}` };
-      }
-
-      const ids: number[] = (Array.isArray(raw.transaction_ids) ? raw.transaction_ids : [])
-        .map((id: any) => parseInt(String(id)))
-        .filter((id: number) => !isNaN(id));
-
-      if (ids.length === 0) {
-        return { success: false, updated: 0, error: 'Keine gueltigen Transaktions-IDs angegeben' };
-      }
-
-      // Verify ownership: all transactions must belong to user's accounts
-      const owned: any[] = await prisma.$queryRawUnsafe(
-        `SELECT t.id FROM transactions t
-         INNER JOIN bank_accounts a ON t.account_id = a.id
-         WHERE a.userId = ? AND t.id IN (${ids.map(() => '?').join(',')})`,
-        userId, ...ids,
-      );
-      const ownedIds = new Set(serialize(owned).map((r: any) => Number(r.id)));
-      const validIds = ids.filter(id => ownedIds.has(id));
-
-      if (validIds.length === 0) {
-        return { success: false, updated: 0, error: 'Keine der angegebenen Transaktionen gefunden' };
-      }
-
-      // Batch update
-      await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ? WHERE id IN (${validIds.map(() => '?').join(',')})`,
-        category, ...validIds,
-      );
-
-      console.log('[Chat Tool] updateCategory:', { category, requested: ids.length, updated: validIds.length });
-      return { success: true, updated: validIds.length, category };
-    } catch (err: any) {
-      console.error('[Chat Tool] updateCategory error:', err.message);
-      return { success: false, updated: 0, error: err.message };
-    }
+    return {
+      success: false,
+      updated: 0,
+      error: 'Kategorie-Aenderungen per Chat sind voruebergehend deaktiviert, bis eine explizite Bestaetigung implementiert ist.',
+    };
   });
 
   return [queryTransactions, getMonthlyAnalysis, getCategoryBreakdown, getSummary, getAccounts, getCategoryMonthly, getAccountGroups, updateCategory];
@@ -415,7 +364,7 @@ Deine Faehigkeiten:
 - Bankkonten auflisten
 - Kontogruppen auflisten und nach Gruppen filtern
 - Kategorie-Trends ueber Zeit zeigen
-- Kategorien von Transaktionen aendern (nur existierende Kategorien)
+- Kategorie-Aenderungen sind aktuell deaktiviert
 
 Regeln:
 - Antworte IMMER auf Deutsch
@@ -427,8 +376,7 @@ Regeln:
 - Wenn ein Tool leere Ergebnisse liefert, teile dem Nutzer mit dass keine Daten fuer den Zeitraum gefunden wurden
 - Runde Betraege auf 2 Dezimalstellen
 - Uebergib year und month IMMER als Strings an die Tools (z.B. "2025", "7")
-- Vor einer Kategorie-Aenderung: zuerst die Transaktionen mit queryTransactions suchen um die IDs zu ermitteln, dann updateCategory mit den IDs aufrufen
-- Nach einer Kategorie-Aenderung: bestaetigen welche Transaktionen geaendert wurden
+- Aendere keine Kategorien und loese keine Schreiboperationen aus
 - Wenn der Nutzer nach einer Kontogruppe fragt, verwende getAccountGroups um die Gruppen-ID zu ermitteln, dann filtere mit group_id
 
 Formatierung (Markdown):
@@ -445,9 +393,9 @@ Formatierung (Markdown):
 chatRouter.post('/chat', async (req: Request, res: Response) => {
   const userId = (req as any).userId as string;
 
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    res.status(400).json({ error: 'Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.' });
+  const config = getLocalAiConfig();
+  if (!config) {
+    res.status(400).json({ error: 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.' });
     return;
   }
 
@@ -457,13 +405,7 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'messages array required' });
       return;
     }
-
-    const model = await getModelForUser(userId);
-
-    console.log('[Chat] Request from user', userId, '| model:', model, '| messages:', messages.length);
-
-    // createOpenaiChat expects OpenAI model literals; cast for OpenRouter compatibility
-    const adapter = createOpenaiChat(model as any, apiKey, { baseURL: OPENROUTER_BASE });
+    const adapter = createOpenaiChat(config.model as any, config.apiKey, { baseURL: config.baseUrl });
     const tools = buildTools(userId);
 
     const abortController = new AbortController();
@@ -499,16 +441,16 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
           res.write(decoder.decode(value, { stream: true }));
         }
       } catch (err: any) {
-        console.error('[Chat] Stream error:', err.message || err);
+        console.error('[Chat] Stream failed.');
       }
       res.end();
     };
 
     pump();
   } catch (err: any) {
-    console.error('[Chat] Error:', err.message || err);
+    console.error('[Chat] Request failed.');
     if (!res.headersSent) {
-      res.status(500).json({ error: 'Chat-Fehler: ' + (err.message || 'Unbekannter Fehler') });
+      res.status(500).json({ error: 'Chat-Fehler: Die lokale KI-Anfrage ist fehlgeschlagen.' });
     }
   }
 });
