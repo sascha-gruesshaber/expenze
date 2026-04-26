@@ -6,7 +6,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, categorizeGroups, type CounterpartyGroup } from './ai.js';
+import { suggestCategoryPattern, categorizeGroups, DEFAULT_BATCH_CATEGORIZATION_PROMPT, type CounterpartyGroup } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -1369,7 +1369,7 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
     });
     const existingCategories = catRows.map(r => r.name);
 
-    let sql = `SELECT t.id, t.counterparty, t.description, t.amount, t.direction
+    let sql = `SELECT t.id, t.counterparty, t.description, t.type, t.purpose, t.original_category, t.amount, t.direction
        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
        WHERE t.category = 'Sonstiges'`;
     const params: any[] = [];
@@ -1384,15 +1384,28 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
       return res.json({ groups: [], existing_categories: existingCategories, total_transactions: 0 });
     }
 
-    const groupMap = new Map<string, { ids: number[]; descriptions: string[]; amounts: number[]; directions: string[] }>();
+    const groupMap = new Map<string, {
+      ids: number[];
+      descriptions: string[];
+      types: string[];
+      purposes: string[];
+      originalCategories: string[];
+      amounts: number[];
+      directions: string[];
+    }>();
     for (const tx of sonstige) {
       const key = (tx.counterparty && tx.counterparty.trim() !== '')
         ? tx.counterparty
         : (tx.description || '').substring(0, 30).trim() || 'unbekannt';
-      const group = groupMap.get(key) || { ids: [], descriptions: [], amounts: [], directions: [] };
+      const group = groupMap.get(key) || { ids: [], descriptions: [], types: [], purposes: [], originalCategories: [], amounts: [], directions: [] };
       group.ids.push(Number(tx.id));
-      if (group.descriptions.length < 5) group.descriptions.push(tx.description || '');
-      if (group.amounts.length < 5) group.amounts.push(Number(tx.amount) || 0);
+      if (group.descriptions.length < 5) {
+        group.descriptions.push(tx.description || '');
+        group.types.push(tx.type || '');
+        group.purposes.push(tx.purpose || '');
+        group.originalCategories.push(tx.original_category || '');
+        group.amounts.push(Number(tx.amount) || 0);
+      }
       group.directions.push(tx.direction || 'debit');
       groupMap.set(key, group);
     }
@@ -1408,12 +1421,15 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
         transaction_ids: g.ids,
         sample_descriptions: g.descriptions,
         sample_amounts: g.amounts,
+        sample_types: g.types,
+        sample_purposes: g.purposes,
+        sample_original_categories: g.originalCategories,
         direction,
         count: g.ids.length,
       };
     });
 
-    res.json({ groups, existing_categories: existingCategories, total_transactions: sonstige.length });
+    res.json({ groups, existing_categories: existingCategories, total_transactions: sonstige.length, default_prompt: DEFAULT_BATCH_CATEGORIZATION_PROMPT });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1426,8 +1442,9 @@ router.post('/ai/batch-categorize', async (req: Request, res: Response) => {
     const { groups, existing_categories } = req.body as {
       groups: CounterpartyGroup[];
       existing_categories: string[];
+      prompt_template?: string;
     };
-    const suggestions = await categorizeGroups(groups, existing_categories, userId);
+    const suggestions = await categorizeGroups(groups, existing_categories, userId, req.body?.prompt_template);
     res.json(suggestions);
   } catch (err: any) {
     console.error('Batch categorize error:', err.message || err);

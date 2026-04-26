@@ -1,5 +1,5 @@
-import { useMemo, useState, useCallback, useRef } from 'react';
-import { X, Minus, Loader2, Sparkles, CheckCircle2, AlertTriangle, HelpCircle } from 'lucide-react';
+import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
+import { X, Minus, Loader2, Sparkles, CheckCircle2, AlertTriangle, HelpCircle, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
   useBatchApply,
   useCategoryList,
@@ -19,6 +19,27 @@ const confidenceMeta: Record<string, { label: string; color: string; icon: typeo
   low: { label: 'Unsicher', color: 'text-red-400 bg-red-400/10', icon: HelpCircle },
 };
 
+const PROMPT_STORAGE_KEY = 'expenze.batchCategorizationPrompt.v4';
+const DEFAULT_BATCH_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
+
+Vorhandene Kategorien (bevorzuge diese wenn passend):
+{{categories}}
+
+Hier sind {{group_count}} Empfängergruppen. Kategorisiere jede einzeln:
+
+{{groups_json}}
+
+Antworte NUR mit JSON:
+{"results": [{"index": 0, "category": "...", "confidence_score": 0}, ...]}
+
+Regeln:
+- Wähle pro Gruppe die beste passende Kategorie.
+- Verwende bevorzugt eine vorhandene Kategorie.
+- Verwende "Sonstiges" nur als absolute Ausnahme, wenn keine andere Kategorie auch nur ungefähr passt.
+- "confidence_score" ist eine ganze Zahl von 0 bis 100.
+- 90-100 = eindeutige Kategorie, 60-89 = wahrscheinlich, 1-59 = unsicher aber beste Kategorie, 0 = wirklich nicht kategorisierbar.
+- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index.`;
+
 export function BatchCategorizationDialog() {
   const {
     progress, step, rowStates, dialogMode,
@@ -28,6 +49,11 @@ export function BatchCategorizationDialog() {
 
   const [confidenceFilter, setConfidenceFilter] = useState<ConfidenceFilter>('all');
   const [isLeaving, setIsLeaving] = useState(false);
+  const [showPromptEditor, setShowPromptEditor] = useState(false);
+  const [promptTemplate, setPromptTemplate] = useState(() => {
+    if (typeof window === 'undefined') return DEFAULT_BATCH_PROMPT;
+    return window.localStorage.getItem(PROMPT_STORAGE_KEY) || DEFAULT_BATCH_PROMPT;
+  });
   const panelRef = useRef<HTMLDivElement>(null);
 
   const { filters } = useFilters();
@@ -42,6 +68,11 @@ export function BatchCategorizationDialog() {
   const suggestions = progress.suggestions;
   const isLoading = progress.status === 'loading';
   const canMinimize = progress.status !== 'idle';
+  const hasDefaultPrompt = promptTemplate.trim() === DEFAULT_BATCH_PROMPT.trim();
+
+  useEffect(() => {
+    window.localStorage.setItem(PROMPT_STORAGE_KEY, promptTemplate);
+  }, [promptTemplate]);
 
   // Dirty when AI analysis has produced results the user might lose
   const isDirty = step > 1 || suggestions.length > 0;
@@ -202,6 +233,47 @@ export function BatchCategorizationDialog() {
             ))}
           </div>
 
+          <div className="mb-5 rounded-xl border border-border bg-surface-2/30">
+            <button
+              type="button"
+              onClick={() => setShowPromptEditor(v => !v)}
+              className="w-full px-3 py-2 flex items-center justify-between text-left"
+            >
+              <span className="inline-flex items-center gap-2 text-[12px] font-medium text-text">
+                <SlidersHorizontal size={13} className="text-accent" />
+                KI-Prompt
+              </span>
+              <span className="text-[11px] text-text-3">
+                {showPromptEditor ? 'Ausblenden' : hasDefaultPrompt ? 'Standard' : 'Angepasst'}
+              </span>
+            </button>
+            {showPromptEditor && (
+              <div className="px-3 pb-3">
+                <textarea
+                  value={promptTemplate}
+                  onChange={(e) => setPromptTemplate(e.target.value)}
+                  spellCheck={false}
+                  disabled={isLoading}
+                  className="w-full min-h-[220px] px-3 py-2 bg-surface border border-border rounded-lg text-[12px] text-text font-mono leading-relaxed outline-none focus:border-accent disabled:opacity-60"
+                />
+                <div className="flex items-center justify-between mt-2 gap-3">
+                  <span className="text-[11px] text-text-3 truncate">
+                    Platzhalter: {'{{categories}}'}, {'{{group_count}}'}, {'{{groups_json}}'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPromptTemplate(DEFAULT_BATCH_PROMPT)}
+                    disabled={isLoading || hasDefaultPrompt}
+                    className="px-2 py-1 text-[11px] text-text-3 hover:text-text rounded-md hover:bg-surface-2 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw size={11} />
+                    Zurücksetzen
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Step 1: Start + live progress */}
           {step === 1 && (
             <div>
@@ -226,7 +298,7 @@ export function BatchCategorizationDialog() {
                     Die KI analysiert alle &quot;Sonstiges&quot;-Transaktionen gruppiert nach Empfänger und schlägt passende Kategorien vor.
                   </p>
                   <button
-                    onClick={() => start(filters)}
+                    onClick={() => start(filters, promptTemplate)}
                     className="px-6 py-2.5 text-[13px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90 transition-colors inline-flex items-center gap-2"
                   >
                     <Sparkles size={14} />
@@ -293,7 +365,7 @@ export function BatchCategorizationDialog() {
                             <span className="text-[12px] text-text-2 shrink-0 max-w-[120px] truncate">{s.suggested_category}</span>
                             <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${meta.color}`}>
                               <Icon size={9} />
-                              {meta.label}
+                              {meta.label}{typeof s.confidence_score === 'number' ? ` ${s.confidence_score}` : ''}
                             </span>
                           </div>
                         );
@@ -328,7 +400,7 @@ export function BatchCategorizationDialog() {
                             Verwerfen
                           </button>
                           <button
-                            onClick={() => start(filters)}
+                            onClick={() => start(filters, promptTemplate)}
                             className="px-4 py-2 text-[13px] text-accent hover:text-accent/80 rounded-lg hover:bg-accent/10 transition-colors inline-flex items-center gap-2"
                           >
                             <Sparkles size={13} />
@@ -432,7 +504,7 @@ export function BatchCategorizationDialog() {
                             <span className="text-[11px] text-text-3 shrink-0">{s.count} Tx</span>
                             <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${meta.color}`}>
                               <Icon size={10} />
-                              {meta.label}
+                              {meta.label}{typeof s.confidence_score === 'number' ? ` ${s.confidence_score}` : ''}
                             </span>
                           </div>
                           <div className="flex items-center gap-2 mt-1.5">

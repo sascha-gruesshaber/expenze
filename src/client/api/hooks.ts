@@ -696,6 +696,7 @@ export interface BatchSuggestion {
   suggested_category: string;
   is_new_category: boolean;
   confidence: 'high' | 'medium' | 'low';
+  confidence_score: number;
   count: number;
 }
 
@@ -704,6 +705,9 @@ export interface CounterpartyGroup {
   transaction_ids: number[];
   sample_descriptions: string[];
   sample_amounts: number[];
+  sample_types?: string[];
+  sample_purposes?: string[];
+  sample_original_categories?: string[];
   direction: string;
   count: number;
 }

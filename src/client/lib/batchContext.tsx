@@ -36,7 +36,7 @@ interface BatchContextValue {
   rowStates: Map<string, RowState>;
   dialogMode: DialogMode;
 
-  start: (filters?: BatchFilters) => void;
+  start: (filters?: BatchFilters, promptTemplate?: string) => void;
   stop: () => void;
   reset: () => void;
   openDialog: () => void;
@@ -58,6 +58,20 @@ const IDLE_STATE: BatchState = {
   status: 'idle', suggestions: [], completed: 0, totalGroups: 0, totalTransactions: 0, currentGroup: '',
 };
 
+function readableBatchError(err: any): string {
+  const raw = String(err?.message || err || 'Unbekannter Fehler');
+  if (/load failed|failed to fetch|networkerror|network request failed/i.test(raw)) {
+    return 'Die Anfrage an den Server ist abgebrochen. Das passiert oft, wenn der lokale KI-Server zu lange braucht oder der Batch zu groß ist. Bitte erneut starten; die Anfrage wird jetzt in kleineren Gruppen verarbeitet.';
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.error) return parsed.error;
+  } catch {
+    // Keep the original message.
+  }
+  return raw;
+}
+
 export function BatchCategoryProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<BatchState>(IDLE_STATE);
   const [step, setStep] = useState<Step>(1);
@@ -74,7 +88,7 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
       for (const s of progress.suggestions) {
         if (!next.has(s.counterparty)) {
           next.set(s.counterparty, {
-            selected: s.confidence !== 'low' && s.suggested_category !== 'Sonstiges',
+            selected: s.suggested_category !== 'Sonstiges',
             category: s.suggested_category,
             createRule: true,
           });
@@ -91,7 +105,7 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
     }
   }, [progress.status, step, progress.suggestions.length]);
 
-  const start = useCallback(async (filters?: BatchFilters) => {
+  const start = useCallback(async (filters?: BatchFilters, promptTemplate?: string) => {
     abortRef.current?.abort();
     const abort = new AbortController();
     abortRef.current = abort;
@@ -112,6 +126,7 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
         groups: CounterpartyGroup[];
         existing_categories: string[];
         total_transactions: number;
+        default_prompt?: string;
       }>('/ai/batch-groups', filterBody);
 
       if (abort.signal.aborted) return;
@@ -129,7 +144,7 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
         totalTransactions: total_transactions,
       }));
 
-      const CHUNK_SIZE = 25;
+      const CHUNK_SIZE = 1;
       let completedSoFar = 0;
 
       for (let ci = 0; ci < groups.length; ci += CHUNK_SIZE) {
@@ -145,6 +160,7 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
           const suggestions = await apiPost<BatchSuggestion[]>('/ai/batch-categorize', {
             groups: chunk,
             existing_categories,
+            prompt_template: promptTemplate,
           });
           if (abort.signal.aborted) return;
           completedSoFar += chunk.length;
@@ -155,20 +171,13 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
           }));
         } catch (err: any) {
           if (abort.signal.aborted) return;
-          const fallbacks: BatchSuggestion[] = chunk.map(g => ({
-            counterparty: g.counterparty,
-            transaction_ids: g.transaction_ids,
-            suggested_category: 'Sonstiges',
-            is_new_category: false,
-            confidence: 'low' as const,
-            count: g.count,
-          }));
-          completedSoFar += chunk.length;
           setProgress(p => ({
             ...p,
-            suggestions: [...p.suggestions, ...fallbacks],
-            completed: completedSoFar,
+            status: 'error',
+            currentGroup: '',
+            error: readableBatchError(err),
           }));
+          return;
         }
       }
 

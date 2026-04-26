@@ -23,6 +23,9 @@ export interface CounterpartyGroup {
   transaction_ids: number[];
   sample_descriptions: string[];
   sample_amounts: number[];
+  sample_types?: string[];
+  sample_purposes?: string[];
+  sample_original_categories?: string[];
   direction: string;
   count: number;
 }
@@ -33,10 +36,31 @@ export interface BatchSuggestion {
   suggested_category: string;
   is_new_category: boolean;
   confidence: 'high' | 'medium' | 'low';
+  confidence_score: number;
   count: number;
 }
 
 const LOCAL_AI_CONFIG_ERROR = 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.';
+
+export const DEFAULT_BATCH_CATEGORIZATION_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
+
+Vorhandene Kategorien (bevorzuge diese wenn passend):
+{{categories}}
+
+Hier sind {{group_count}} Empfängergruppen. Kategorisiere jede einzeln:
+
+{{groups_json}}
+
+Antworte NUR mit JSON:
+{"results": [{"index": 0, "category": "...", "confidence_score": 0}, ...]}
+
+Regeln:
+- Wähle pro Gruppe die beste passende Kategorie.
+- Verwende bevorzugt eine vorhandene Kategorie.
+- Verwende "Sonstiges" nur als absolute Ausnahme, wenn keine andere Kategorie auch nur ungefähr passt.
+- "confidence_score" ist eine ganze Zahl von 0 bis 100.
+- 90-100 = eindeutige Kategorie, 60-89 = wahrscheinlich, 1-59 = unsicher aber beste Kategorie, 0 = wirklich nicht kategorisierbar.
+- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index.`;
 
 function requireLocalAiConfig() {
   const config = getLocalAiConfig();
@@ -79,19 +103,68 @@ async function callWithRetry(prompt: string, temperature = 0.3, retries = 3): Pr
       console.error('[AI] Empty response from local AI model.');
       throw new Error('AI returned empty response');
     }
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      console.error('[AI] Local AI response did not contain JSON.');
-      throw new Error('AI returned invalid response format');
-    }
-    try {
-      return JSON.parse(jsonMatch[0]);
-    } catch (parseErr) {
-      console.error('[AI] Local AI returned malformed JSON.');
-      throw new Error('AI returned malformed JSON');
-    }
+    return parseAiJson(content);
   }
   throw new Error('Max retries exceeded');
+}
+
+function parseAiJson(content: string): any {
+  const candidates = [
+    content.trim(),
+    content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim(),
+  ];
+
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+
+  const balanced = extractBalancedJson(content);
+  if (balanced) candidates.push(balanced);
+
+  for (const candidate of [...new Set(candidates)].filter(Boolean)) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Try the next safe extraction candidate.
+    }
+  }
+
+  console.error('[AI] Local AI response did not contain parseable JSON.');
+  throw new Error('KI-Antwort konnte nicht als JSON gelesen werden.');
+}
+
+function extractBalancedJson(content: string): string | null {
+  const start = content.search(/[\[{]/);
+  if (start < 0) return null;
+
+  const stack = [content[start]];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start + 1; i < content.length; i++) {
+    const ch = content[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === '{' || ch === '[') stack.push(ch);
+    if (ch === '}' || ch === ']') {
+      const last = stack.pop();
+      if ((ch === '}' && last !== '{') || (ch === ']' && last !== '[')) return null;
+      if (stack.length === 0) return content.slice(start, i + 1);
+    }
+  }
+
+  return null;
 }
 
 // ── Plain text AI call (for PDF conversion etc.) ────────────────────
@@ -133,37 +206,36 @@ export async function callAiForText(prompt: string, _userId?: string): Promise<s
   throw new Error('KI-Analyse fehlgeschlagen: Maximale Wiederholungen überschritten.');
 }
 
-function buildMultiGroupPrompt(groups: CounterpartyGroup[], existingCategories: string[]): string {
+function renderBatchPromptTemplate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
+}
+
+function buildMultiGroupPrompt(groups: CounterpartyGroup[], existingCategories: string[], promptTemplate?: string): string {
   const groupEntries = groups.map((g, i) => {
     const direction = g.direction === 'credit' ? 'Einnahme' : 'Ausgabe';
     const label = (!g.counterparty || g.counterparty.trim() === '')
       ? g.sample_descriptions[0]?.substring(0, 60) || 'unbekannt'
       : g.counterparty;
+    const samples = g.sample_descriptions.slice(0, 5).map((description, sampleIndex) => ({
+      description,
+      type: g.sample_types?.[sampleIndex] || '',
+      purpose: g.sample_purposes?.[sampleIndex] || '',
+      original_category: g.sample_original_categories?.[sampleIndex] || '',
+      amount: g.sample_amounts[sampleIndex] !== undefined ? g.sample_amounts[sampleIndex].toFixed(2) + ' €' : '',
+    }));
     return {
       index: i,
       name: label,
       direction,
-      descriptions: g.sample_descriptions.slice(0, 3),
-      amounts: g.sample_amounts.slice(0, 3).map(a => a.toFixed(2) + ' €'),
+      samples,
     };
   });
 
-  return `Du bist ein Experte für Banktransaktions-Kategorisierung.
-
-Vorhandene Kategorien (bevorzuge diese wenn passend):
-${existingCategories.join(', ')}
-
-Hier sind ${groups.length} Empfängergruppen. Kategorisiere jede einzeln:
-
-${JSON.stringify(groupEntries, null, 1)}
-
-Antworte NUR mit JSON:
-{"results": [{"index": 0, "category": "...", "confidence": "high|medium|low"}, ...]}
-
-Regeln:
-- Verwende vorhandene Kategorien wenn möglich
-- "confidence" ist "high" bei eindeutigen Zuordnungen, "medium" bei wahrscheinlichen, "low" bei unsicheren
-- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index`;
+  return renderBatchPromptTemplate(promptTemplate?.trim() || DEFAULT_BATCH_CATEGORIZATION_PROMPT, {
+    categories: existingCategories.join(', '),
+    group_count: String(groups.length),
+    groups_json: JSON.stringify(groupEntries, null, 1),
+  });
 }
 
 function makeFallback(group: CounterpartyGroup): BatchSuggestion {
@@ -173,44 +245,102 @@ function makeFallback(group: CounterpartyGroup): BatchSuggestion {
     suggested_category: 'Sonstiges',
     is_new_category: false,
     confidence: 'low',
+    confidence_score: 0,
     count: group.count,
   };
+}
+
+function normalizeConfidence(value: unknown): 'high' | 'medium' | 'low' {
+  const raw = String(value || '').trim().toLowerCase();
+  if (['high', 'hoch', 'sicher', 'eindeutig', 'true'].includes(raw)) return 'high';
+  if (['medium', 'mittel', 'wahrscheinlich', 'ok', 'likely'].includes(raw)) return 'medium';
+  if (['low', 'niedrig', 'unsicher', 'unklar', 'false'].includes(raw)) return 'low';
+  return 'medium';
+}
+
+function normalizeSuggestedCategory(value: unknown, existingCategories: string[]): string {
+  const raw = String(value || '').trim().replace(/^["']|["']$/g, '');
+  if (!raw) return 'Sonstiges';
+  if (/^einzahlung(en)?$/i.test(raw)) {
+    return existingCategories.includes('Nebeneinkünfte') ? 'Nebeneinkünfte' : raw;
+  }
+  const exact = existingCategories.find(c => c === raw);
+  if (exact) return exact;
+  const caseInsensitive = existingCategories.find(c => c.toLowerCase() === raw.toLowerCase());
+  return caseInsensitive || raw;
+}
+
+function normalizeConfidenceScore(result: any): number {
+  const rawScore = result?.confidence_score ?? result?.score ?? result?.confidenceScore;
+  const numeric = typeof rawScore === 'number' ? rawScore : Number(String(rawScore ?? '').replace(',', '.'));
+  if (Number.isFinite(numeric)) {
+    return Math.max(0, Math.min(100, Math.round(numeric)));
+  }
+
+  const confidence = normalizeConfidence(result?.confidence);
+  if (confidence === 'high') return 90;
+  if (confidence === 'medium') return 70;
+  return 35;
+}
+
+function confidenceFromScore(score: number): 'high' | 'medium' | 'low' {
+  if (score >= 90) return 'high';
+  if (score >= 60) return 'medium';
+  return 'low';
 }
 
 export async function categorizeGroups(
   groups: CounterpartyGroup[],
   existingCategories: string[],
   _userId?: string,
+  promptTemplate?: string,
 ): Promise<BatchSuggestion[]> {
   requireLocalAiConfig();
 
-  try {
-    const prompt = buildMultiGroupPrompt(groups, existingCategories);
-    const parsed = await callWithRetry(prompt);
+  const prompt = buildMultiGroupPrompt(groups, existingCategories, promptTemplate);
+  const parsed = await callWithRetry(prompt);
 
-    const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
+  const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
+  const aiResults = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed.results)
+      ? parsed.results
+      : Array.isArray(parsed.categories)
+        ? parsed.categories
+        : [];
 
-    const aiResults = Array.isArray(parsed.results) ? parsed.results : [];
-    for (const r of aiResults) {
-      const idx = typeof r.index === 'number' ? r.index : -1;
-      if (idx < 0 || idx >= groups.length) continue;
-      const group = groups[idx];
-      const confidence = (['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'low') as 'high' | 'medium' | 'low';
-      results[idx] = {
-        counterparty: group.counterparty,
-        transaction_ids: group.transaction_ids,
-        suggested_category: r.category || 'Sonstiges',
-        is_new_category: !existingCategories.includes(r.category),
-        confidence,
-        count: group.count,
-      };
-    }
-
-    return results;
-  } catch (err: any) {
-    console.error(`[AI] categorizeGroups failed:`, err.message || err);
-    return groups.map(g => makeFallback(g));
+  if (aiResults.length === 0) {
+    throw new Error('KI-Antwort enthält keine Ergebnisliste.');
   }
+
+  let matchedResults = 0;
+  for (const r of aiResults) {
+    const idx = typeof r.index === 'number' ? r.index : Number(r.index);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= groups.length) continue;
+    const group = groups[idx];
+    const confidenceScore = normalizeConfidenceScore(r);
+    const confidence = confidenceFromScore(confidenceScore);
+    const suggestedCategory = normalizeSuggestedCategory(
+      r.category ?? r.suggested_category ?? r.suggestedCategory ?? r.category_name,
+      existingCategories,
+    );
+    results[idx] = {
+      counterparty: group.counterparty,
+      transaction_ids: group.transaction_ids,
+      suggested_category: suggestedCategory,
+      is_new_category: !existingCategories.includes(suggestedCategory),
+      confidence,
+      confidence_score: confidenceScore,
+      count: group.count,
+    };
+    matchedResults++;
+  }
+
+  if (matchedResults === 0) {
+    throw new Error('KI-Antwort konnte keiner Empfängergruppe zugeordnet werden.');
+  }
+
+  return results;
 }
 
 // ── AI Template Generation ──────────────────────────────────────────
