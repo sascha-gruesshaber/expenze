@@ -74,6 +74,18 @@ export function invalidateTemplateCache(): void {
   templateCache = null;
 }
 
+function findCsvHeaderLine(text: string, detector: string): string | null {
+  const det = detector.trim();
+  if (!det) return null;
+
+  for (const line of text.split(/\r?\n/)) {
+    const normalized = line.trim().replace(/^\uFEFF/, '');
+    if (normalized === det || normalized.startsWith(det)) return normalized;
+  }
+
+  return null;
+}
+
 /**
  * Detect parser by checking content format.
  * Supports CSV templates, MT940, and CAMT.052.
@@ -120,15 +132,15 @@ export async function detectAllParsers(text: string): Promise<{ id: string; name
     if (matches.length > 0) return matches;
   }
 
-  // CSV templates: match by first-line header (skip pdf format — handled separately)
-  const normalizedFirstLine = text.split(/\r?\n/, 1)[0].trim().replace(/^\uFEFF/, '');
+  // CSV templates: match by header line; some exports include metadata rows first.
   const csvTemplates = templates.filter(t => !t.format || t.format === 'csv');
 
   // Exact match first (AI templates store full header)
   for (const t of csvTemplates) {
     const det = t.config.detection.headerStartsWith?.trim();
     if (!det) continue;
-    if (normalizedFirstLine === det) {
+    const headerLine = findCsvHeaderLine(text, det);
+    if (headerLine === det) {
       matches.push({
         id: t.id,
         name: t.name,
@@ -148,7 +160,7 @@ export async function detectAllParsers(text: string): Promise<{ id: string; name
     for (const t of csvTemplates) {
       const det = t.config.detection.headerStartsWith?.trim();
       if (!det) continue;
-      if (normalizedFirstLine.startsWith(det)) {
+      if (findCsvHeaderLine(text, det)) {
         matches.push({
           id: t.id,
           name: t.name,
@@ -244,15 +256,15 @@ export async function detectParser(text: string): Promise<BankParser | null> {
     }
   }
 
-  // CSV templates: match by first-line header (skip pdf format — handled separately)
-  const firstLineD = text.split(/\r?\n/, 1)[0].trim().replace(/^\uFEFF/, '');
+  // CSV templates: match by header line; some exports include metadata rows first.
   const csvTmpl = templates.filter(t => !t.format || t.format === 'csv');
 
   // Exact match first (AI templates store full header)
   for (const t of csvTmpl) {
     const det = t.config.detection.headerStartsWith?.trim();
     if (!det) continue;
-    if (firstLineD === det) {
+    const headerLine = findCsvHeaderLine(text, det);
+    if (headerLine === det) {
       return {
         bankId: t.id,
         bankName: t.name,
@@ -267,7 +279,7 @@ export async function detectParser(text: string): Promise<BankParser | null> {
   for (const t of csvTmpl) {
     const det = t.config.detection.headerStartsWith?.trim();
     if (!det) continue;
-    if (firstLineD.startsWith(det)) {
+    if (findCsvHeaderLine(text, det)) {
       return {
         bankId: t.id,
         bankName: t.name,

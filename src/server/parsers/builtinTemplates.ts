@@ -78,4 +78,25 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
       hashFields: ['bu_date', 'amount', 'direction', 'counterparty', 'description'],
     },
   },
+  {
+    id: 'csv-german-visa-credit-card',
+    name: 'Visa Kreditkarte CSV',
+    config: {
+      detection: {
+        headerStartsWith: '"Belegdatum";"Wertstellung";"Status";"Beschreibung";"Umsatztyp";"Betrag (€)"',
+      },
+      csv: { delimiter: ';', minColumnsPerRow: 6 },
+      columns: {
+        bu_date: { column: 'Belegdatum' },
+        value_date: { column: 'Wertstellung' },
+        type: { column: 'Umsatztyp' },
+        counterparty: { column: 'Beschreibung' },
+        purpose: { column: 'Status' },
+        amount: { column: 'Betrag (€)' },
+        currency: { column: '', defaultValue: 'EUR' },
+      },
+      descriptionTemplate: '{counterparty}',
+      hashFields: ['bu_date', 'value_date', 'amount', 'direction', 'counterparty', 'type'],
+    },
+  },
 ];
