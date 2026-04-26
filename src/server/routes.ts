@@ -12,8 +12,13 @@ import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
 import { createJob, getJob, processImportInBackground, createPreview, getPreview, deletePreview } from './importManager.js';
 import { getPublicLocalAiStatus } from './localAiConfig.js';
+import { authAllowSignup } from './auth.js';
 
 const router = Router();
+
+router.get('/public/auth-config', (_req: Request, res: Response) => {
+  res.json({ allowSignup: authAllowSignup });
+});
 
 // All API routes require authentication
 router.use(requireAuth);

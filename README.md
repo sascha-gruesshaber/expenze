@@ -46,7 +46,8 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 - Model quality, strict JSON output, streaming, and tool calling depend on the local AI server and selected model
 
 ### Multi-User & Auth
-- Passwordless authentication (magic links + passkeys/WebAuthn)
+- Email/password authentication, with magic links as fallback
+- Optional passkeys/WebAuthn for trusted HTTPS/domain setups
 - Full data isolation between users
 - Per-user categories, rules, templates, and settings
 
@@ -63,7 +64,7 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 | Frontend  | React 19, TanStack Router & Query, Tailwind CSS   |
 | Backend   | Express 5, Node.js 20                             |
 | Database  | SQLite via Prisma 7                                |
-| Auth      | better-auth (magic link, passkeys)                 |
+| Auth      | better-auth (email/password, magic link, passkeys) |
 | AI        | Local OpenAI-compatible API, TanStack AI            |
 | Charts    | Chart.js, Nivo (Sankey, Treemap, Calendar), pdfjs-dist |
 | Build     | Vite 6, TypeScript 5.7                             |
@@ -89,13 +90,14 @@ Create a `.env` file:
 DATABASE_URL="file:../data/banking.db"
 BETTER_AUTH_SECRET="your-secret-at-least-32-characters-long"
 BETTER_AUTH_URL="http://localhost:3000"
+AUTH_ALLOW_SIGNUP=false
 
 # Local OpenAI-compatible AI API
 AI_BASE_URL=http://192.168.178.72:8081/v1
 AI_API_KEY=local
 AI_MODEL=<model-name>
 
-# Optional: Email (magic links logged to console if omitted)
+# Optional: Email for magic-link fallback
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_USER=you@example.com
@@ -113,7 +115,7 @@ The application does not require users to configure personal AI provider keys in
 npm run dev           # Vite (5173) + Express (3001)
 ```
 
-Magic links are printed to the console — no SMTP required for local development.
+Email/password login is enabled by default. Public sign-up is disabled unless `AUTH_ALLOW_SIGNUP=true` is set. Configure SMTP if you want to use magic-link fallback; login tokens are not printed to logs.
 
 ### Production
 
@@ -194,10 +196,11 @@ src/
 | `BETTER_AUTH_SECRET`          | Yes      | Auth secret (32+ chars)                  |
 | `BETTER_AUTH_URL`             | Yes      | App URL for auth callbacks               |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | No       | Comma-separated CORS origins             |
+| `AUTH_ALLOW_SIGNUP`           | No       | Set to `true` only while allowing local user registration; default is `false` |
 | `AI_BASE_URL`                 | For AI   | Local OpenAI-compatible base URL, e.g. `http://192.168.178.72:8081/v1` |
 | `AI_API_KEY`                  | For AI   | Bearer token or local placeholder, e.g. `local` |
 | `AI_MODEL`                    | For AI   | Local model name passed to the AI server |
-| `SMTP_HOST`                   | No       | SMTP server for magic link emails        |
+| `SMTP_HOST`                   | No       | SMTP server for magic link fallback      |
 | `SMTP_PORT`                   | No       | SMTP port                                |
 | `SMTP_USER`                   | No       | SMTP username                            |
 | `SMTP_PASS`                   | No       | SMTP password                            |

@@ -27,6 +27,7 @@ const authBaseURL = process.env.BETTER_AUTH_URL || 'http://localhost:5173';
 const authOrigin = new URL(authBaseURL).origin;
 const passkeyRpID = process.env.PASSKEY_RP_ID?.trim() || new URL(authBaseURL).hostname;
 const passkeyRpName = process.env.PASSKEY_RP_NAME?.trim() || 'expenze';
+export const authAllowSignup = process.env.AUTH_ALLOW_SIGNUP === 'true';
 
 export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
@@ -43,9 +44,14 @@ export const auth = betterAuth({
       },
     },
   },
-  emailAndPassword: { enabled: false },
+  emailAndPassword: {
+    enabled: true,
+    disableSignUp: !authAllowSignup,
+    minPasswordLength: 12,
+  },
   plugins: [
     magicLink({
+      disableSignUp: !authAllowSignup,
       sendMagicLink: async ({ email, url }) => {
         if (transporter) {
           await transporter.sendMail({
@@ -54,10 +60,11 @@ export const auth = betterAuth({
             subject: 'Dein Login-Link für expenze',
             html: `<p>Klicke <a href="${url}">hier</a> um dich bei expenze einzuloggen.</p><p>Oder kopiere diesen Link: ${url}</p>`,
           });
-          console.log(`  Magic link sent to ${email}`);
-        } else {
-          console.log(`\n  Magic Link for ${email}:\n  ${url}\n`);
+          console.log('  Magic link email sent.');
+          return;
         }
+
+        throw new Error('SMTP must be configured to send magic links.');
       },
     }),
     passkey({

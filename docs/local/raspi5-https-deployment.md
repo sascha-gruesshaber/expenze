@@ -56,6 +56,7 @@ DATABASE_URL="file:./data/banking.db"
 BETTER_AUTH_SECRET="<mindestens-32-zeichen-zufaellig>"
 BETTER_AUTH_URL="https://expenze.home.arpa:8443"
 BETTER_AUTH_TRUSTED_ORIGINS="https://expenze.home.arpa:8443"
+AUTH_ALLOW_SIGNUP=false
 PASSKEY_RP_ID="expenze.home.arpa"
 PASSKEY_RP_NAME="expenze"
 
@@ -72,6 +73,8 @@ AI_MODEL="<llama-cpp-model-name>"
 
 `PASSKEY_RP_NAME` ist nur der Anzeigename, den Betriebssystem und Browser beim Anlegen des Passkeys zeigen.
 
+`AUTH_ALLOW_SIGNUP` steuert die oeffentliche Registrierung. Der sichere Standard ist `false`. Setze den Wert nur kurz auf `true`, wenn du bewusst einen ersten oder weiteren lokalen Benutzer anlegen willst, und danach wieder auf `false`.
+
 Passkey-Registrierung ist empfindlich gegen abweichende Origins. Diese Werte muessen zusammenpassen:
 
 - Browser-Adresse: `https://expenze.home.arpa:8443`
@@ -84,6 +87,50 @@ Erzeuge `BETTER_AUTH_SECRET` lokal, zum Beispiel:
 ```bash
 openssl rand -hex 32
 ```
+
+## Benutzer anlegen und anmelden
+
+Email/Passwort ist die empfohlene zuverlaessige Anmeldung fuer den lokalen LAN-Betrieb. Magic Link bleibt als Fallback aktiv. Passkeys sind optional und koennen je nach HTTPS-Zertifikat, Browser, Geraet und Domain-Vertrauen fehlschlagen.
+
+Empfehlung fuer Passwoerter:
+
+- mindestens 16 Zeichen
+- einzigartig nur fuer expenze
+- am besten aus einem Passwortmanager
+- keine Bank-PIN, kein E-Mail-Passwort und kein wiederverwendetes Passwort
+
+Ersten Benutzer erstellen:
+
+1. Setze in `.env` kurz `AUTH_ALLOW_SIGNUP=true`.
+2. Starte die App neu:
+
+```bash
+docker compose --env-file .env -f docker-compose.rpi.yml up -d
+```
+
+3. Oeffne `https://expenze.home.arpa:8443`.
+4. Klicke auf "Neues Konto erstellen" und registriere dich mit E-Mail-Adresse und starkem Passwort.
+5. Setze danach in `.env` wieder `AUTH_ALLOW_SIGNUP=false`.
+6. Starte die App erneut:
+
+```bash
+docker compose --env-file .env -f docker-compose.rpi.yml up -d
+```
+
+Zweiten Benutzer erstellen:
+
+1. Setze `AUTH_ALLOW_SIGNUP=true`.
+2. Starte die App neu.
+3. Der zweite Benutzer oeffnet die Login-Seite, klickt auf "Neues Konto erstellen" und registriert sich.
+4. Setze danach `AUTH_ALLOW_SIGNUP=false` und starte die App wieder neu.
+
+Wenn `AUTH_ALLOW_SIGNUP=false` ist, blendet die Login-Seite die Registrierung aus und der Server lehnt Email/Passwort-Signup ab. Bestehende Benutzer koennen sich weiter mit Email/Passwort anmelden.
+
+Magic Link:
+
+- Mit SMTP-Konfiguration wird der Login-Link per E-Mail gesendet.
+- Ohne SMTP kann kein Magic Link gesendet werden; Login-Tokens werden nicht in Logs geschrieben.
+- Bei `AUTH_ALLOW_SIGNUP=false` ist Magic Link als Fallback fuer bestehende Benutzer gedacht, nicht als offene Registrierung.
 
 ## Lokale KI mit llama.cpp
 
@@ -162,6 +209,8 @@ Caddy bleibt der einzige LAN-Einstieg. Der `expenze`-Service hat kein `ports:` M
 ## Lokales Caddy-Zertifikat vertrauen
 
 `tls internal` erstellt eine lokale Caddy-CA. Browser vertrauen dieser CA erst, wenn ihr Root-Zertifikat auf dem Client installiert wurde.
+
+Das ist besonders fuer Passkeys wichtig: WebAuthn akzeptiert nur sichere, vertrauenswuerdige Origins. Wenn der Browser dem lokalen Caddy-Zertifikat oder der lokalen CA nicht vertraut, kann die normale Anmeldung trotzdem erreichbar wirken, aber Passkey-Registrierung oder Passkey-Login koennen abbrechen. Installiere die lokale CA auf jedem Client, auf dem du Passkeys verwenden willst.
 
 Nach dem ersten Start kannst du das Root-Zertifikat aus dem Caddy-Container holen:
 
