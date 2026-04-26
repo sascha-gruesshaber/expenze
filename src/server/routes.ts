@@ -6,7 +6,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, categorizeGroups, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, type CounterpartyGroup } from './ai.js';
+import { suggestCategoryPattern, categorizeGroups, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, getModelForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, type CounterpartyGroup } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -1575,19 +1575,19 @@ router.get('/settings/ai-model', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const apiKey = await getApiKeyForUser(userId);
-    const [setting, customModels, zdrIds, availableIds] = await Promise.all([
-      prisma.setting.findFirst({ where: { key: 'ai_model', userId } }),
+    const [currentModel, customModels, zdrIds, availableIds] = await Promise.all([
+      getModelForUser(userId),
       prisma.setting.findFirst({ where: { key: 'custom_models', userId } }),
       fetchZdrModelIds().catch(() => new Set<string>()),
       fetchAvailableModelIds(apiKey),
     ]);
     const custom: string[] = customModels?.value ? JSON.parse(customModels.value) : [];
     res.json({
-      current: setting?.value || 'google/gemini-3.1-flash-lite-preview',
+      current: currentModel,
       presets: PRESET_MODELS,
       freeModel: FREE_MODEL,
       custom,
-      hasApiKey: !!apiKey,
+      hasApiKey: availableIds.size > 0,
       zdrModelIds: [...zdrIds],
       availableModelIds: [...availableIds],
     });

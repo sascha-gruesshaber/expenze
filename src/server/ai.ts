@@ -29,16 +29,7 @@ export async function hasApiKeyForUser(userId: string): Promise<boolean> {
   return !!key;
 }
 
-// ── Dynamic model list from OpenRouter ──────────────────────────────
-
-interface OpenRouterModel {
-  id: string;
-  name: string;
-  pricing: { prompt: string; completion: string };
-  context_length: number;
-  top_provider: { max_completion_tokens: number } | null;
-  architecture: { output_modalities: string[] } | null;
-}
+// ── Local model status compatibility ────────────────────────────────
 
 export interface BrowseModel {
   id: string;
@@ -51,111 +42,46 @@ export interface BrowseModel {
   supportsZdr: boolean;
 }
 
-// ── Caches (1 hour TTL, keyed by API key) ────────────────────────────
-
-const CACHE_TTL = 60 * 60 * 1000;
-
-const rawModelsCacheMap = new Map<string, { data: OpenRouterModel[]; ts: number }>();
-let zdrModelIdsCache: { data: Set<string>; ts: number } | null = null;
-
-async function fetchRawModels(apiKey: string | null): Promise<OpenRouterModel[]> {
-  const cacheKey = apiKey || '__public__';
-  const cached = rawModelsCacheMap.get(cacheKey);
-  if (cached && Date.now() - cached.ts < CACHE_TTL) {
-    return cached.data;
-  }
-
-  const headers: Record<string, string> = {};
-  let url = `${OPENROUTER_BASE}/models`;
-  if (apiKey) {
-    url = `${OPENROUTER_BASE}/models/user`;
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const res = await fetch(url, { headers });
-  if (!res.ok) throw new Error('OpenRouter models API unavailable');
-  const { data } = await res.json() as { data: OpenRouterModel[] };
-
-  rawModelsCacheMap.set(cacheKey, { data, ts: Date.now() });
-  return data;
-}
-
 export async function fetchZdrModelIds(): Promise<Set<string>> {
-  if (zdrModelIdsCache && Date.now() - zdrModelIdsCache.ts < CACHE_TTL) {
-    return zdrModelIdsCache.data;
-  }
-
-  try {
-    const res = await fetch(`${OPENROUTER_BASE}/endpoints/zdr`);
-    if (!res.ok) throw new Error('ZDR endpoint unavailable');
-    const { data } = await res.json() as { data: { model_id: string }[] };
-    const ids = new Set(data.map(e => e.model_id));
-    zdrModelIdsCache = { data: ids, ts: Date.now() };
-    return ids;
-  } catch (err) {
-    console.warn('[AI] Failed to fetch ZDR model list:', (err as Error).message);
-    return new Set();
-  }
+  return new Set();
 }
 
 async function isZdrSupported(model: string): Promise<boolean> {
-  const ids = await fetchZdrModelIds();
-  return ids.has(model);
+  return false;
 }
 
 export async function fetchAvailableModelIds(apiKey: string | null): Promise<Set<string>> {
-  try {
-    const models = await fetchRawModels(apiKey);
-    return new Set(models.map(m => m.id));
-  } catch {
-    return new Set();
-  }
-}
-
-function isTextCapable(m: OpenRouterModel): boolean {
-  if (!m.pricing) return false;
-  const outputs = m.architecture?.output_modalities ?? [];
-  if (!outputs.includes('text')) return false;
-  const maxComp = m.top_provider?.max_completion_tokens ?? 0;
-  if (maxComp > 0 && maxComp < 2048) return false;
-  return true;
+  const config = getLocalAiConfig();
+  return config ? new Set([config.model]) : new Set();
 }
 
 export async function fetchAllModels(apiKey: string | null): Promise<{ models: BrowseModel[]; providers: string[] }> {
-  const [data, zdrIds] = await Promise.all([fetchRawModels(apiKey), fetchZdrModelIds()]);
+  const config = getLocalAiConfig();
+  if (!config) {
+    return { models: [], providers: [] };
+  }
 
-  const models: BrowseModel[] = data
-    .filter(m => {
-      if (!isTextCapable(m)) return false;
-      const price = parseFloat(m.pricing.prompt);
-      if (isNaN(price)) return false;
-      return true;
-    })
-    .map(m => {
-      const promptPrice = Math.round(parseFloat(m.pricing.prompt) * 1_000_000 * 1000) / 1000;
-      const completionPrice = Math.round(parseFloat(m.pricing.completion) * 1_000_000 * 1000) / 1000;
-      const provider = m.id.split('/')[0] || '';
-      return {
-        id: m.id,
-        name: m.name || m.id,
-        isFree: parseFloat(m.pricing.prompt) === 0,
-        promptPrice,
-        completionPrice,
-        contextLength: m.context_length,
-        provider,
-        supportsZdr: zdrIds.has(m.id),
-      };
-    })
-    .sort((a, b) => {
-      if (a.isFree !== b.isFree) return a.isFree ? -1 : 1;
-      return a.promptPrice - b.promptPrice;
-    });
-
-  const providers = [...new Set(models.map(m => m.provider))].sort();
-  return { models, providers };
+  return {
+    models: [{
+      id: config.model,
+      name: config.model,
+      isFree: true,
+      promptPrice: 0,
+      completionPrice: 0,
+      contextLength: 0,
+      provider: 'local',
+      supportsZdr: false,
+    }],
+    providers: ['local'],
+  };
 }
 
 export async function getModelForUser(userId: string): Promise<string> {
+  const config = getLocalAiConfig();
+  if (config) {
+    return config.model;
+  }
+
   const setting = await prisma.setting.findFirst({ where: { key: 'ai_model', userId } });
   return setting?.value || DEFAULT_MODEL;
 }
