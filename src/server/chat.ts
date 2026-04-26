@@ -1,13 +1,65 @@
 import { Router, Request, Response } from 'express';
-import { chat, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
-import { createOpenaiChat } from '@tanstack/ai-openai';
-import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { getLocalAiConfig } from './localAiConfig.js';
 
 const chatRouter = Router();
 
-// ── Helpers ─────────────────────────────────────────────────────────
+type ChatRole = 'system' | 'user' | 'assistant';
+
+interface ChatCompletionMessage {
+  role: ChatRole;
+  content: string;
+}
+
+interface AccountSummaryRow {
+  name: string | null;
+  bank: string | null;
+  account_type: string | null;
+  is_active: number | boolean | null;
+  group_name: string | null;
+  tx_count: number | bigint | null;
+}
+
+interface SummaryRow {
+  total_transactions: number | bigint | null;
+  total_income: number | null;
+  total_expenses: number | null;
+  earliest: string | null;
+  latest: string | null;
+}
+
+interface CategoryTotalRow {
+  category: string | null;
+  direction: string | null;
+  total: number | null;
+  count: number | bigint | null;
+}
+
+interface MonthlyTotalRow {
+  month: string | null;
+  income: number | null;
+  expenses: number | null;
+  count: number | bigint | null;
+}
+
+interface TransactionDetailRow {
+  bu_date: string | null;
+  amount: number | null;
+  direction: string | null;
+  category: string | null;
+  description: string | null;
+  counterparty: string | null;
+}
+
+interface DetailFilters {
+  includeDetails: boolean;
+  limit: number;
+  year?: string;
+  month?: string;
+  direction?: 'credit' | 'debit';
+  category?: string;
+  search?: string;
+}
 
 function serialize<T>(data: T): T {
   if (data === null || data === undefined) return data;
@@ -23,329 +75,326 @@ function serialize<T>(data: T): T {
   return data;
 }
 
-/** Coerce value to string or undefined — LLMs often send numbers where we expect strings */
-function str(v: unknown): string | undefined {
-  if (v === null || v === undefined || v === '') return undefined;
-  return String(v);
+function amount(value: number | null | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-async function resolveGroupAccountIds(group_id: string, userId: string): Promise<number[] | undefined> {
-  const accounts = await prisma.bankAccount.findMany({
-    where: { group_id: parseInt(group_id), userId },
-    select: { id: true },
+function count(value: number | bigint | null | undefined): number {
+  if (typeof value === 'bigint') return Number(value);
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function shorten(value: string | null | undefined, maxLength = 80): string {
+  const normalized = (value || '').replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLength) return normalized;
+  return `${normalized.slice(0, maxLength - 3).trim()}...`;
+}
+
+function formatAmount(value: number): string {
+  return value.toLocaleString('de-DE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   });
-  return accounts.length > 0 ? accounts.map(a => a.id) : undefined;
 }
 
-async function accountFilterSql(params: any[], opts: { account_id?: string; group_id?: string }, userId: string): Promise<string> {
-  let sql = ' AND a.userId = ?';
-  params.push(userId);
-
-  if (opts.group_id) {
-    const ids = await resolveGroupAccountIds(opts.group_id, userId);
-    if (ids && ids.length > 0) {
-      sql += ` AND t.account_id IN (${ids.map(() => '?').join(',')})`;
-      params.push(...ids);
-    } else {
-      // Group has no accounts — return no results
-      sql += ' AND 1=0';
-    }
-  } else if (opts.account_id) {
-    sql += ' AND t.account_id = ?';
-    params.push(parseInt(opts.account_id));
-  } else {
-    sql += ' AND a.is_active = 1';
+function textFromMessage(message: any): string {
+  if (typeof message?.content === 'string') {
+    return message.content;
   }
-  return sql;
+  if (Array.isArray(message?.parts)) {
+    return message.parts
+      .filter((part: any) => part?.type === 'text' && typeof part.content === 'string')
+      .map((part: any) => part.content)
+      .join('');
+  }
+  return '';
 }
 
-// ── Tool definitions ────────────────────────────────────────────────
-// Input schemas use z.any() for fields the LLM might send as numbers or strings.
-// No outputSchema — avoids validation errors on tool results.
-
-function buildTools(userId: string) {
-  // 1. queryTransactions
-  const queryTransactionsDef = toolDefinition({
-    name: 'queryTransactions',
-    description: 'Suche und filtere Transaktionen nach verschiedenen Kriterien. Gibt einzelne Buchungen zurueck.',
-    inputSchema: z.object({
-      month: z.any().optional().describe('Monat als Zahl (1-12)'),
-      year: z.any().optional().describe('Jahr (z.B. 2025)'),
-      category: z.any().optional().describe('Kategorie-Name'),
-      direction: z.any().optional().describe('debit=Ausgabe, credit=Einnahme'),
-      search: z.any().optional().describe('Freitext-Suche in Beschreibung und Empfaenger'),
-      counterparty: z.any().optional().describe('Name des Zahlungsempfaengers/Auftraggebers'),
-      limit: z.any().optional().describe('Max. Anzahl Ergebnisse (Standard 20, Max 50)'),
-      account_id: z.any().optional().describe('Bestimmtes Bankkonto (ID)'),
-      group_id: z.any().optional().describe('Kontogruppen-ID (filtert auf alle Konten der Gruppe)'),
-    }),
-  });
-
-  const queryTransactions = queryTransactionsDef.server(async (raw: any) => {
-    try {
-      const year = str(raw.year);
-      const month = str(raw.month);
-      const account_id = str(raw.account_id);
-      const group_id = str(raw.group_id);
-      const category = str(raw.category);
-      const direction = str(raw.direction);
-      const search = str(raw.search);
-      const counterparty = str(raw.counterparty);
-      const limit = Math.min(Number(raw.limit) || 20, 50);
-
-      const params: any[] = [];
-      let sql = `SELECT t.id, t.bu_date, t.amount, t.direction, t.counterparty, t.description, t.category, a.bank as bank_name
-        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE 1=1`;
-      sql += await accountFilterSql(params, { account_id, group_id }, userId);
-      if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
-      if (month) { sql += " AND strftime('%m', t.bu_date) = ?"; params.push(month.padStart(2, '0')); }
-      if (category) { sql += ' AND t.category = ?'; params.push(category); }
-      if (direction) { sql += ' AND t.direction = ?'; params.push(direction); }
-      if (search) { sql += ' AND (t.description LIKE ? OR t.counterparty LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
-      if (counterparty) { sql += ' AND t.counterparty LIKE ?'; params.push(`%${counterparty}%`); }
-      sql += ' ORDER BY t.bu_date DESC LIMIT ?';
-      params.push(limit);
-      const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
-      return serialize({ transactions: rows, count: rows.length });
-    } catch (err: any) {
-      console.error('[Chat Tool] queryTransactions failed.');
-      return { transactions: [], count: 0, error: 'Transaktionen konnten nicht gelesen werden.' };
-    }
-  });
-
-  // 2. getMonthlyAnalysis
-  const getMonthlyAnalysisDef = toolDefinition({
-    name: 'getMonthlyAnalysis',
-    description: 'Zeigt monatliche Einnahmen, Ausgaben und Anzahl der Buchungen. Gut fuer Trends und Vergleiche.',
-    inputSchema: z.object({
-      year: z.any().optional().describe('Jahr filtern (z.B. 2025)'),
-      account_id: z.any().optional().describe('Bestimmtes Bankkonto (ID)'),
-      group_id: z.any().optional().describe('Kontogruppen-ID (filtert auf alle Konten der Gruppe)'),
-    }),
-  });
-
-  const getMonthlyAnalysis = getMonthlyAnalysisDef.server(async (raw: any) => {
-    try {
-      const year = str(raw.year);
-      const account_id = str(raw.account_id);
-      const group_id = str(raw.group_id);
-      const params: any[] = [];
-      let sql = `SELECT strftime('%Y-%m', t.bu_date) as month,
-        SUM(CASE WHEN t.direction='credit' THEN t.amount ELSE 0 END) as income,
-        SUM(CASE WHEN t.direction='debit' THEN t.amount ELSE 0 END) as expenses,
-        COUNT(*) as count
-        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE 1=1`;
-      sql += await accountFilterSql(params, { account_id, group_id }, userId);
-      if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
-      sql += ' GROUP BY month ORDER BY month ASC';
-      const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
-      return serialize({ months: rows });
-    } catch (err: any) {
-      console.error('[Chat Tool] getMonthlyAnalysis failed.');
-      return { months: [], error: 'Monatsanalyse konnte nicht gelesen werden.' };
-    }
-  });
-
-  // 3. getCategoryBreakdown
-  const getCategoryBreakdownDef = toolDefinition({
-    name: 'getCategoryBreakdown',
-    description: 'Zeigt Ausgaben oder Einnahmen aufgeschluesselt nach Kategorie. Gut fuer "Wo gebe ich am meisten aus?"',
-    inputSchema: z.object({
-      year: z.any().optional().describe('Jahr (z.B. 2025)'),
-      month: z.any().optional().describe('Monat als Zahl (1-12)'),
-      direction: z.any().optional().describe('debit=Ausgaben, credit=Einnahmen. Standard: debit'),
-      account_id: z.any().optional().describe('Bestimmtes Bankkonto (ID)'),
-      group_id: z.any().optional().describe('Kontogruppen-ID (filtert auf alle Konten der Gruppe)'),
-    }),
-  });
-
-  const getCategoryBreakdown = getCategoryBreakdownDef.server(async (raw: any) => {
-    try {
-      const year = str(raw.year);
-      const month = str(raw.month);
-      const direction = str(raw.direction) || 'debit';
-      const account_id = str(raw.account_id);
-      const group_id = str(raw.group_id);
-      const params: any[] = [direction];
-      let sql = `SELECT t.category, SUM(t.amount) as total, COUNT(*) as count
-        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
-        WHERE t.direction = ?`;
-      sql += await accountFilterSql(params, { account_id, group_id }, userId);
-      if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
-      if (month) { sql += " AND strftime('%m', t.bu_date) = ?"; params.push(month.padStart(2, '0')); }
-      sql += ' GROUP BY t.category ORDER BY total DESC';
-      const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
-      return serialize({ categories: rows });
-    } catch (err: any) {
-      console.error('[Chat Tool] getCategoryBreakdown failed.');
-      return { categories: [], error: 'Kategorieanalyse konnte nicht gelesen werden.' };
-    }
-  });
-
-  // 4. getSummary
-  const getSummaryDef = toolDefinition({
-    name: 'getSummary',
-    description: 'Gibt eine Gesamtuebersicht: Anzahl Transaktionen, Gesamteinnahmen, Gesamtausgaben, Zeitraum.',
-    inputSchema: z.object({
-      account_id: z.any().optional().describe('Bestimmtes Bankkonto (ID)'),
-      group_id: z.any().optional().describe('Kontogruppen-ID (filtert auf alle Konten der Gruppe)'),
-    }),
-  });
-
-  const getSummary = getSummaryDef.server(async (raw: any) => {
-    try {
-      const account_id = str(raw.account_id);
-      const group_id = str(raw.group_id);
-      const params: any[] = [];
-      let sql = `SELECT COUNT(*) as total_transactions,
-        SUM(CASE WHEN t.direction='credit' THEN t.amount ELSE 0 END) as total_income,
-        SUM(CASE WHEN t.direction='debit' THEN t.amount ELSE 0 END) as total_expenses,
-        MIN(t.bu_date) as earliest, MAX(t.bu_date) as latest
-        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE 1=1`;
-      sql += await accountFilterSql(params, { account_id, group_id }, userId);
-      const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
-      const row = serialize(rows)[0] || {};
-      return {
-        total_transactions: row.total_transactions || 0,
-        total_income: row.total_income || 0,
-        total_expenses: row.total_expenses || 0,
-        earliest: row.earliest || null,
-        latest: row.latest || null,
-      };
-    } catch (err: any) {
-      console.error('[Chat Tool] getSummary failed.');
-      return { total_transactions: 0, total_income: 0, total_expenses: 0, earliest: null, latest: null, error: 'Zusammenfassung konnte nicht gelesen werden.' };
-    }
-  });
-
-  // 5. getAccounts
-  const getAccountsDef = toolDefinition({
-    name: 'getAccounts',
-    description: 'Listet alle Bankkonten des Nutzers mit Anzahl der Transaktionen auf.',
-    inputSchema: z.object({}).passthrough(),
-  });
-
-  const getAccounts = getAccountsDef.server(async () => {
-    try {
-      const rows: any[] = await prisma.$queryRawUnsafe(
-        `SELECT a.id, a.name, a.bank, a.iban, a.account_type, a.is_active, a.group_id,
-          g.name as group_name, COUNT(t.id) as tx_count
-        FROM bank_accounts a
-        LEFT JOIN transactions t ON t.account_id = a.id
-        LEFT JOIN account_groups g ON a.group_id = g.id
-        WHERE a.userId = ?
-        GROUP BY a.id ORDER BY a.bank, a.name`,
-        userId,
-      );
-      return serialize({ accounts: rows });
-    } catch (err: any) {
-      console.error('[Chat Tool] getAccounts failed.');
-      return { accounts: [], error: 'Konten konnten nicht gelesen werden.' };
-    }
-  });
-
-  // 6. getCategoryMonthly
-  const getCategoryMonthlyDef = toolDefinition({
-    name: 'getCategoryMonthly',
-    description: 'Zeigt Kategorie-Trends ueber die Monate. Gut fuer "Wie entwickeln sich meine Ausgaben fuer X?"',
-    inputSchema: z.object({
-      year: z.any().optional().describe('Jahr (z.B. 2025)'),
-      account_id: z.any().optional().describe('Bestimmtes Bankkonto (ID)'),
-      group_id: z.any().optional().describe('Kontogruppen-ID (filtert auf alle Konten der Gruppe)'),
-    }),
-  });
-
-  const getCategoryMonthly = getCategoryMonthlyDef.server(async (raw: any) => {
-    try {
-      const year = str(raw.year);
-      const account_id = str(raw.account_id);
-      const group_id = str(raw.group_id);
-      const params: any[] = [];
-      let sql = `SELECT t.category, strftime('%Y-%m', t.bu_date) as month, SUM(t.amount) as total, COUNT(*) as count
-        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
-        WHERE t.direction = 'debit'`;
-      sql += await accountFilterSql(params, { account_id, group_id }, userId);
-      if (year) { sql += " AND strftime('%Y', t.bu_date) = ?"; params.push(year); }
-      sql += ' GROUP BY t.category, month ORDER BY t.category, month';
-      const rows: any[] = await prisma.$queryRawUnsafe(sql, ...params);
-      return serialize({ data: rows });
-    } catch (err: any) {
-      console.error('[Chat Tool] getCategoryMonthly failed.');
-      return { data: [], error: 'Kategorie-Trends konnten nicht gelesen werden.' };
-    }
-  });
-
-  // 7. getAccountGroups
-  const getAccountGroupsDef = toolDefinition({
-    name: 'getAccountGroups',
-    description: 'Listet alle Kontogruppen des Nutzers auf, inkl. zugehoerige Konten und Transaktionsanzahl.',
-    inputSchema: z.object({}).passthrough(),
-  });
-
-  const getAccountGroups = getAccountGroupsDef.server(async () => {
-    try {
-      const groups = await prisma.accountGroup.findMany({
-        where: { userId },
-        include: { accounts: true },
-        orderBy: { name: 'asc' },
-      });
-
-      const allAccountIds = groups.flatMap(g => g.accounts.map(a => a.id));
-      let txCounts: Record<number, number> = {};
-      if (allAccountIds.length > 0) {
-        const rows: any[] = await prisma.$queryRawUnsafe(
-          `SELECT account_id, COUNT(*) as count FROM transactions WHERE account_id IN (${allAccountIds.map(() => '?').join(',')}) GROUP BY account_id`,
-          ...allAccountIds,
-        );
-        for (const r of rows) txCounts[Number(r.account_id)] = Number(r.count);
-      }
-
-      return {
-        groups: groups.map(g => ({
-          id: g.id,
-          name: g.name,
-          account_type: g.account_type,
-          is_active: g.is_active,
-          accounts: g.accounts.map(a => ({
-            id: a.id,
-            name: a.name,
-            bank: a.bank,
-            iban: a.iban,
-            transaction_count: txCounts[a.id] || 0,
-          })),
-          transaction_count: g.accounts.reduce((sum, a) => sum + (txCounts[a.id] || 0), 0),
-        })),
-      };
-    } catch (err: any) {
-      console.error('[Chat Tool] getAccountGroups failed.');
-      return { groups: [], error: 'Kontogruppen konnten nicht gelesen werden.' };
-    }
-  });
-
-  // 8. updateCategory
-  const updateCategoryDef = toolDefinition({
-    name: 'updateCategory',
-    description: 'Temporarily disabled. Kategorie-Aenderungen sind erst wieder erlaubt, wenn eine explizite serverseitige Bestaetigung implementiert ist.',
-    inputSchema: z.object({
-      transaction_ids: z.array(z.any()).describe('Array von Transaktions-IDs'),
-      category: z.any().describe('Name der neuen Kategorie (muss existieren)'),
-    }),
-  });
-
-  const updateCategory = updateCategoryDef.server(async (raw: any) => {
-    return {
-      success: false,
-      updated: 0,
-      error: 'Kategorie-Aenderungen per Chat sind voruebergehend deaktiviert, bis eine explizite Bestaetigung implementiert ist.',
-    };
-  });
-
-  return [queryTransactions, getMonthlyAnalysis, getCategoryBreakdown, getSummary, getAccounts, getCategoryMonthly, getAccountGroups, updateCategory];
+function trimMessageContent(content: string, maxLength = 2000): string {
+  const normalized = content.trim();
+  if (normalized.length <= maxLength) return normalized;
+  return `${normalized.slice(0, maxLength).trim()}...`;
 }
 
-// ── System prompt ───────────────────────────────────────────────────
+function latestUserQuestion(messages: any[]): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index]?.role === 'user') {
+      return textFromMessage(messages[index]);
+    }
+  }
+  return '';
+}
 
-function buildSystemPrompt(): string {
+function toChatMessages(messages: any[], systemPrompt: string): ChatCompletionMessage[] {
+  const history = messages
+    .filter((message: any) => message?.role === 'user' || message?.role === 'assistant')
+    .slice(-12)
+    .map((message: any) => ({
+      role: message.role as 'user' | 'assistant',
+      content: trimMessageContent(textFromMessage(message)),
+    }))
+    .filter(message => message.content.length > 0);
+
+  return [
+    { role: 'system', content: systemPrompt },
+    ...history,
+  ];
+}
+
+function extractMonth(question: string): string | undefined {
+  const lower = question.toLowerCase();
+  const monthNames: Record<string, string> = {
+    januar: '01',
+    februar: '02',
+    maerz: '03',
+    märz: '03',
+    april: '04',
+    mai: '05',
+    juni: '06',
+    juli: '07',
+    august: '08',
+    september: '09',
+    oktober: '10',
+    november: '11',
+    dezember: '12',
+  };
+
+  for (const [name, value] of Object.entries(monthNames)) {
+    if (lower.includes(name)) return value;
+  }
+
+  const numericMatch = lower.match(/\b(?:monat|month)\s*(\d{1,2})\b/) || lower.match(/\b(\d{1,2})\.(?:\s|\d{4}\b)/);
+  if (!numericMatch) return undefined;
+
+  const month = Number(numericMatch[1]);
+  if (month < 1 || month > 12) return undefined;
+  return String(month).padStart(2, '0');
+}
+
+function extractDetailFilters(question: string, categories: string[]): DetailFilters {
+  const lower = question.toLowerCase();
+  const now = new Date();
+  const includeDetails = /\b(transaktion|transaktionen|buchung|buchungen|zahlungen|liste|zeig|zeige|details|einzel)\b/i.test(question);
+  const requestedLimit = Number(lower.match(/\b(?:letzten|letzte|last|limit)\s+(\d{1,3})\b/)?.[1] || lower.match(/\b(\d{1,3})\s+(?:transaktionen|buchungen)\b/)?.[1]);
+  const limit = Math.max(1, Math.min(requestedLimit || 20, 20));
+
+  let year = lower.match(/\b(20\d{2}|19\d{2})\b/)?.[1];
+  let month = extractMonth(question);
+
+  if (lower.includes('dieser monat') || lower.includes('aktueller monat')) {
+    year = String(now.getFullYear());
+    month = String(now.getMonth() + 1).padStart(2, '0');
+  } else if (lower.includes('letzter monat') || lower.includes('vergangener monat')) {
+    const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    year = String(previousMonth.getFullYear());
+    month = String(previousMonth.getMonth() + 1).padStart(2, '0');
+  } else if (lower.includes('dieses jahr') || lower.includes('aktuelles jahr')) {
+    year = String(now.getFullYear());
+  } else if (lower.includes('letztes jahr') || lower.includes('vergangenes jahr')) {
+    year = String(now.getFullYear() - 1);
+  }
+
+  let direction: 'credit' | 'debit' | undefined;
+  if (/\b(einnahme|einnahmen|gutschrift|gutschriften|gehalt)\b/i.test(question)) {
+    direction = 'credit';
+  } else if (/\b(ausgabe|ausgaben|abbuchung|abbuchungen|zahlung|zahlungen|kosten)\b/i.test(question)) {
+    direction = 'debit';
+  }
+
+  const category = categories.find(name => lower.includes(name.toLowerCase()));
+  const quoted = question.match(/["'`„“](.{3,60}?)["'`”“]/)?.[1]?.trim();
+
+  return {
+    includeDetails,
+    limit,
+    year,
+    month,
+    direction,
+    category,
+    search: quoted,
+  };
+}
+
+async function queryTransactionDetails(userId: string, filters: DetailFilters): Promise<TransactionDetailRow[]> {
+  if (!filters.includeDetails) return [];
+
+  const params: any[] = [userId];
+  let sql = `SELECT t.bu_date, t.amount, t.direction, t.category, t.description, t.counterparty
+    FROM transactions t
+    INNER JOIN bank_accounts a ON t.account_id = a.id
+    WHERE a.userId = ? AND a.is_active = 1`;
+
+  if (filters.year) {
+    sql += " AND strftime('%Y', t.bu_date) = ?";
+    params.push(filters.year);
+  }
+  if (filters.month) {
+    sql += " AND strftime('%m', t.bu_date) = ?";
+    params.push(filters.month);
+  }
+  if (filters.direction) {
+    sql += ' AND t.direction = ?';
+    params.push(filters.direction);
+  }
+  if (filters.category) {
+    sql += ' AND t.category = ?';
+    params.push(filters.category);
+  }
+  if (filters.search) {
+    sql += ' AND (t.description LIKE ? OR t.counterparty LIKE ?)';
+    params.push(`%${filters.search}%`, `%${filters.search}%`);
+  }
+
+  sql += ' ORDER BY t.bu_date DESC, t.id DESC LIMIT ?';
+  params.push(filters.limit);
+
+  const rows = await prisma.$queryRawUnsafe<TransactionDetailRow[]>(sql, ...params);
+  return serialize(rows);
+}
+
+function buildFinanceContextText(params: {
+  accounts: AccountSummaryRow[];
+  summary: SummaryRow;
+  categoryTotals: CategoryTotalRow[];
+  monthlyTotals: MonthlyTotalRow[];
+  detailRows: TransactionDetailRow[];
+}): string {
+  const totalIncome = amount(params.summary.total_income);
+  const totalExpenses = amount(params.summary.total_expenses);
+  const netAmount = totalIncome - totalExpenses;
+
+  const accountLines = params.accounts.map(account => {
+    const status = account.is_active ? 'aktiv' : 'inaktiv';
+    const group = account.group_name ? `, Gruppe: ${shorten(account.group_name, 40)}` : '';
+    return `- ${shorten(account.name || 'Unbenanntes Konto', 50)} (${shorten(account.account_type || 'unbekannt', 30)}, ${shorten(account.bank || 'unbekannte Bank', 40)}, ${status}${group}, Buchungen: ${count(account.tx_count)})`;
+  });
+
+  const categoryLines = params.categoryTotals.map(row => {
+    const label = row.direction === 'credit' ? 'Einnahmen' : 'Ausgaben';
+    return `- ${shorten(row.category || 'Ohne Kategorie', 50)} (${label}): ${formatAmount(amount(row.total))} EUR, ${count(row.count)} Buchungen`;
+  });
+
+  const monthlyLines = params.monthlyTotals.map(row => {
+    const income = amount(row.income);
+    const expenses = amount(row.expenses);
+    return `- ${row.month || 'Unbekannt'}: Einnahmen ${formatAmount(income)} EUR, Ausgaben ${formatAmount(expenses)} EUR, Netto ${formatAmount(income - expenses)} EUR, ${count(row.count)} Buchungen`;
+  });
+
+  const detailLines = params.detailRows.map(row => {
+    const sign = row.direction === 'credit' ? '+' : '-';
+    const label = shorten(row.description || row.counterparty || 'Ohne Beschreibung', 70);
+    return `- ${row.bu_date || 'Unbekannt'}: ${sign}${formatAmount(amount(row.amount))} EUR, ${shorten(row.category || 'Ohne Kategorie', 40)}, ${label}`;
+  });
+
+  return [
+    'Serverseitig gelesener Finanzkontext (kompakt, read-only, ohne IBANs):',
+    '',
+    `Konten: ${params.accounts.length}`,
+    accountLines.length > 0 ? accountLines.join('\n') : '- Keine Konten gefunden',
+    '',
+    'Gesamtuebersicht:',
+    `- Transaktionen: ${count(params.summary.total_transactions)}`,
+    `- Zeitraum: ${params.summary.earliest || 'unbekannt'} bis ${params.summary.latest || 'unbekannt'}`,
+    `- Einnahmen gesamt: ${formatAmount(totalIncome)} EUR`,
+    `- Ausgaben gesamt: ${formatAmount(totalExpenses)} EUR`,
+    `- Netto: ${formatAmount(netAmount)} EUR`,
+    '',
+    'Kategorie-Summen (begrenzt):',
+    categoryLines.length > 0 ? categoryLines.join('\n') : '- Keine Kategorie-Summen gefunden',
+    '',
+    'Monatliche Summen (begrenzt):',
+    monthlyLines.length > 0 ? monthlyLines.join('\n') : '- Keine Monats-Summen gefunden',
+    '',
+    'Einzeltransaktionen:',
+    detailLines.length > 0
+      ? detailLines.join('\n')
+      : '- Nicht enthalten. Einzelne Buchungen werden nur bei Detailfragen mit maximal 20 Treffern bereitgestellt.',
+  ].join('\n');
+}
+
+async function buildFinanceContext(userId: string, question: string): Promise<string> {
+  const accountsPromise = prisma.$queryRawUnsafe<AccountSummaryRow[]>(
+    `SELECT a.name, a.bank, a.account_type, a.is_active, g.name as group_name, COUNT(t.id) as tx_count
+      FROM bank_accounts a
+      LEFT JOIN transactions t ON t.account_id = a.id
+      LEFT JOIN account_groups g ON a.group_id = g.id
+      WHERE a.userId = ?
+      GROUP BY a.id
+      ORDER BY a.is_active DESC, a.bank, a.name
+      LIMIT 50`,
+    userId,
+  );
+
+  const summaryPromise = prisma.$queryRawUnsafe<SummaryRow[]>(
+    `SELECT COUNT(*) as total_transactions,
+      SUM(CASE WHEN t.direction='credit' THEN t.amount ELSE 0 END) as total_income,
+      SUM(CASE WHEN t.direction='debit' THEN t.amount ELSE 0 END) as total_expenses,
+      MIN(t.bu_date) as earliest,
+      MAX(t.bu_date) as latest
+      FROM transactions t
+      INNER JOIN bank_accounts a ON t.account_id = a.id
+      WHERE a.userId = ? AND a.is_active = 1`,
+    userId,
+  );
+
+  const categoryTotalsPromise = prisma.$queryRawUnsafe<CategoryTotalRow[]>(
+    `SELECT t.category, t.direction, SUM(t.amount) as total, COUNT(*) as count
+      FROM transactions t
+      INNER JOIN bank_accounts a ON t.account_id = a.id
+      WHERE a.userId = ? AND a.is_active = 1
+      GROUP BY t.category, t.direction
+      ORDER BY t.direction, total DESC
+      LIMIT 40`,
+    userId,
+  );
+
+  const monthlyTotalsPromise = prisma.$queryRawUnsafe<MonthlyTotalRow[]>(
+    `SELECT strftime('%Y-%m', t.bu_date) as month,
+      SUM(CASE WHEN t.direction='credit' THEN t.amount ELSE 0 END) as income,
+      SUM(CASE WHEN t.direction='debit' THEN t.amount ELSE 0 END) as expenses,
+      COUNT(*) as count
+      FROM transactions t
+      INNER JOIN bank_accounts a ON t.account_id = a.id
+      WHERE a.userId = ? AND a.is_active = 1
+      GROUP BY month
+      ORDER BY month DESC
+      LIMIT 36`,
+    userId,
+  );
+
+  const [accountsRaw, summaryRaw, categoryTotalsRaw, monthlyTotalsRaw] = await Promise.all([
+    accountsPromise,
+    summaryPromise,
+    categoryTotalsPromise,
+    monthlyTotalsPromise,
+  ]);
+
+  const accounts = serialize(accountsRaw);
+  const summary = serialize(summaryRaw)[0] || {
+    total_transactions: 0,
+    total_income: 0,
+    total_expenses: 0,
+    earliest: null,
+    latest: null,
+  };
+  const categoryTotals = serialize(categoryTotalsRaw);
+  const monthlyTotals = serialize(monthlyTotalsRaw).reverse();
+  const categories = categoryTotals
+    .map(row => row.category)
+    .filter((category): category is string => Boolean(category));
+  const detailFilters = extractDetailFilters(question, categories);
+  const detailRows = await queryTransactionDetails(userId, detailFilters);
+
+  return buildFinanceContextText({
+    accounts,
+    summary,
+    categoryTotals,
+    monthlyTotals,
+    detailRows,
+  });
+}
+
+function buildSystemPrompt(financeContext: string): string {
   const now = new Date();
   const today = now.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
   const monthName = now.toLocaleDateString('de-DE', { month: 'long' });
@@ -356,102 +405,148 @@ function buildSystemPrompt(): string {
 
 Heute ist der ${today}. Der aktuelle Monat ist ${monthName} ${year} (year="${year}", month="${month}").
 
-Deine Faehigkeiten:
-- Transaktionen suchen und filtern (nach Datum, Kategorie, Empfaenger, Betrag)
-- Monatliche Einnahmen/Ausgaben analysieren und vergleichen
-- Ausgaben nach Kategorien aufschluesseln
-- Gesamtuebersicht ueber alle Finanzdaten geben
-- Bankkonten auflisten
-- Kontogruppen auflisten und nach Gruppen filtern
-- Kategorie-Trends ueber Zeit zeigen
-- Kategorie-Aenderungen sind aktuell deaktiviert
+Du bekommst Finanzdaten ausschliesslich als kompakten serverseitigen Kontext. Es gibt keine Tools und keine Schreibfunktionen.
 
 Regeln:
 - Antworte IMMER auf Deutsch
 - Verwende deutsches Zahlenformat (1.234,56 EUR) und deutsches Datumsformat (DD.MM.YYYY)
-- Verwende IMMER die verfuegbaren Tools bevor du eine Frage zu Finanzdaten beantwortest
+- Beantworte Finanzfragen nur anhand des bereitgestellten Kontexts
 - Gib KEINE Finanzberatung oder Anlageempfehlungen
 - Sei praezise und fasse Ergebnisse uebersichtlich zusammen
-- Wenn du keine passenden Daten findest, sage das ehrlich
-- Wenn ein Tool leere Ergebnisse liefert, teile dem Nutzer mit dass keine Daten fuer den Zeitraum gefunden wurden
+- Wenn der Kontext nicht reicht, sage ehrlich, welche Information fehlt
 - Runde Betraege auf 2 Dezimalstellen
-- Uebergib year und month IMMER als Strings an die Tools (z.B. "2025", "7")
 - Aendere keine Kategorien und loese keine Schreiboperationen aus
-- Wenn der Nutzer nach einer Kontogruppe fragt, verwende getAccountGroups um die Gruppen-ID zu ermitteln, dann filtere mit group_id
+- Erfinde keine einzelnen Buchungen, IBANs, Kontonummern oder Details
 
 Formatierung (Markdown):
-- Deine Antworten werden als Markdown gerendert — nutze das aktiv
 - Verwende **fett** fuer Betraege und wichtige Zahlen
-- Verwende Tabellen (| Spalte | ...) fuer strukturierte Daten wie Kategorien, monatliche Uebersichten oder Transaktionslisten
-- Verwende Aufzaehlungen (- ...) fuer kurze Listen
-- Verwende Ueberschriften (### ...) um laengere Antworten zu gliedern
-- Halte Antworten kompakt und uebersichtlich`;
+- Verwende Tabellen fuer strukturierte Daten, wenn es die Lesbarkeit verbessert
+- Halte Antworten kompakt und uebersichtlich
+
+${financeContext}`;
 }
 
-// ── POST /api/chat ──────────────────────────────────────────────────
+function sseWrite(res: Response, chunk: Record<string, unknown>): void {
+  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+}
+
+function sseDone(res: Response): void {
+  res.write('data: [DONE]\n\n');
+}
+
+function beginSse(res: Response): void {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+}
+
+function emitTextResponse(res: Response, content: string, model: string): void {
+  const timestamp = Date.now();
+  const runId = `chat-${timestamp}`;
+  const messageId = `msg-${timestamp}`;
+
+  sseWrite(res, { type: 'RUN_STARTED', timestamp, runId, model });
+  sseWrite(res, { type: 'TEXT_MESSAGE_START', timestamp: Date.now(), messageId, role: 'assistant', model });
+  sseWrite(res, { type: 'TEXT_MESSAGE_CONTENT', timestamp: Date.now(), messageId, delta: content, model });
+  sseWrite(res, { type: 'TEXT_MESSAGE_END', timestamp: Date.now(), messageId, model });
+  sseWrite(res, { type: 'RUN_FINISHED', timestamp: Date.now(), runId, finishReason: 'stop', model });
+  sseDone(res);
+  res.end();
+}
+
+function emitGenericError(res: Response, model?: string): void {
+  const timestamp = Date.now();
+  const runId = `chat-${timestamp}`;
+
+  if (!res.headersSent) {
+    beginSse(res);
+  }
+
+  sseWrite(res, {
+    type: 'RUN_ERROR',
+    timestamp,
+    runId,
+    model,
+    error: { message: 'Chat-Fehler: Die lokale KI-Anfrage ist fehlgeschlagen.' },
+  });
+  sseDone(res);
+  res.end();
+}
+
+async function callLocalChatCompletion(messages: ChatCompletionMessage[], signal: AbortSignal): Promise<string> {
+  const config = getLocalAiConfig();
+  if (!config) {
+    throw new Error('LOCAL_AI_CONFIG_MISSING');
+  }
+
+  const response = await fetch(`${config.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${config.apiKey}`,
+    },
+    signal,
+    body: JSON.stringify({
+      model: config.model,
+      messages,
+      temperature: 0.2,
+      stream: false,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error('LOCAL_AI_REQUEST_FAILED');
+  }
+
+  const data: any = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    throw new Error('LOCAL_AI_EMPTY_RESPONSE');
+  }
+
+  return content;
+}
 
 chatRouter.post('/chat', async (req: Request, res: Response) => {
   const userId = (req as any).userId as string;
-
   const config = getLocalAiConfig();
+
   if (!config) {
     res.status(400).json({ error: 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.' });
     return;
   }
 
+  const { messages } = req.body;
+  if (!Array.isArray(messages)) {
+    res.status(400).json({ error: 'messages array required' });
+    return;
+  }
+
+  const abortController = new AbortController();
+  req.on('close', () => abortController.abort());
+
   try {
-    const { messages } = req.body;
-    if (!Array.isArray(messages)) {
-      res.status(400).json({ error: 'messages array required' });
-      return;
-    }
-    const adapter = createOpenaiChat(config.model as any, config.apiKey, { baseURL: config.baseUrl });
-    const tools = buildTools(userId);
+    const question = latestUserQuestion(messages);
+    const financeContext = await buildFinanceContext(userId, question);
+    const localMessages = toChatMessages(messages, buildSystemPrompt(financeContext));
+    const assistantResponse = await callLocalChatCompletion(localMessages, abortController.signal);
 
-    const abortController = new AbortController();
-    req.on('close', () => abortController.abort());
-
-    const stream = chat({
-      adapter,
-      messages,
-      tools,
-      systemPrompts: [buildSystemPrompt()],
-    });
-
-    const sseResponse = toServerSentEventsResponse(stream);
-
-    // Bridge Web Response headers to Express
-    sseResponse.headers.forEach((v: string, k: string) => res.setHeader(k, v));
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    const reader = sseResponse.body?.getReader();
-    if (!reader) {
-      res.end();
-      return;
-    }
-
-    const decoder = new TextDecoder();
-    const pump = async () => {
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done || abortController.signal.aborted) break;
-          res.write(decoder.decode(value, { stream: true }));
-        }
-      } catch (err: any) {
-        console.error('[Chat] Stream failed.');
-      }
-      res.end();
-    };
-
-    pump();
+    beginSse(res);
+    emitTextResponse(res, assistantResponse, config.model);
   } catch (err: any) {
-    console.error('[Chat] Request failed.');
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Chat-Fehler: Die lokale KI-Anfrage ist fehlgeschlagen.' });
+    if (abortController.signal.aborted) {
+      if (!res.headersSent) res.end();
+      return;
     }
+
+    if (err?.message === 'LOCAL_AI_CONFIG_MISSING') {
+      res.status(400).json({ error: 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.' });
+      return;
+    }
+
+    console.error('[Chat] Local AI request failed.');
+    emitGenericError(res, config.model);
   }
 });
 
