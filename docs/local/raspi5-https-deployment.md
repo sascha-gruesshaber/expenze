@@ -2,7 +2,7 @@
 
 Diese Anleitung beschreibt ein lokales Raspberry-Pi-5-Deployment mit Docker Compose, SQLite unter `/srv/expenze/data` und Caddy als HTTPS-Reverse-Proxy.
 
-Die App wird dabei nicht direkt ins LAN veroeffentlicht. Caddy ist der einzige LAN-Einstieg ueber Port 80 und 443.
+Die App wird dabei nicht direkt ins LAN veroeffentlicht. Caddy ist der einzige LAN-Einstieg. In dieser Anleitung wird die App im Browser exakt ueber `https://expenze.home.arpa:8443` geoeffnet.
 
 ## Voraussetzungen
 
@@ -43,6 +43,8 @@ Windows:
 192.168.1.50 expenze.home.arpa
 ```
 
+Wichtig fuer Passkeys: Der hosts- oder DNS-Eintrag muss auf die Raspberry-Pi-IP zeigen. Der Name im Browser muss exakt `expenze.home.arpa` sein; oeffne die App fuer dieses Setup nicht ueber die IP-Adresse.
+
 ## .env fuer HTTPS
 
 Lege auf dem Raspberry Pi eine `.env` aus `.env.template` an. Trage keine echten Secrets in Git ein.
@@ -52,17 +54,30 @@ Empfohlene Werte fuer dieses HTTPS-Setup:
 ```env
 DATABASE_URL="file:./data/banking.db"
 BETTER_AUTH_SECRET="<mindestens-32-zeichen-zufaellig>"
-BETTER_AUTH_URL="https://expenze.home.arpa"
-BETTER_AUTH_TRUSTED_ORIGINS="https://expenze.home.arpa"
+BETTER_AUTH_URL="https://expenze.home.arpa:8443"
+BETTER_AUTH_TRUSTED_ORIGINS="https://expenze.home.arpa:8443"
+PASSKEY_RP_ID="expenze.home.arpa"
+PASSKEY_RP_NAME="expenze"
 
 AI_BASE_URL="http://192.168.1.60:8080/v1"
 AI_API_KEY="local"
 AI_MODEL="<llama-cpp-model-name>"
 ```
 
-`BETTER_AUTH_URL` muss die HTTPS-Adresse enthalten, unter der der Browser die App oeffnet.
+`BETTER_AUTH_URL` muss exakt die HTTPS-Adresse enthalten, unter der der Browser die App oeffnet: `https://expenze.home.arpa:8443`.
 
-`BETTER_AUTH_TRUSTED_ORIGINS` sollte fuer dieses Setup mindestens `https://expenze.home.arpa` enthalten. Wenn du zusaetzliche lokale Testadressen verwendest, fuege sie kommasepariert hinzu.
+`BETTER_AUTH_TRUSTED_ORIGINS` sollte fuer dieses Setup mindestens exakt `https://expenze.home.arpa:8443` enthalten. Wenn du zusaetzliche lokale Testadressen verwendest, fuege sie kommasepariert hinzu.
+
+`PASSKEY_RP_ID` ist die WebAuthn Relying Party ID. Sie darf kein Protokoll und keinen Port enthalten. Fuer `https://expenze.home.arpa:8443` ist der richtige Wert deshalb `expenze.home.arpa`.
+
+`PASSKEY_RP_NAME` ist nur der Anzeigename, den Betriebssystem und Browser beim Anlegen des Passkeys zeigen.
+
+Passkey-Registrierung ist empfindlich gegen abweichende Origins. Diese Werte muessen zusammenpassen:
+
+- Browser-Adresse: `https://expenze.home.arpa:8443`
+- `BETTER_AUTH_URL`: `https://expenze.home.arpa:8443`
+- `BETTER_AUTH_TRUSTED_ORIGINS`: enthaelt `https://expenze.home.arpa:8443`
+- `PASSKEY_RP_ID`: `expenze.home.arpa`
 
 Erzeuge `BETTER_AUTH_SECRET` lokal, zum Beispiel:
 

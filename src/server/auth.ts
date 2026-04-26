@@ -23,9 +23,15 @@ const trustedOrigins = process.env.BETTER_AUTH_TRUSTED_ORIGINS
   ? process.env.BETTER_AUTH_TRUSTED_ORIGINS.split(',').map(s => s.trim())
   : [];
 
+const authBaseURL = process.env.BETTER_AUTH_URL || 'http://localhost:5173';
+const authOrigin = new URL(authBaseURL).origin;
+const passkeyRpID = process.env.PASSKEY_RP_ID?.trim() || new URL(authBaseURL).hostname;
+const passkeyRpName = process.env.PASSKEY_RP_NAME?.trim() || 'expenze';
+
 export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
-  baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:5173',
+  appName: passkeyRpName,
+  baseURL: authBaseURL,
   trustedOrigins,
   database: prismaAdapter(prisma, { provider: 'sqlite' }),
   databaseHooks: {
@@ -55,7 +61,9 @@ export const auth = betterAuth({
       },
     }),
     passkey({
-      rpName: 'expenze',
+      rpID: passkeyRpID,
+      rpName: passkeyRpName,
+      origin: authOrigin,
     }),
   ],
 });
