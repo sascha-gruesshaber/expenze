@@ -23,7 +23,7 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 - Default categories for common expense/income types (groceries, insurance, subscriptions, etc.)
 - Custom categories per user
 - **Rule-based auto-categorization** with regex/keyword matching and priority ordering
-- **AI-powered suggestions** for uncategorized transactions (via OpenRouter)
+- **AI-powered suggestions** for uncategorized transactions via a local OpenAI-compatible AI API
 - Batch recategorization from the transaction list
 
 ### Analytics & Dashboard
@@ -41,15 +41,14 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 ### AI Chat
 - Ask questions about your finances in natural language
 - Streaming responses (SSE) with tool-calling (queries transactions, analyzes categories, summarizes stats)
-- Multiple LLM providers via OpenRouter (Gemini, Claude, DeepSeek, Qwen, etc.)
-- Model browser with pricing and context length info
-- Per-user API keys configured in settings
+- Local OpenAI-compatible AI endpoint configured through environment variables
+- AI prompts may include financial data, so the endpoint should point only to a trusted local/LAN AI API
+- Model quality, strict JSON output, streaming, and tool calling depend on the local AI server and selected model
 
 ### Multi-User & Auth
 - Passwordless authentication (magic links + passkeys/WebAuthn)
 - Full data isolation between users
 - Per-user categories, rules, templates, and settings
-- Per-user OpenRouter API keys (stored in settings, not env)
 
 ### Other
 - German-localized UI
@@ -65,7 +64,7 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 | Backend   | Express 5, Node.js 20                             |
 | Database  | SQLite via Prisma 7                                |
 | Auth      | better-auth (magic link, passkeys)                 |
-| AI        | OpenRouter API, TanStack AI                        |
+| AI        | Local OpenAI-compatible API, TanStack AI            |
 | Charts    | Chart.js, Nivo (Sankey, Treemap, Calendar), pdfjs-dist |
 | Build     | Vite 6, TypeScript 5.7                             |
 | Deploy    | Docker / Docker Compose                            |
@@ -91,6 +90,11 @@ DATABASE_URL="file:../data/banking.db"
 BETTER_AUTH_SECRET="your-secret-at-least-32-characters-long"
 BETTER_AUTH_URL="http://localhost:3000"
 
+# Local OpenAI-compatible AI API
+AI_BASE_URL=http://192.168.178.72:8081/v1
+AI_API_KEY=local
+AI_MODEL=<model-name>
+
 # Optional: Email (magic links logged to console if omitted)
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
@@ -99,7 +103,9 @@ SMTP_PASS=password
 SMTP_FROM=noreply@example.com
 ```
 
-AI features (chat, categorization, PDF import) require an OpenRouter API key — configure it per-user in Settings after login.
+AI features such as chat, categorization, CSV template generation, and PDF import use the configured OpenAI-compatible endpoint. Prompts may contain account names, transaction descriptions, amounts, dates, categories, and imported document text. For private financial data, configure `AI_BASE_URL` only for a trusted AI API in your local network, not for an external model provider. `AI_API_KEY` may be a harmless placeholder such as `local` if your local server requires a bearer token but does not validate it.
+
+The application does not require users to configure personal AI provider keys in the UI. Local model behavior varies: reliable JSON responses, streaming, tool calling, and answer quality depend on the AI server and model you run.
 
 ### Development
 
@@ -188,6 +194,9 @@ src/
 | `BETTER_AUTH_SECRET`          | Yes      | Auth secret (32+ chars)                  |
 | `BETTER_AUTH_URL`             | Yes      | App URL for auth callbacks               |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | No       | Comma-separated CORS origins             |
+| `AI_BASE_URL`                 | For AI   | Local OpenAI-compatible base URL, e.g. `http://192.168.178.72:8081/v1` |
+| `AI_API_KEY`                  | For AI   | Bearer token or local placeholder, e.g. `local` |
+| `AI_MODEL`                    | For AI   | Local model name passed to the AI server |
 | `SMTP_HOST`                   | No       | SMTP server for magic link emails        |
 | `SMTP_PORT`                   | No       | SMTP port                                |
 | `SMTP_USER`                   | No       | SMTP username                            |

@@ -37,7 +37,7 @@ Tests use Vitest + Supertest. Test files are in `src/server/__tests__/`. Auth is
 - **Routes**: `src/server/routes.ts` — all API endpoints (large file, ~2000 lines)
 - **Auth**: `src/server/auth.ts` (better-auth config) + `src/server/authMiddleware.ts` (`requireAuth` middleware attaches `userId`/`userEmail`/`userName` to `req`)
 - **Database**: `src/server/prisma.ts` — singleton Prisma client with better-sqlite3 adapter
-- **AI**: `src/server/ai.ts` (OpenRouter, per-user API keys via `getApiKeyForUser(userId)` — no global env var) + `src/server/chat.ts` (TanStack AI chat with tool-calling, SSE streaming)
+- **AI**: `src/server/ai.ts` should use a local OpenAI-compatible API configured by `AI_BASE_URL`, `AI_API_KEY`, and `AI_MODEL`; `src/server/chat.ts` handles TanStack AI chat with tool-calling and SSE streaming. AI prompts can contain financial data, so do not route them to untrusted external providers or expose provider keys through the browser UI. Local model quality, JSON output, streaming, and tool calling depend on the configured server/model.
 - **Import**: `src/server/importManager.ts` — background job queue for file import processing, preview cache with 30-min TTL
 
 ### Client
