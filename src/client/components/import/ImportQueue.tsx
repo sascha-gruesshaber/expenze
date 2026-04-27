@@ -414,7 +414,7 @@ function AiAnalysisPanel({
   onStart: (context: string, disableThinking: boolean) => void;
 }) {
   const [context, setContext] = useState('');
-  const [disableThinking, setDisableThinking] = useState(false);
+  const [disableThinking, setDisableThinking] = useState(true);
   const isLoading = file.status === 'ai-analyzing';
 
   return (
@@ -526,6 +526,15 @@ function fieldsForConfig(config: any): string[] {
   return [...keys];
 }
 
+function sampleValuesForColumn(headers: string[], sampleRows: string[][], column: string): string[] {
+  const idx = headers.indexOf(column);
+  if (idx < 0) return [];
+  return sampleRows
+    .map(row => row[idx]?.trim())
+    .filter((value): value is string => !!value)
+    .slice(0, 3);
+}
+
 function AiReviewPanel({
   file,
   preview,
@@ -542,6 +551,7 @@ function AiReviewPanel({
   onConfirm: (draft: AiTemplateDraft, saveTemplate: boolean) => void;
 }) {
   const [headers, setHeaders] = useState<string[]>([]);
+  const [sampleRows, setSampleRows] = useState<string[][]>([]);
   const [draft, setDraft] = useState<AiTemplateDraft>({
     config: preview.generatedConfig || {},
     bankName: preview.bank,
@@ -563,25 +573,34 @@ function AiReviewPanel({
   useEffect(() => {
     let cancelled = false;
     const headerLine = String(preview.generatedConfig?.detection?.headerStartsWith || '');
+    const configuredDelimiter = draft.config?.csv?.delimiter === ',' || draft.config?.csv?.delimiter === ';'
+      ? draft.config.csv.delimiter
+      : undefined;
     if (headerLine) {
-      const delimiter = preview.generatedConfig?.csv?.delimiter === ',' || preview.generatedConfig?.csv?.delimiter === ';'
-        ? preview.generatedConfig.csv.delimiter
-        : detectCsvDelimiter(headerLine);
+      const delimiter = configuredDelimiter || detectCsvDelimiter(headerLine);
       setHeaders(parseCsvLine(headerLine, delimiter));
     }
     file.text().then(text => {
       if (cancelled) return;
       const lines = text.split(/\r?\n/).slice(0, 10).filter(l => l.trim());
-      const match = lines.find(line => headerLine && line.trim() === headerLine.trim()) || lines.find(line => line.includes(';') || line.includes(','));
-      if (!match) return;
-      const delimiter = draft.config?.csv?.delimiter === ',' || draft.config?.csv?.delimiter === ';'
-        ? draft.config.csv.delimiter
-        : detectCsvDelimiter(match);
-      const parsed = parseCsvLine(match, delimiter);
-      if (parsed.length > headers.length) setHeaders(parsed);
+      const headerIndex = lines.findIndex(line => headerLine && line.trim() === headerLine.trim());
+      const fallbackIndex = lines.findIndex(line => line.includes(';') || line.includes(','));
+      const index = headerIndex >= 0 ? headerIndex : fallbackIndex;
+      if (index < 0) return;
+      const match = lines[index];
+      const delimiter = configuredDelimiter || detectCsvDelimiter(match);
+      const parsedHeaders = parseCsvLine(match, delimiter);
+      setHeaders(parsedHeaders);
+      setSampleRows(
+        lines
+          .slice(index + 1)
+          .map(line => parseCsvLine(line, delimiter))
+          .filter(row => row.length > 1)
+          .slice(0, 3)
+      );
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [file, preview, draft.config?.csv?.delimiter, headers.length]);
+  }, [file, preview, draft.config?.csv?.delimiter]);
 
   const updateColumn = (field: string, column: string) => {
     setDraft(current => {
@@ -667,11 +686,38 @@ function AiReviewPanel({
             {error}
           </div>
         )}
+        {headers.length > 0 && sampleRows.length > 0 && (
+          <div className="mb-3 rounded-lg border border-border overflow-auto">
+            <table className="w-full text-[11px]">
+              <thead className="bg-surface-2">
+                <tr>
+                  {headers.map((header, index) => (
+                    <th key={`${header}-${index}`} className="px-2 py-1.5 text-left font-medium text-text-3 whitespace-nowrap">
+                      {header || `Spalte ${index + 1}`}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/50">
+                {sampleRows.map((row, rowIndex) => (
+                  <tr key={rowIndex}>
+                    {headers.map((header, colIndex) => (
+                      <td key={`${header}-${colIndex}`} className="px-2 py-1.5 text-text-2 max-w-[180px] truncate" title={row[colIndex] || ''}>
+                        {row[colIndex] || '-'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         <div className="space-y-2 max-h-72 overflow-auto pr-1">
           {fieldsForConfig(draft.config).map(field => {
             const mapping = draft.config?.columns?.[field];
             const value = mapping?.column || '';
             const rationale = draft.mappingRationales?.[field];
+            const samples = value ? sampleValuesForColumn(headers, sampleRows, value) : [];
             return (
               <div key={field} className="rounded-lg border border-border bg-surface-2/30 px-3 py-2">
                 <div className="grid grid-cols-1 md:grid-cols-[150px_1fr] gap-2 items-center">
@@ -690,6 +736,19 @@ function AiReviewPanel({
                     ))}
                   </select>
                 </div>
+                {samples.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {samples.map((sample, index) => (
+                      <span
+                        key={`${field}-${index}`}
+                        className="max-w-full truncate rounded-md bg-surface border border-border px-2 py-1 text-[11px] font-mono text-text-2"
+                        title={sample}
+                      >
+                        {sample}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {rationale && (
                   <div className="mt-1 text-[11px] text-text-3">
                     {rationale}

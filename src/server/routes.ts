@@ -2009,6 +2009,8 @@ router.post('/backfill/counterparty-iban', async (req: Request, res: Response) =
 
 router.get('/bank-templates', async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  await ensureBuiltinTemplates();
+  invalidateTemplateCache();
   const templates = await prisma.bankTemplate.findMany({
     where: { OR: [{ userId }, { is_builtin: true }] },
   });
@@ -2033,6 +2035,8 @@ router.get('/bank-templates', async (req: Request, res: Response) => {
 
 router.get('/bank-templates/:id', async (req: Request, res: Response) => {
   const userId = getUserId(req);
+  await ensureBuiltinTemplates();
+  invalidateTemplateCache();
   const id = req.params.id as string;
   const template = await prisma.bankTemplate.findFirst({ where: { id, OR: [{ userId }, { is_builtin: true }] } });
   if (!template) { res.status(404).json({ error: 'Template not found' }); return; }

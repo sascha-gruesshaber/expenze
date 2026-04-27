@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase } from './helpers.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from '../parsers/registry.js';
-import { detectTemplates, parseFile } from '../parser.js';
+import { detectTemplates } from '../parser.js';
 
 const SPARKASSE_HEADER = '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Beguenstigter/Zahlungspflichtiger";"Kontonummer";"BLZ";"Betrag";"Waehrung";"Info"';
 const SPARKASSE_CSV = [
@@ -24,6 +24,8 @@ describe('GET /api/bank-templates', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThan(0);
+    expect(res.body.map((t: any) => t.name)).not.toContain('Visa Kreditkarte CSV');
+    expect(res.body.map((t: any) => t.name)).not.toContain('Sparkasse Girokonto CSV');
     // All should have parsed config objects
     for (const t of res.body) {
       expect(typeof t.config).toBe('object');
@@ -149,8 +151,8 @@ describe('POST /api/bank-templates/test', () => {
   });
 });
 
-describe('Sparkasse CSV template', () => {
-  it('uses the exact built-in template instead of ambiguous short header templates', async () => {
+describe('Sparkasse CSV import', () => {
+  it('does not use a built-in template when only an ambiguous user template matches', async () => {
     const { prisma } = await import('../prisma.js');
     await prisma.bankTemplate.create({
       data: {
@@ -178,17 +180,16 @@ describe('Sparkasse CSV template', () => {
 
     const matches = await detectTemplates(Buffer.from(SPARKASSE_CSV), 'sparkasse.csv');
 
-    expect(matches).toEqual([{ id: 'csv-sparkasse-giro', name: 'Sparkasse Girokonto CSV' }]);
+    expect(matches).toEqual([{ id: 'short-sparkasse-like-template', name: 'Short Header Bank' }]);
   });
 
-  it('maps Auftragskonto as own IBAN and Kontonummer as counterparty IBAN', async () => {
-    const result = await parseFile(Buffer.from(SPARKASSE_CSV), 'sparkasse.csv', undefined, 'test-user-id');
+  it('goes through AI analysis flow when no custom template matches', async () => {
+    const res = await api()
+      .post('/api/import/preview')
+      .attach('file', Buffer.from(SPARKASSE_CSV), 'sparkasse.csv');
 
-    expect(result.detectedBank).toBe('Sparkasse Girokonto CSV');
-    expect(result.transactions).toHaveLength(1);
-    expect(result.transactions[0].iban).toBe('DE39700543060055194336');
-    expect(result.transactions[0].account_number).toBe('');
-    expect(result.transactions[0].counterparty_iban).toBe('DE93300308800013441006');
-    expect(result.transactions[0].counterparty_bic).toBe('TUBDDEDD');
+    expect(res.status).toBe(200);
+    expect(res.body.requiresAiAnalysis).toBe(true);
+    expect(res.body.reason).toBe('csv');
   });
 });
