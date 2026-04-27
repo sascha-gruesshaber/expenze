@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useState, useRef, useEffect } from 'react';
 import { useChat, fetchServerSentEvents } from '@tanstack/ai-react';
-import { Send, Square, Bot, User, Loader2, Sparkles, AlertCircle } from 'lucide-react';
+import { Send, Square, Bot, User, Loader2, Sparkles, AlertCircle, Brain } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -38,11 +38,13 @@ const SUGGESTIONS = [
 
 function ChatPage() {
   const [input, setInput] = useState('');
+  const [thinkingEnabled, setThinkingEnabled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const { messages, sendMessage, isLoading, stop, error } = useChat({
     connection: fetchServerSentEvents('/api/chat'),
+    body: { thinkingEnabled },
   });
 
   useEffect(() => {
@@ -133,6 +135,23 @@ function ChatPage() {
       {/* Input area */}
       <div className="border-t border-border bg-surface px-6 py-4">
         <form onSubmit={handleSubmit} className="max-w-3xl mx-auto flex gap-2">
+          <button
+            type="button"
+            onClick={() => setThinkingEnabled(value => !value)}
+            disabled={isLoading}
+            aria-pressed={thinkingEnabled}
+            title={thinkingEnabled ? 'Thinking ist aktiviert' : 'Thinking ist deaktiviert'}
+            className={`h-[44px] px-3 rounded-xl border transition-colors flex items-center gap-2 flex-shrink-0 text-[12px] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              thinkingEnabled
+                ? 'bg-accent/10 border-accent/30 text-accent'
+                : 'bg-surface-2 border-border text-text-3 hover:text-text hover:border-border-2'
+            }`}
+          >
+            <Brain size={15} />
+            <span className="hidden sm:inline whitespace-nowrap">
+              Thinking {thinkingEnabled ? 'on' : 'off'}
+            </span>
+          </button>
           <div className="flex-1 relative">
             <textarea
               ref={inputRef}
