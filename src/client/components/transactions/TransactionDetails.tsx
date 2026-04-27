@@ -39,9 +39,6 @@ function Field({ label, value, mono = false }: { label: string; value: string | 
 }
 
 export function TransactionDetails({ transaction, compact = false }: TransactionDetailsProps) {
-  const amount = transaction.amount ?? 0;
-  const isCredit = transaction.direction === 'credit';
-  const amountLabel = `${isCredit ? '+' : '-'} ${fmt(Math.abs(amount))}`;
   const directionLabel = transaction.direction === 'credit'
     ? 'Eingang'
     : transaction.direction === 'debit'
@@ -49,22 +46,17 @@ export function TransactionDetails({ transaction, compact = false }: Transaction
       : transaction.direction || '-';
 
   return (
-    <div className={`rounded-lg border border-border bg-surface-2/40 ${compact ? 'p-2.5' : 'p-3'}`}>
-      <div className="flex items-start justify-between gap-3 mb-2">
-        <div className="min-w-0">
-          <div className="text-[13px] font-medium text-text truncate" title={transaction.counterparty || undefined}>
-            {transaction.counterparty || '-'}
-          </div>
-          <div className="text-[12px] text-text-3 truncate" title={transaction.description || undefined}>
-            {transaction.description || '-'}
-          </div>
+    <div className={`rounded-lg border border-border bg-surface-2/40 overflow-hidden ${compact ? 'p-2.5' : 'p-3'}`}>
+      <div className="min-w-0 mb-2">
+        <div className="text-[13px] font-medium text-text truncate" title={transaction.counterparty || undefined}>
+          {transaction.counterparty || '-'}
         </div>
-        <div className={`text-[13px] font-semibold whitespace-nowrap ${isCredit ? 'text-accent' : 'text-exp-red'}`}>
-          {amountLabel}
+        <div className="text-[12px] text-text-3 truncate" title={transaction.description || undefined}>
+          {transaction.description || '-'}
         </div>
       </div>
 
-      <div className={`grid gap-2 ${compact ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'}`}>
+      <div className={`grid gap-2 ${compact ? 'grid-cols-[repeat(auto-fit,minmax(120px,1fr))]' : 'grid-cols-[repeat(auto-fit,minmax(150px,1fr))]'}`}>
         <Field label="Datum" value={fmtDate(transaction.bu_date)} />
         <Field label="Valuta" value={fmtDate(transaction.value_date)} />
         <Field label="Richtung" value={directionLabel} />
