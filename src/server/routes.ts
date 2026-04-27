@@ -741,7 +741,7 @@ function accountFilterSql(params: any[], query: Record<string, string | undefine
 router.get('/transactions', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { month, year, direction, category, search, limit = '500', account_id, include_savings, group_id, dateFrom, dateTo } = req.query as Record<string, string>;
+    const { month, year, direction, category, search, limit = '500', account_id, include_savings, group_id, dateFrom, dateTo, sortBy = 'date', sortDir = 'desc' } = req.query as Record<string, string>;
     const account_ids = await resolveAccountIds({ group_id }, userId);
 
     let sql = 'SELECT t.*, a.bank as bank_name FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE 1=1';
@@ -756,7 +756,18 @@ router.get('/transactions', async (req: Request, res: Response) => {
     if (category) { sql += ' AND t.category = ?'; params.push(category); }
     if (search) { sql += ' AND (t.description LIKE ? OR t.counterparty LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
 
-    sql += ' ORDER BY t.bu_date DESC LIMIT ?';
+    const sortColumns: Record<string, string> = {
+      date: 't.bu_date',
+      amount: 't.amount',
+      category: 't.category',
+      counterparty: 't.counterparty',
+      type: 't.type',
+      bank: 'a.bank',
+    };
+    const orderColumn = sortColumns[sortBy] || sortColumns.date;
+    const orderDirection = sortDir === 'asc' ? 'ASC' : 'DESC';
+
+    sql += ` ORDER BY ${orderColumn} ${orderDirection}, t.id DESC LIMIT ?`;
     params.push(parseInt(limit));
 
     const rows = await prisma.$queryRawUnsafe(sql, ...params);
@@ -1930,24 +1941,34 @@ router.get('/analysis/daily', async (req: Request, res: Response) => {
 router.get('/analysis/category-monthly', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { year, account_id, include_savings, group_id, dateFrom, dateTo } = req.query as Record<string, string>;
+    const { year, account_id, include_savings, group_id, dateFrom, dateTo, category, direction } = req.query as Record<string, string>;
     const account_ids = await resolveAccountIds({ group_id }, userId);
 
-    let baseSql = ' WHERE t.direction = \'debit\'';
+    let baseSql = ' WHERE 1=1';
     const params: any[] = [];
+    if (direction) {
+      baseSql += ' AND t.direction = ?';
+      params.push(direction);
+    } else if (!category) {
+      baseSql += ' AND t.direction = \'debit\'';
+    }
+    if (category) { baseSql += ' AND t.category = ?'; params.push(category); }
     baseSql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
     baseSql += excludeTransfersSql(params, userId);
     if (year) { baseSql += ` AND strftime('%Y', t.bu_date) = ?`; params.push(year); }
     if (dateFrom) { baseSql += ` AND t.bu_date >= ?`; params.push(dateFrom); }
     if (dateTo) { baseSql += ` AND t.bu_date <= ?`; params.push(dateTo); }
 
-    const topCats: any[] = await prisma.$queryRawUnsafe(
-      `SELECT t.category, CAST(SUM(t.amount) AS REAL) as total
-       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql}
-       GROUP BY t.category ORDER BY total DESC LIMIT 8`,
-      ...params,
-    );
-    const topCatNames = new Set(topCats.map((r: any) => r.category));
+    let topCatNames: Set<string> | null = null;
+    if (!category) {
+      const topCats: any[] = await prisma.$queryRawUnsafe(
+        `SELECT t.category, CAST(SUM(t.amount) AS REAL) as total
+         FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql}
+         GROUP BY t.category ORDER BY total DESC LIMIT 8`,
+        ...params,
+      );
+      topCatNames = new Set(topCats.map((r: any) => r.category));
+    }
 
     const monthlyRows: any[] = await prisma.$queryRawUnsafe(
       `SELECT strftime('%Y-%m', t.bu_date) as month, t.category, CAST(SUM(t.amount) AS REAL) as total
@@ -1961,7 +1982,7 @@ router.get('/analysis/category-monthly', async (req: Request, res: Response) => 
       if (!row.month) continue;
       if (!monthMap.has(row.month)) monthMap.set(row.month, {});
       const cats = monthMap.get(row.month)!;
-      const cat = topCatNames.has(row.category) ? row.category : 'Sonstige';
+      const cat = !topCatNames || topCatNames.has(row.category) ? row.category : 'Sonstige';
       cats[cat] = (cats[cat] || 0) + (Number(row.total) || 0);
     }
 

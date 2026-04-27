@@ -835,11 +835,13 @@ export function useDailySpending(filters: { year?: string; account?: string; dat
   });
 }
 
-export function useCategoryMonthly(filters: { year?: string; account?: string; dateFrom?: string; dateTo?: string }) {
+export function useCategoryMonthly(filters: { year?: string; account?: string; dateFrom?: string; dateTo?: string; category?: string; direction?: string }) {
   const params = new URLSearchParams();
   if (filters.year) params.set('year', filters.year);
   if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
   if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if (filters.category) params.set('category', filters.category);
+  if (filters.direction) params.set('direction', filters.direction);
   if (filters.account) accountParams(params, filters.account);
   const qs = params.toString();
 
