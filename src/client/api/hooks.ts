@@ -157,7 +157,12 @@ export interface ImportPreviewResponse {
   matchingTemplates?: { id: string; name: string }[];
   aiGenerated?: boolean;
   requiresAiConsent?: boolean;
+  requiresAiAnalysis?: boolean;
   reason?: 'pdf' | 'csv';
+  generatedConfig?: any;
+  templateName?: string;
+  templateId?: string;
+  mappingRationales?: Record<string, string>;
 }
 
 export interface ImportConfirmResponse {
@@ -175,8 +180,42 @@ export function uploadForPreview(file: File, templateId?: string): Promise<Impor
   return apiPost<ImportPreviewResponse>('/import/preview', fd);
 }
 
-export function confirmImport(previewId: string, bankName?: string): Promise<ImportConfirmResponse> {
-  return apiPost<ImportConfirmResponse>('/import/confirm', { previewId, bankName });
+export function analyzeCsvImport(
+  file: File,
+  additionalContext: string,
+  disableThinking: boolean,
+): Promise<ImportPreviewResponse> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('additionalContext', additionalContext);
+  fd.append('disableThinking', String(disableThinking));
+  return apiPost<ImportPreviewResponse>('/import/ai-csv/analyze', fd);
+}
+
+export function previewWithTemplate(data: {
+  file: File;
+  config: any;
+  bankName: string;
+  templateName: string;
+  templateId: string;
+  mappingRationales?: Record<string, string>;
+}): Promise<ImportPreviewResponse> {
+  const fd = new FormData();
+  fd.append('file', data.file);
+  fd.append('config', JSON.stringify(data.config));
+  fd.append('bankName', data.bankName);
+  fd.append('templateName', data.templateName);
+  fd.append('templateId', data.templateId);
+  fd.append('mappingRationales', JSON.stringify(data.mappingRationales || {}));
+  return apiPost<ImportPreviewResponse>('/import/preview/template', fd);
+}
+
+export function confirmImport(
+  previewId: string,
+  bankName?: string,
+  options?: { saveTemplate?: boolean; templateName?: string; templateId?: string },
+): Promise<ImportConfirmResponse> {
+  return apiPost<ImportConfirmResponse>('/import/confirm', { previewId, bankName, ...options });
 }
 
 export function discardPreview(previewId: string): Promise<void> {
@@ -705,6 +744,9 @@ export interface BatchSuggestion {
   confidence: 'high' | 'medium' | 'low';
   confidence_score: number;
   count: number;
+  total_abs_amount: number;
+  max_abs_amount: number;
+  avg_abs_amount: number;
   sample_transactions?: Transaction[];
 }
 
@@ -717,6 +759,9 @@ export interface CounterpartyGroup {
   sample_purposes?: string[];
   sample_original_categories?: string[];
   sample_transactions?: Transaction[];
+  total_abs_amount: number;
+  max_abs_amount: number;
+  avg_abs_amount: number;
   direction: string;
   count: number;
 }

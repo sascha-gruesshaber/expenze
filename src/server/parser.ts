@@ -1,9 +1,7 @@
 import { detectParser, detectAllParsers, getParserByTemplateId } from './parsers/registry.js';
 import { decodeBuffer } from './parsers/csvUtils.js';
 import { extractPdfText, convertPdfToCsv, validateSaldo } from './parsers/pdfParser.js';
-import { callAiForText, generateTemplateConfig } from './ai.js';
-import { hasLocalAiConfig } from './localAiConfig.js';
-import { parseWithTemplate } from './parsers/templateParser.js';
+import { callAiForText } from './ai.js';
 import type { ParsedTransaction, BankTemplateConfig } from './parsers/types.js';
 
 export type { ParsedTransaction };
@@ -80,29 +78,6 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   if (parser) {
     const transactions = parser.parse(rawText, filename);
     return { transactions, rawText, detectedBank: parser.bankName };
-  }
-
-  // No built-in parser matched — try AI-generated template for CSV files
-  if (ext === 'csv' && userId && hasLocalAiConfig()) {
-    const sample = rawText.split(/\r?\n/).slice(0, 6).join('\n');
-    const config = await generateTemplateConfig(sample, userId);
-
-    // Override detection with full first line for reliable re-detection
-    const fullFirstLine = rawText.split(/\r?\n/, 1)[0].trim();
-    config.detection.headerStartsWith = fullFirstLine;
-
-    // Derive a bank name from the detection header
-    const bankName = 'KI-Erkennung';
-    const transactions = parseWithTemplate(config, bankName, rawText, filename);
-    if (transactions.length === 0) {
-      throw new Error('KI konnte keine Transaktionen aus der CSV-Datei extrahieren.');
-    }
-    return {
-      transactions,
-      rawText,
-      detectedBank: `${bankName} (KI)`,
-      generatedConfig: { config, bankName },
-    };
   }
 
   throw new Error('Unbekanntes Dateiformat – Datei konnte keinem Parser zugeordnet werden.');

@@ -2,11 +2,12 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { prisma } from './prisma.js';
 import { parseFile, detectTemplates } from './parser.js';
+import { decodeBuffer } from './parsers/csvUtils.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, categorizeGroups, DEFAULT_BATCH_CATEGORIZATION_PROMPT, type CounterpartyGroup } from './ai.js';
+import { suggestCategoryPattern, categorizeGroups, analyzeCsvImportTemplate, DEFAULT_BATCH_CATEGORIZATION_PROMPT, type CounterpartyGroup } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -166,6 +167,111 @@ async function findOrCreateAccount(tx: { iban: string | null; account_number: st
   return account.id;
 }
 
+function firstPhysicalLines(text: string, maxLines: number): string {
+  return text.split(/\r?\n/).slice(0, maxLines).join('\n');
+}
+
+function parseJsonField(value: unknown, fieldName: string): any {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    throw new Error(`${fieldName} ist kein gültiges JSON.`);
+  }
+}
+
+function boolFromBody(value: unknown): boolean {
+  return value === true || value === 'true' || value === '1';
+}
+
+async function createImportPreviewResponse({
+  userId,
+  filename,
+  transactions,
+  detectedBank,
+  saldoWarning,
+  accountInfo,
+  pdfBuffer,
+  generatedConfig,
+}: {
+  userId: string;
+  filename: string;
+  transactions: Awaited<ReturnType<typeof parseFile>>['transactions'];
+  detectedBank: string;
+  saldoWarning?: string;
+  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
+  pdfBuffer?: Buffer;
+  generatedConfig?: {
+    config: BankTemplateConfig;
+    bankName: string;
+    templateName?: string;
+    templateId?: string;
+    mappingRationales?: Record<string, string>;
+  };
+}) {
+  const dedupKeys = transactions.map(tx => computeDedupKey(tx));
+  const uniqueDedupKeys = [...new Set(dedupKeys.filter(Boolean))];
+  const existingDedupKeys = new Set<string>();
+  for (let i = 0; i < uniqueDedupKeys.length; i += 500) {
+    const batch = uniqueDedupKeys.slice(i, i + 500);
+    const rows = await prisma.transaction.findMany({
+      where: {
+        dedup_key: { in: batch },
+        account: { userId },
+      },
+      select: { dedup_key: true },
+    });
+    for (const r of rows) {
+      if (r.dedup_key) existingDedupKeys.add(r.dedup_key);
+    }
+  }
+
+  const duplicateCount = dedupKeys.filter(k => k && existingDedupKeys.has(k)).length;
+  const newCount = transactions.length - duplicateCount;
+
+  const previewId = createPreview(
+    filename,
+    transactions,
+    detectedBank,
+    saldoWarning,
+    undefined,
+    undefined,
+    pdfBuffer,
+    generatedConfig,
+  );
+
+  const previewTransactions = transactions.map((tx, i) => ({
+    bu_date: tx.bu_date,
+    counterparty: tx.counterparty,
+    description: tx.description,
+    amount: tx.amount,
+    direction: tx.direction,
+    type: tx.type,
+    purpose: tx.purpose,
+    currency: tx.currency,
+    balance_after: tx.balance_after,
+    counterparty_iban: tx.counterparty_iban,
+    isDuplicate: !!(dedupKeys[i] && existingDedupKeys.has(dedupKeys[i])),
+  }));
+
+  return {
+    previewId,
+    filename,
+    bank: detectedBank,
+    total: transactions.length,
+    newCount,
+    duplicateCount,
+    saldoWarning,
+    transactions: previewTransactions,
+    accountInfo,
+    aiGenerated: !!generatedConfig,
+    generatedConfig: generatedConfig?.config,
+    templateName: generatedConfig?.templateName,
+    templateId: generatedConfig?.templateId,
+    mappingRationales: generatedConfig?.mappingRationales,
+  };
+}
+
 // Import — non-blocking with progress tracking
 // PDF files should use /import/preview first, then /import/confirm
 router.post('/import', upload.array('files'), async (req: Request, res: Response) => {
@@ -251,13 +357,10 @@ router.post('/import/preview', upload.single('file'), async (req: Request, res: 
           res.json({ conflict: true, matchingTemplates });
           return;
         }
-        // If no templates match a CSV, AI will be needed as fallback
+        // If no templates match a CSV, the user can explicitly start AI analysis.
         if (ext === 'csv' && matchingTemplates.length === 0) {
-          const aiSetting = await prisma.setting.findFirst({ where: { key: 'ai_import_allowed', userId } });
-          if (aiSetting?.value !== 'true') {
-            res.json({ requiresAiConsent: true, reason: 'csv' });
-            return;
-          }
+          res.json({ requiresAiAnalysis: true, reason: 'csv' });
+          return;
         }
       }
     }
@@ -278,60 +381,95 @@ router.post('/import/preview', upload.single('file'), async (req: Request, res: 
       return;
     }
 
-    // Compute dedup info for preview
-    const dedupKeys = transactions.map(tx => computeDedupKey(tx));
-    const uniqueDedupKeys = [...new Set(dedupKeys.filter(Boolean))];
-    const existingDedupKeys = new Set<string>();
-    for (let i = 0; i < uniqueDedupKeys.length; i += 500) {
-      const batch = uniqueDedupKeys.slice(i, i + 500);
-      const rows = await prisma.transaction.findMany({
-        where: {
-          dedup_key: { in: batch },
-          account: { userId },
-        },
-        select: { dedup_key: true },
-      });
-      for (const r of rows) {
-        if (r.dedup_key) existingDedupKeys.add(r.dedup_key);
-      }
-    }
-
-    const duplicateCount = dedupKeys.filter(k => k && existingDedupKeys.has(k)).length;
-    const newCount = transactions.length - duplicateCount;
-
-    // Cache the preview for later confirmation
     const isPdf = file.originalname.toLowerCase().endsWith('.pdf');
-    const previewId = createPreview(file.originalname, transactions, detectedBank, saldoWarning, undefined, undefined, isPdf ? file.buffer : undefined, generatedConfig);
-
-    // Build simplified transaction list for client display
-    const previewTransactions = transactions.map((tx, i) => ({
-      bu_date: tx.bu_date,
-      counterparty: tx.counterparty,
-      description: tx.description,
-      amount: tx.amount,
-      direction: tx.direction,
-      type: tx.type,
-      purpose: tx.purpose,
-      currency: tx.currency,
-      balance_after: tx.balance_after,
-      counterparty_iban: tx.counterparty_iban,
-      isDuplicate: !!(dedupKeys[i] && existingDedupKeys.has(dedupKeys[i])),
-    }));
-
-    res.json({
-      previewId,
+    res.json(await createImportPreviewResponse({
+      userId,
       filename: file.originalname,
-      bank: detectedBank,
-      total: transactions.length,
-      newCount,
-      duplicateCount,
+      transactions,
+      detectedBank,
       saldoWarning,
-      transactions: previewTransactions,
       accountInfo,
-      aiGenerated: !!generatedConfig,
-    });
+      pdfBuffer: isPdf ? file.buffer : undefined,
+      generatedConfig,
+    }));
   } catch (err: any) {
     console.error(err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/import/ai-csv/analyze', upload.single('file'), async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const file = req.file as Express.Multer.File;
+    if (!file) {
+      res.status(400).json({ error: 'Keine Datei hochgeladen' });
+      return;
+    }
+
+    const ext = file.originalname.toLowerCase().split('.').pop() || '';
+    if (ext !== 'csv') {
+      res.status(400).json({ error: 'KI-CSV-Analyse unterstützt nur CSV-Dateien.' });
+      return;
+    }
+
+    const rawText = decodeBuffer(file.buffer);
+    const csvSample = firstPhysicalLines(rawText, 10);
+    const additionalContext = typeof req.body?.additionalContext === 'string' ? req.body.additionalContext : undefined;
+    const disableThinking = boolFromBody(req.body?.disableThinking);
+    const analysis = await analyzeCsvImportTemplate(csvSample, additionalContext, userId, { disableThinking });
+    const transactions = parseWithTemplate(analysis.config, analysis.bankName, rawText, file.originalname);
+    if (transactions.length === 0) {
+      res.status(400).json({ error: 'KI-Mapping hat keine Transaktionen erkannt. Bitte Mapping prüfen.' });
+      return;
+    }
+
+    res.json(await createImportPreviewResponse({
+      userId,
+      filename: file.originalname,
+      transactions,
+      detectedBank: analysis.bankName,
+      generatedConfig: analysis,
+    }));
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/import/preview/template', upload.single('file'), async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const file = req.file as Express.Multer.File;
+    if (!file) {
+      res.status(400).json({ error: 'Keine Datei hochgeladen' });
+      return;
+    }
+
+    const config = parseJsonField(req.body?.config, 'config') as BankTemplateConfig;
+    const mappingRationales = parseJsonField(req.body?.mappingRationales || '{}', 'mappingRationales') as Record<string, string>;
+    const bankName = String(req.body?.bankName || 'KI-Erkennung').trim() || 'KI-Erkennung';
+    const templateName = String(req.body?.templateName || `${bankName} (KI)`).trim() || `${bankName} (KI)`;
+    const templateId = String(req.body?.templateId || '').trim() || `ai-${Date.now()}`;
+    if (!config?.columns?.bu_date || !config?.columns?.counterparty || !config?.columns?.amount) {
+      res.status(400).json({ error: 'Mapping muss Buchungsdatum, Empfänger und Betrag enthalten.' });
+      return;
+    }
+
+    const rawText = decodeBuffer(file.buffer);
+    const transactions = parseWithTemplate(config, bankName, rawText, file.originalname);
+    if (transactions.length === 0) {
+      res.status(400).json({ error: 'Mit diesem Mapping wurden keine Transaktionen erkannt.' });
+      return;
+    }
+
+    res.json(await createImportPreviewResponse({
+      userId,
+      filename: file.originalname,
+      transactions,
+      detectedBank: bankName,
+      generatedConfig: { config, bankName, templateName, templateId, mappingRationales },
+    }));
+  } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
@@ -340,7 +478,7 @@ router.post('/import/preview', upload.single('file'), async (req: Request, res: 
 router.post('/import/confirm', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { previewId, bankName: overrideBankName } = req.body;
+    const { previewId, bankName: overrideBankName, saveTemplate, templateName, templateId } = req.body;
     if (!previewId) {
       res.status(400).json({ error: 'Keine Vorschau-ID angegeben' });
       return;
@@ -360,6 +498,58 @@ router.post('/import/confirm', async (req: Request, res: Response) => {
         tx.bank_name = overrideBankName.trim();
       }
       preview.bank = overrideBankName.trim();
+    }
+
+    if (boolFromBody(saveTemplate)) {
+      if (!preview.generatedConfig) {
+        res.status(400).json({ error: 'Für diese Vorschau gibt es kein KI-Mapping zum Speichern.' });
+        return;
+      }
+      const config = preview.generatedConfig.config;
+      const finalTemplateName = String(templateName || preview.generatedConfig.templateName || `${effectiveBankName} (KI)`).trim();
+      const finalTemplateId = String(templateId || preview.generatedConfig.templateId || '').trim();
+      if (!finalTemplateName || !finalTemplateId) {
+        res.status(400).json({ error: 'Template-Name und Template-ID sind erforderlich.' });
+        return;
+      }
+
+      const existingId = await prisma.bankTemplate.findUnique({ where: { id: finalTemplateId } });
+      if (existingId) {
+        res.status(409).json({ error: 'Template-ID existiert bereits.' });
+        return;
+      }
+
+      const headerToMatch = config.detection.headerStartsWith?.trim();
+      if (headerToMatch) {
+        const existingTemplates = await prisma.bankTemplate.findMany({ where: { userId, is_builtin: false } });
+        const duplicate = existingTemplates.find(t => {
+          try {
+            const parsed = JSON.parse(t.config);
+            return parsed.detection?.headerStartsWith?.trim() === headerToMatch;
+          } catch {
+            return false;
+          }
+        });
+        if (duplicate) {
+          res.status(409).json({ error: `Für diesen CSV-Header existiert bereits das Template "${duplicate.name}".` });
+          return;
+        }
+      }
+
+      await prisma.bankTemplate.create({
+        data: {
+          id: finalTemplateId,
+          name: finalTemplateName,
+          config: JSON.stringify(config),
+          is_builtin: false,
+          is_ai_generated: true,
+          enabled: true,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          userId,
+        },
+      });
+      invalidateTemplateCache();
     }
 
     // Run the normal import pipeline
@@ -384,41 +574,6 @@ router.post('/import/confirm', async (req: Request, res: Response) => {
 
     const importId = createJob(preview.filename, preview.transactions.length, preview.bank);
     processImportInBackground(importId, preview.transactions, existingDedupKeys, dedupKeys, dbRules, userId);
-
-    // Auto-save AI-generated template so future uploads of same format are recognized
-    if (preview.generatedConfig) {
-      const { config } = preview.generatedConfig;
-      const templateBankName = overrideBankName?.trim() || preview.generatedConfig.bankName;
-      try {
-        // Check for existing template with same full header (dedup)
-        const headerToMatch = config.detection.headerStartsWith?.trim();
-        const existingTemplates = await prisma.bankTemplate.findMany({ where: { userId, is_builtin: false } });
-        const duplicate = headerToMatch && existingTemplates.find(t => {
-          const parsed = JSON.parse(t.config);
-          return parsed.detection?.headerStartsWith?.trim() === headerToMatch;
-        });
-
-        if (!duplicate) {
-          const templateId = `ai-${config.detection.headerStartsWith.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase().slice(0, 40)}-${Date.now()}`;
-          await prisma.bankTemplate.create({
-            data: {
-              id: templateId,
-              name: `${templateBankName} (KI-generiert)`,
-              config: JSON.stringify(config),
-              is_builtin: false,
-              is_ai_generated: true,
-              enabled: true,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-              userId,
-            },
-          });
-          invalidateTemplateCache();
-        }
-      } catch {
-        // Template save is best-effort — don't fail the import
-      }
-    }
 
     // Clean up preview cache
     deletePreview(previewId);
@@ -1360,7 +1515,11 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
 router.post('/ai/batch-groups', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { limit = 50, year, month, account_id, include_savings, group_id } = req.body || {};
+    const { limit = 50, year, month, account_id, include_savings, group_id, min_amount, min_count, sort } = req.body || {};
+    const groupLimit = Math.max(1, Math.min(200, Number(limit) || 50));
+    const minAmount = Math.max(0, Number(String(min_amount ?? '').replace(',', '.')) || 0);
+    const minCount = Math.max(0, Math.floor(Number(min_count) || 0));
+    const groupSort = ['impact', 'count', 'amount'].includes(sort) ? sort : 'impact';
     const account_ids = await resolveAccountIds({ group_id }, userId);
 
     const catRows = await prisma.category.findMany({
@@ -1393,13 +1552,18 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
       amounts: number[];
       directions: string[];
       sampleTransactions: any[];
+      totalAbsAmount: number;
+      maxAbsAmount: number;
     }>();
     for (const tx of sonstige) {
       const key = (tx.counterparty && tx.counterparty.trim() !== '')
         ? tx.counterparty
         : (tx.description || '').substring(0, 30).trim() || 'unbekannt';
-      const group = groupMap.get(key) || { ids: [], descriptions: [], types: [], purposes: [], originalCategories: [], amounts: [], directions: [], sampleTransactions: [] };
+      const group = groupMap.get(key) || { ids: [], descriptions: [], types: [], purposes: [], originalCategories: [], amounts: [], directions: [], sampleTransactions: [], totalAbsAmount: 0, maxAbsAmount: 0 };
+      const absAmount = Math.abs(Number(tx.amount) || 0);
       group.ids.push(Number(tx.id));
+      group.totalAbsAmount += absAmount;
+      group.maxAbsAmount = Math.max(group.maxAbsAmount, absAmount);
       if (group.descriptions.length < 5) {
         group.descriptions.push(tx.description || '');
         group.types.push(tx.type || '');
@@ -1412,8 +1576,18 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
       groupMap.set(key, group);
     }
 
-    const sortedEntries = [...groupMap.entries()].sort((a, b) => b[1].ids.length - a[1].ids.length);
-    const cappedEntries = sortedEntries.slice(0, limit);
+    const filteredEntries = [...groupMap.entries()].filter(([, g]) => {
+      if (minCount > 0 && g.ids.length < minCount) return false;
+      if (minAmount > 0 && g.maxAbsAmount < minAmount && g.totalAbsAmount < minAmount) return false;
+      return true;
+    });
+
+    const sortedEntries = filteredEntries.sort((a, b) => {
+      if (groupSort === 'count') return b[1].ids.length - a[1].ids.length;
+      if (groupSort === 'amount') return b[1].maxAbsAmount - a[1].maxAbsAmount;
+      return b[1].totalAbsAmount - a[1].totalAbsAmount;
+    });
+    const cappedEntries = sortedEntries.slice(0, groupLimit);
 
     const groups: CounterpartyGroup[] = cappedEntries.map(([key, g]) => {
       const debitCount = g.directions.filter(d => d === 'debit').length;
@@ -1427,12 +1601,16 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
         sample_purposes: g.purposes,
         sample_original_categories: g.originalCategories,
         sample_transactions: g.sampleTransactions,
+        total_abs_amount: Math.round(g.totalAbsAmount * 100) / 100,
+        max_abs_amount: Math.round(g.maxAbsAmount * 100) / 100,
+        avg_abs_amount: g.ids.length > 0 ? Math.round((g.totalAbsAmount / g.ids.length) * 100) / 100 : 0,
         direction,
         count: g.ids.length,
       };
     });
 
-    res.json({ groups, existing_categories: existingCategories, total_transactions: sonstige.length, default_prompt: DEFAULT_BATCH_CATEGORIZATION_PROMPT });
+    const selectedTransactionCount = groups.reduce((sum, group) => sum + group.count, 0);
+    res.json({ groups, existing_categories: existingCategories, total_transactions: selectedTransactionCount, default_prompt: DEFAULT_BATCH_CATEGORIZATION_PROMPT });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1453,6 +1631,9 @@ router.post('/ai/batch-categorize', async (req: Request, res: Response) => {
     });
     res.json(suggestions.map((suggestion, index) => ({
       ...suggestion,
+      total_abs_amount: groups[index]?.total_abs_amount || 0,
+      max_abs_amount: groups[index]?.max_abs_amount || 0,
+      avg_abs_amount: groups[index]?.avg_abs_amount || 0,
       sample_transactions: groups[index]?.sample_transactions || [],
     })));
   } catch (err: any) {

@@ -32,6 +32,10 @@ export interface BatchFilters {
 
 export interface BatchAiOptions {
   disableThinking?: boolean;
+  groupLimit?: number;
+  minAmount?: number;
+  minCount?: number;
+  sort?: 'impact' | 'count' | 'amount';
 }
 
 interface BatchContextValue {
@@ -124,6 +128,10 @@ export function BatchCategoryProvider({ children }: { children: ReactNode }) {
     if (filters?.month) filterBody.month = filters.month;
     if (filters?.account && filters.account !== 'all') filterBody.account_id = filters.account;
     if (filters?.account === 'all') filterBody.include_savings = 'true';
+    if (aiOptions?.groupLimit) filterBody.limit = String(aiOptions.groupLimit);
+    if (aiOptions?.minAmount) filterBody.min_amount = String(aiOptions.minAmount);
+    if (aiOptions?.minCount) filterBody.min_count = String(aiOptions.minCount);
+    if (aiOptions?.sort) filterBody.sort = aiOptions.sort;
 
     try {
       const groupsRes = await apiPost<{

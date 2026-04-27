@@ -2,10 +2,10 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSummary, useSaveAiImportSetting } from '../api/hooks';
-import { fetchImportStatus, uploadForPreview, confirmImport, discardPreview } from '../api/hooks';
+import { fetchImportStatus, uploadForPreview, confirmImport, discardPreview, analyzeCsvImport, previewWithTemplate } from '../api/hooks';
 import { DropZone } from '../components/import/DropZone';
 import { ImportQueue } from '../components/import/ImportQueue';
-import type { FileImportState } from '../components/import/ImportQueue';
+import type { AiTemplateDraft, FileImportState } from '../components/import/ImportQueue';
 import { ImportLog } from '../components/import/ImportLog';
 
 export const Route = createFileRoute('/import')({
@@ -116,6 +116,22 @@ function ImportPage() {
         prev.map(f =>
           f.id === fileId
             ? { ...f, status: 'ai-consent' as const, aiConsentReason: preview.reason }
+            : f
+        )
+      );
+    } else if (preview.requiresAiAnalysis) {
+      setFileStates(prev =>
+        prev.map(f =>
+          f.id === fileId
+            ? { ...f, status: 'ai-ready' as const }
+            : f
+        )
+      );
+    } else if (preview.aiGenerated || preview.generatedConfig) {
+      setFileStates(prev =>
+        prev.map(f =>
+          f.id === fileId
+            ? { ...f, status: 'ai-review' as const, preview }
             : f
         )
       );
@@ -237,8 +253,56 @@ function ImportPage() {
     setFileStates(prev => prev.filter(f => f.id !== fileId));
   }, []);
 
+  const handleStartAiAnalysis = useCallback(async (fileId: string, context: string, disableThinking: boolean) => {
+    const fileState = fileStates.find(f => f.id === fileId);
+    if (!fileState) return;
+
+    setFileStates(prev =>
+      prev.map(f => f.id === fileId ? { ...f, status: 'ai-analyzing' as const, error: undefined } : f)
+    );
+
+    try {
+      const preview = await analyzeCsvImport(fileState.file, context, disableThinking);
+      handlePreviewResponse(fileId, preview);
+    } catch (e: any) {
+      setFileStates(prev =>
+        prev.map(f =>
+          f.id === fileId
+            ? { ...f, status: 'ai-ready' as const, error: e.message || 'Unbekannter Fehler' }
+            : f
+        )
+      );
+    }
+  }, [fileStates, handlePreviewResponse]);
+
+  const handleRefreshAiPreview = useCallback(async (fileId: string, draft: AiTemplateDraft) => {
+    const fileState = fileStates.find(f => f.id === fileId);
+    if (!fileState) return;
+
+    setFileStates(prev =>
+      prev.map(f => f.id === fileId ? { ...f, status: 'ai-analyzing' as const, error: undefined } : f)
+    );
+
+    try {
+      const preview = await previewWithTemplate({ file: fileState.file, ...draft });
+      handlePreviewResponse(fileId, preview);
+    } catch (e: any) {
+      setFileStates(prev =>
+        prev.map(f =>
+          f.id === fileId
+            ? { ...f, status: 'ai-review' as const, error: e.message || 'Unbekannter Fehler' }
+            : f
+        )
+      );
+    }
+  }, [fileStates, handlePreviewResponse]);
+
   // Preview: confirm import (optionally with a bank name override)
-  const handleConfirmPreview = useCallback(async (fileId: string, bankName?: string) => {
+  const handleConfirmPreview = useCallback(async (
+    fileId: string,
+    bankName?: string,
+    options?: { saveTemplate?: boolean; templateName?: string; templateId?: string },
+  ) => {
     const fileState = fileStates.find(f => f.id === fileId);
     if (!fileState?.preview) return;
 
@@ -249,7 +313,7 @@ function ImportPage() {
     );
 
     try {
-      const result = await confirmImport(fileState.preview.previewId, bankName);
+      const result = await confirmImport(fileState.preview.previewId, bankName, options);
       setFileStates(prev =>
         prev.map(f =>
           f.id === fileId
@@ -307,6 +371,8 @@ function ImportPage() {
           onDiscardPreview={handleDiscardPreview}
           onAiConsent={handleAiConsent}
           onAiConsentDismiss={handleAiConsentDismiss}
+          onStartAiAnalysis={handleStartAiAnalysis}
+          onRefreshAiPreview={handleRefreshAiPreview}
           autoApprove={autoApprove}
           onAutoApproveChange={setAutoApprove}
         />

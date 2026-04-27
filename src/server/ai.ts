@@ -1,6 +1,6 @@
-import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
 import { getLocalAiConfig } from './localAiConfig.js';
 import type { BankTemplateConfig } from './parsers/types.js';
+import { parseCSVRows } from './parsers/csvUtils.js';
 
 interface SuggestContext {
   counterparty: string;
@@ -27,6 +27,9 @@ export interface CounterpartyGroup {
   sample_purposes?: string[];
   sample_original_categories?: string[];
   sample_transactions?: unknown[];
+  total_abs_amount?: number;
+  max_abs_amount?: number;
+  avg_abs_amount?: number;
   direction: string;
   count: number;
 }
@@ -39,12 +42,23 @@ export interface BatchSuggestion {
   confidence: 'high' | 'medium' | 'low';
   confidence_score: number;
   count: number;
+  total_abs_amount?: number;
+  max_abs_amount?: number;
+  avg_abs_amount?: number;
 }
 
 const LOCAL_AI_CONFIG_ERROR = 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.';
 
 export interface BatchCategorizationOptions {
   disableThinking?: boolean;
+}
+
+export interface CsvImportAnalysisResult {
+  config: BankTemplateConfig;
+  bankName: string;
+  templateName: string;
+  templateId: string;
+  mappingRationales: Record<string, string>;
 }
 
 export const DEFAULT_BATCH_CATEGORIZATION_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
@@ -266,6 +280,9 @@ function makeFallback(group: CounterpartyGroup): BatchSuggestion {
     confidence: 'low',
     confidence_score: 0,
     count: group.count,
+    total_abs_amount: group.total_abs_amount || 0,
+    max_abs_amount: group.max_abs_amount || 0,
+    avg_abs_amount: group.avg_abs_amount || 0,
   };
 }
 
@@ -352,6 +369,9 @@ export async function categorizeGroups(
       confidence,
       confidence_score: confidenceScore,
       count: group.count,
+      total_abs_amount: group.total_abs_amount || 0,
+      max_abs_amount: group.max_abs_amount || 0,
+      avg_abs_amount: group.avg_abs_amount || 0,
     };
     matchedResults++;
   }
@@ -365,80 +385,12 @@ export async function categorizeGroups(
 
 // ── AI Template Generation ──────────────────────────────────────────
 
-function buildTemplatePrompt(csvSample: string): string {
-  const c24Config = JSON.stringify(BUILTIN_TEMPLATES[0].config, null, 2);
-  const vbConfig = JSON.stringify(BUILTIN_TEMPLATES[1].config, null, 2);
-
-  return `Du bist ein Experte für CSV-Bankdaten. Analysiere die folgende CSV-Datei und erzeuge eine BankTemplateConfig als JSON.
-
-## TypeScript-Interface (Schema-Referenz)
-
-interface ColumnMapping {
-  column: string;           // exakter Header-Spaltenname
-  fallbackIndex?: number;   // optionaler Index falls Header-Encoding kaputt
-  defaultValue?: string;    // Standardwert falls Spalte nicht existiert
-  joinColumns?: string[];   // mehrere Spalten zusammenführen
-  joinSeparator?: string;   // Trennzeichen beim Zusammenführen
+function normalizeTemplateId(value: string): string {
+  const id = value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 60);
+  return id ? `ai-${id}` : `ai-csv-${Date.now()}`;
 }
 
-interface FallbackRule {
-  field: string;
-  when: 'empty';
-  copyFrom: string;
-}
-
-interface BankTemplateConfig {
-  detection: { headerStartsWith: string };  // Anfang der Header-Zeile zur Erkennung
-  csv: { delimiter: 'auto' | ';' | ','; minColumnsPerRow: number };
-  columns: {
-    account_number?: ColumnMapping;
-    iban?: ColumnMapping;
-    bank_name?: ColumnMapping;
-    bu_date: ColumnMapping;       // PFLICHT: Buchungsdatum
-    value_date?: ColumnMapping;
-    type?: ColumnMapping;
-    counterparty: ColumnMapping;  // PFLICHT: Zahlungsempfänger/-auftraggeber
-    counterparty_iban?: ColumnMapping;
-    counterparty_bic?: ColumnMapping;
-    purpose?: ColumnMapping;
-    amount: ColumnMapping;        // PFLICHT: Betrag
-    currency?: ColumnMapping;
-    balance_after?: ColumnMapping;
-    creditor_id?: ColumnMapping;
-    mandate_reference?: ColumnMapping;
-    original_category?: ColumnMapping;
-  };
-  descriptionTemplate: string;   // z.B. '{type} {purpose}'
-  hashFields: string[];          // Felder für Deduplizierung
-  typeMap?: Record<string, string>;
-  fallbacks?: FallbackRule[];
-}
-
-## Beispiel 1: C24 Bank
-${c24Config}
-
-## Beispiel 2: Volksbank
-${vbConfig}
-
-## Regeln
-- Verwende die EXAKTEN Spaltennamen aus dem CSV-Header für "column"
-- detection.headerStartsWith: die ersten Zeichen der Header-Zeile (erstes Feld reicht)
-- Erkenne das Trennzeichen (Semikolon, Komma, oder auto)
-- bu_date, counterparty und amount sind PFLICHT
-- hashFields: mindestens bu_date, amount, direction, counterparty
-- descriptionTemplate: sinnvolle Kombination aus verfügbaren Feldern
-- Falls eine Spalte für Empfänger leer sein könnte, füge eine fallback-Regel hinzu
-- Antworte NUR mit dem JSON-Objekt, kein Markdown, keine Erklärung
-
-## CSV-Daten (Header + Beispielzeilen)
-${csvSample}`;
-}
-
-export async function generateTemplateConfig(csvSample: string, _userId?: string): Promise<BankTemplateConfig> {
-  const prompt = buildTemplatePrompt(csvSample);
-  const parsed = await callWithRetry(prompt);
-
-  // Validate required fields
+function validateTemplateConfig(parsed: any): BankTemplateConfig {
   if (!parsed.detection?.headerStartsWith) {
     throw new Error('KI-Antwort fehlt: detection.headerStartsWith');
   }
@@ -455,7 +407,6 @@ export async function generateTemplateConfig(csvSample: string, _userId?: string
     throw new Error('KI-Antwort fehlt: hashFields (Array)');
   }
 
-  // Ensure csv defaults
   if (!parsed.csv) {
     parsed.csv = { delimiter: 'auto', minColumnsPerRow: 5 };
   }
@@ -464,6 +415,275 @@ export async function generateTemplateConfig(csvSample: string, _userId?: string
   }
 
   return parsed as BankTemplateConfig;
+}
+
+export async function generateTemplateConfig(csvSample: string, _userId?: string): Promise<BankTemplateConfig> {
+  const analysis = await analyzeCsvImportTemplate(csvSample, undefined);
+  return analysis.config;
+}
+
+interface CsvHeaderAnalysis {
+  headerLine: string;
+  delimiter: ';' | ',';
+  headers: string[];
+  sampleRows: string[][];
+}
+
+const AI_MAPPING_FIELDS = [
+  'bu_date',
+  'value_date',
+  'counterparty',
+  'purpose',
+  'amount',
+  'currency',
+  'type',
+  'iban',
+  'account_number',
+  'bank_name',
+  'counterparty_iban',
+  'counterparty_bic',
+  'balance_after',
+  'creditor_id',
+  'mandate_reference',
+  'original_category',
+];
+
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function parseCsvPhysicalLine(line: string, delimiter: ';' | ','): string[] {
+  return parseCSVRows(line, delimiter)[0]?.map(cell => cell.trim()) || [];
+}
+
+function looksLikeDate(value: string): boolean {
+  return /^\s*\d{1,2}\.\d{1,2}\.(\d{2}|\d{4})\s*$/.test(value) || /^\s*\d{4}-\d{2}-\d{2}\s*$/.test(value);
+}
+
+function looksLikeAmount(value: string): boolean {
+  return /^\s*[+-]?\d{1,3}(\.\d{3})*(,\d{2})\s*(EUR|€)?\s*$/i.test(value)
+    || /^\s*[+-]?\d+([,.]\d{2})\s*(EUR|€)?\s*$/i.test(value);
+}
+
+function scoreHeaderCandidate(cells: string[], followingRows: string[][]): number {
+  const normalized = cells.map(normalizeText);
+  let score = cells.length * 2;
+  const joined = normalized.join(' ');
+
+  if (/(datum|date|buchungstag|belegdatum|wertstellung|valuta)/.test(joined)) score += 12;
+  if (/(betrag|amount|umsatz|wert)/.test(joined)) score += 12;
+  if (/(empfanger|auftraggeber|partner|name|beschreibung|text|verwendungszweck|purpose)/.test(joined)) score += 10;
+  if (/(iban|konto|bic|waehrung|wahrung|currency|saldo|status|typ|type)/.test(joined)) score += 4;
+
+  for (const row of followingRows.slice(0, 3)) {
+    if (row.length >= Math.max(3, cells.length - 1)) score += 3;
+    if (row.some(looksLikeDate)) score += 5;
+    if (row.some(looksLikeAmount)) score += 5;
+  }
+
+  if (cells.length < 3) score -= 20;
+  if (cells.every(cell => cell === '' || looksLikeDate(cell) || looksLikeAmount(cell))) score -= 20;
+  return score;
+}
+
+function analyzeCsvHeader(csvSample: string): CsvHeaderAnalysis {
+  const lines = csvSample.split(/\r?\n/).filter(line => line.trim());
+  let best: (CsvHeaderAnalysis & { score: number }) | null = null;
+
+  for (const delimiter of [';' as const, ',' as const]) {
+    const parsedLines = lines.map(line => parseCsvPhysicalLine(line, delimiter));
+    for (let i = 0; i < parsedLines.length; i++) {
+      const cells = parsedLines[i].map(cell => cell.trim()).filter((_, idx, arr) => idx < arr.length);
+      const followingRows = parsedLines.slice(i + 1).filter(row => row.length > 1);
+      const score = scoreHeaderCandidate(cells, followingRows);
+      if (!best || score > best.score) {
+        best = {
+          headerLine: lines[i].trim().replace(/^\uFEFF/, ''),
+          delimiter,
+          headers: cells,
+          sampleRows: followingRows.slice(0, 3),
+          score,
+        };
+      }
+    }
+  }
+
+  if (!best || best.headers.length < 3) {
+    throw new Error('CSV-Header konnte in den ersten 10 Zeilen nicht zuverlässig erkannt werden.');
+  }
+
+  return {
+    headerLine: best.headerLine,
+    delimiter: best.delimiter,
+    headers: best.headers,
+    sampleRows: best.sampleRows,
+  };
+}
+
+function buildCsvImportAnalysisPrompt(headerAnalysis: CsvHeaderAnalysis, additionalContext?: string): string {
+  const context = additionalContext?.trim()
+    ? `\n## Zusätzlicher Nutzer-Kontext\n${additionalContext.trim()}\n`
+    : '';
+  const payload = {
+    delimiter: headerAnalysis.delimiter,
+    headerLine: headerAnalysis.headerLine,
+    validHeaders: headerAnalysis.headers,
+    sampleRows: headerAnalysis.sampleRows,
+  };
+
+  return `Du bist ein strikter CSV-Bankimport-Mapping-Assistent.
+
+Du bekommst bereits vom Server erkannte CSV-Struktur. Deine Aufgabe ist NUR, Felder aus "validHeaders" auszuwählen.
+
+Harte Regeln:
+- Antworte ausschließlich mit einem JSON-Objekt.
+- Kein Markdown, kein Fließtext, keine Kommentare.
+- Jeder Wert in "fields" muss entweder exakt einer Zeichenkette aus "validHeaders" entsprechen oder null sein.
+- Erfinde niemals Header-Namen.
+- Nutze sampleRows nur zur Entscheidung, nicht zur Rückgabe.
+- Pflichtfelder: bu_date, counterparty, amount.
+- Wenn es ein getrenntes Buchungsdatum und Wertstellungsdatum gibt: bu_date = Buchungsdatum/Belegdatum, value_date = Wertstellung/Valuta.
+- amount ist die Spalte mit dem tatsächlichen Umsatzbetrag, nicht Saldo.
+- balance_after ist nur Kontostand/Saldo nach Buchung.
+- counterparty ist Händler/Empfänger/Auftraggeber/Partner/Name.
+- purpose ist Verwendungszweck/Text/Beschreibung, falls vorhanden.
+
+## JSON-Antwortschema
+{
+  "bankName": "kurzer Bank- oder Kartenname",
+  "templateName": "sprechender Template-Name",
+  "templateId": "ai-kurzer-technischer-name",
+  "fields": {
+    "bu_date": "EXAKTER_HEADER_ODER_NULL",
+    "value_date": "EXAKTER_HEADER_ODER_NULL",
+    "counterparty": "EXAKTER_HEADER_ODER_NULL",
+    "purpose": "EXAKTER_HEADER_ODER_NULL",
+    "amount": "EXAKTER_HEADER_ODER_NULL",
+    "currency": "EXAKTER_HEADER_ODER_NULL",
+    "type": "EXAKTER_HEADER_ODER_NULL",
+    "iban": "EXAKTER_HEADER_ODER_NULL",
+    "account_number": "EXAKTER_HEADER_ODER_NULL",
+    "bank_name": "EXAKTER_HEADER_ODER_NULL",
+    "counterparty_iban": "EXAKTER_HEADER_ODER_NULL",
+    "counterparty_bic": "EXAKTER_HEADER_ODER_NULL",
+    "balance_after": "EXAKTER_HEADER_ODER_NULL"
+  },
+  "mappingRationales": {
+    "bu_date": "kurze Begründung",
+    "counterparty": "kurze Begründung",
+    "amount": "kurze Begründung"
+  }
+}
+${context}
+## Erkannte CSV-Struktur
+${JSON.stringify(payload, null, 2)}`;
+}
+
+function normalizeMappingRationales(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, explanation] of Object.entries(value as Record<string, unknown>)) {
+    const trimmed = String(explanation || '').trim();
+    if (trimmed) result[key] = trimmed.slice(0, 500);
+  }
+  return result;
+}
+
+function resolveHeader(value: unknown, validHeaders: string[]): string | null {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const exact = validHeaders.find(header => header === raw);
+  if (exact) return exact;
+  const normalized = normalizeText(raw);
+  return validHeaders.find(header => normalizeText(header) === normalized) || null;
+}
+
+function findHeaderByPatterns(validHeaders: string[], include: RegExp[], exclude: RegExp[] = []): string | null {
+  return validHeaders.find(header => {
+    const normalized = normalizeText(header);
+    return include.some(pattern => pattern.test(normalized)) && !exclude.some(pattern => pattern.test(normalized));
+  }) || null;
+}
+
+function normalizeAiFields(parsed: any, validHeaders: string[]): Record<string, string> {
+  const rawFields = parsed.fields || parsed.mapping || parsed.columns || {};
+  const fields: Record<string, string> = {};
+
+  for (const field of AI_MAPPING_FIELDS) {
+    const raw = rawFields[field]?.column ?? rawFields[field];
+    const header = resolveHeader(raw, validHeaders);
+    if (header) fields[field] = header;
+  }
+
+  fields.bu_date ||= findHeaderByPatterns(validHeaders, [/buchungstag|belegdatum|datum|date/], [/valuta|wertstellung/]) || '';
+  fields.value_date ||= findHeaderByPatterns(validHeaders, [/valuta|wertstellung|value date/]) || '';
+  fields.amount ||= findHeaderByPatterns(validHeaders, [/betrag|amount|umsatz/], [/saldo|kontostand|balance/]) || '';
+  fields.balance_after ||= findHeaderByPatterns(validHeaders, [/saldo|kontostand|balance/]) || '';
+  fields.counterparty ||= findHeaderByPatterns(validHeaders, [/empfanger|auftraggeber|zahlungspflichtiger|partner|haendler|handler|merchant|name|beschreibung/]) || '';
+  fields.purpose ||= findHeaderByPatterns(validHeaders, [/verwendungszweck|purpose|text|beschreibung|details|referenz/]) || '';
+  fields.currency ||= findHeaderByPatterns(validHeaders, [/waehrung|wahrung|currency/]) || '';
+  fields.type ||= findHeaderByPatterns(validHeaders, [/buchungstext|umsatztyp|typ|type|art|status/]) || '';
+  fields.iban ||= findHeaderByPatterns(validHeaders, [/iban/], [/gegen|zahlung|beteiligter|empfanger|auftraggeber/]) || '';
+  fields.counterparty_iban ||= findHeaderByPatterns(validHeaders, [/iban.*(gegen|zahlung|beteiligter|empfanger|auftraggeber)|(gegen|zahlung|beteiligter|empfanger|auftraggeber).*iban/]) || '';
+  fields.counterparty_bic ||= findHeaderByPatterns(validHeaders, [/bic.*(gegen|zahlung|beteiligter|empfanger|auftraggeber|swift)|(gegen|zahlung|beteiligter|empfanger|auftraggeber|swift).*bic/]) || '';
+  fields.bank_name ||= findHeaderByPatterns(validHeaders, [/bankname|bank/]) || '';
+  fields.account_number ||= findHeaderByPatterns(validHeaders, [/auftragskonto|kontonummer|konto/], [/gegen|zahlung|beteiligter|empfanger|auftraggeber/]) || '';
+
+  for (const key of Object.keys(fields)) {
+    if (!fields[key]) delete fields[key];
+  }
+  return fields;
+}
+
+function buildConfigFromFields(headerAnalysis: CsvHeaderAnalysis, fields: Record<string, string>): BankTemplateConfig {
+  const columns: any = {};
+  for (const field of AI_MAPPING_FIELDS) {
+    if (fields[field]) columns[field] = { column: fields[field] };
+  }
+  if (!columns.currency) columns.currency = { defaultValue: 'EUR' };
+
+  const descriptionParts = ['type', 'counterparty', 'purpose']
+    .filter(field => columns[field])
+    .map(field => `{${field}}`);
+  const descriptionTemplate = descriptionParts.length > 0 ? descriptionParts.join(' ') : '{counterparty}';
+
+  return validateTemplateConfig({
+    detection: { headerStartsWith: headerAnalysis.headerLine },
+    csv: { delimiter: headerAnalysis.delimiter, minColumnsPerRow: Math.max(3, headerAnalysis.headers.length) },
+    columns,
+    descriptionTemplate,
+    hashFields: ['bu_date', 'amount', 'direction', 'counterparty', ...(columns.purpose ? ['purpose'] : [])],
+  });
+}
+
+export async function analyzeCsvImportTemplate(
+  csvSample: string,
+  additionalContext: string | undefined,
+  _userId?: string,
+  options?: BatchCategorizationOptions,
+): Promise<CsvImportAnalysisResult> {
+  const headerAnalysis = analyzeCsvHeader(csvSample);
+  const prompt = buildCsvImportAnalysisPrompt(headerAnalysis, additionalContext);
+  const parsed = await callWithRetry(prompt, 0.1, 3, options);
+  const fields = normalizeAiFields(parsed, headerAnalysis.headers);
+  const config = buildConfigFromFields(headerAnalysis, fields);
+  const bankName = String(parsed.bankName || parsed.bank_name || 'KI-Erkennung').trim() || 'KI-Erkennung';
+  const templateName = String(parsed.templateName || parsed.template_name || `${bankName} (KI)`).trim() || `${bankName} (KI)`;
+  const rawTemplateId = String(parsed.templateId || parsed.template_id || templateName).trim();
+
+  return {
+    config,
+    bankName,
+    templateName,
+    templateId: rawTemplateId.startsWith('ai-') ? normalizeTemplateId(rawTemplateId.slice(3)) : normalizeTemplateId(rawTemplateId),
+    mappingRationales: normalizeMappingRationales(parsed.mappingRationales || parsed.mapping_rationales),
+  };
 }
 
 export async function suggestCategoryPattern(context: SuggestContext, _userId?: string): Promise<SuggestResult> {

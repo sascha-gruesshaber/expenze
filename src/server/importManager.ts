@@ -27,7 +27,13 @@ export interface ImportPreview {
   startBalance?: number;
   endBalance?: number;
   pdfBuffer?: Buffer;
-  generatedConfig?: { config: BankTemplateConfig; bankName: string };
+  generatedConfig?: {
+    config: BankTemplateConfig;
+    bankName: string;
+    templateName?: string;
+    templateId?: string;
+    mappingRationales?: Record<string, string>;
+  };
   createdAt: number;
 }
 
@@ -49,7 +55,13 @@ export function createPreview(
   startBalance?: number,
   endBalance?: number,
   pdfBuffer?: Buffer,
-  generatedConfig?: { config: BankTemplateConfig; bankName: string },
+  generatedConfig?: {
+    config: BankTemplateConfig;
+    bankName: string;
+    templateName?: string;
+    templateId?: string;
+    mappingRationales?: Record<string, string>;
+  },
 ): string {
   purgeOldPreviews();
   const id = crypto.randomUUID();
