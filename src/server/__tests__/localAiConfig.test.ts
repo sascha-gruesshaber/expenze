@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { getLocalAiConfig, getPublicLocalAiStatus, hasLocalAiConfig } from '../localAiConfig.js';
+import { DEFAULT_LOCAL_AI_BASE_URL, getLocalAiConfig, getPublicLocalAiStatus, hasLocalAiConfig, setLocalAiRuntimeConfig } from '../localAiConfig.js';
 
 const ORIGINAL_ENV = {
   AI_BASE_URL: process.env.AI_BASE_URL,
@@ -14,6 +14,8 @@ function clearLocalAiEnv() {
 }
 
 afterEach(() => {
+  setLocalAiRuntimeConfig({ baseUrl: null, model: null });
+
   if (ORIGINAL_ENV.AI_BASE_URL === undefined) delete process.env.AI_BASE_URL;
   else process.env.AI_BASE_URL = ORIGINAL_ENV.AI_BASE_URL;
 
@@ -47,7 +49,7 @@ describe('local AI environment config', () => {
     expect(hasLocalAiConfig()).toBe(true);
   });
 
-  it('does not expose the API key or base URL in public status', () => {
+  it('exposes editable model settings but not the API key in public status', () => {
     process.env.AI_BASE_URL = 'http://local-ai:11434/v1/';
     process.env.AI_API_KEY = 'secret-local-key';
     process.env.AI_MODEL = 'llama-local';
@@ -57,9 +59,18 @@ describe('local AI environment config', () => {
     expect(status).toEqual({
       configured: true,
       provider: 'local',
+      baseUrl: 'http://local-ai:11434/v1',
       model: 'llama-local',
     });
     expect(status).not.toHaveProperty('apiKey');
-    expect(status).not.toHaveProperty('baseUrl');
+  });
+
+  it('uses the Raspberry Pi local API URL as the editable default', () => {
+    clearLocalAiEnv();
+
+    const status = getPublicLocalAiStatus();
+
+    expect(status.baseUrl).toBe(DEFAULT_LOCAL_AI_BASE_URL);
+    expect(status.model).toBeNull();
   });
 });

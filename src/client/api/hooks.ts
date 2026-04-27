@@ -6,6 +6,7 @@ import { apiFetch, apiPost, apiPatch, apiDelete } from './client';
 export interface LocalAiStatus {
   configured: boolean;
   provider: 'local';
+  baseUrl: string;
   model: string | null;
 }
 
@@ -13,6 +14,19 @@ export function useLocalAiStatus() {
   return useQuery<LocalAiStatus>({
     queryKey: ['localAiStatus'],
     queryFn: () => apiFetch('/settings/ai-status'),
+  });
+}
+
+export function useSaveLocalAiConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { baseUrl: string; model: string }) =>
+      apiFetch<{ success: boolean } & LocalAiStatus>('/settings/ai-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['localAiStatus'] }),
   });
 }
 

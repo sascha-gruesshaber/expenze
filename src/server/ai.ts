@@ -7,6 +7,11 @@ interface SuggestContext {
   description: string;
   category: string;
   sampleDescriptions: string[];
+  amount?: number | null;
+  direction?: string | null;
+  type?: string | null;
+  purpose?: string | null;
+  originalCategory?: string | null;
 }
 
 interface SuggestResult {
@@ -15,6 +20,8 @@ interface SuggestResult {
   match_field: string;
   explanation: string;
 }
+
+const RULE_PATTERN_MAX_LENGTH = 120;
 
 // ── Batch AI Categorization ─────────────────────────────────────────
 
@@ -686,31 +693,114 @@ export async function analyzeCsvImportTemplate(
   };
 }
 
-export async function suggestCategoryPattern(context: SuggestContext, _userId?: string): Promise<SuggestResult> {
-  const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
-
-Transaktion:
-- Empfänger: ${context.counterparty}
-- Beschreibung: ${context.description}
-
-Ähnliche Transaktionen:
-${context.sampleDescriptions.map(s => `- ${s}`).join('\n')}
-
-Antworte NUR mit einem JSON-Objekt (keine Markdown-Formatierung):
-{
-  "pattern": "das regex-muster oder stichwort",
-  "match_type": "regex" oder "keyword",
-  "match_field": "description" oder "counterparty" oder "both",
-  "explanation": "kurze deutsche Erklärung warum dieses Muster gewählt wurde"
+function normalizeRulePattern(value: unknown, fallback: string): string {
+  const raw = String(value || fallback || '').replace(/\s+/g, ' ').trim();
+  const normalized = raw || fallback || 'Sonstiges';
+  return normalized.slice(0, RULE_PATTERN_MAX_LENGTH);
 }
 
-Bevorzuge einfache, robuste Muster. Verwende "keyword" wenn ein einfaches Stichwort ausreicht. Verwende "regex" nur wenn mehrere Varianten abgedeckt werden müssen.`;
+function normalizeRuleMatchType(value: unknown, pattern: string): 'regex' | 'keyword' {
+  if (value !== 'regex') return 'keyword';
+  try {
+    new RegExp(pattern);
+    return 'regex';
+  } catch {
+    return 'keyword';
+  }
+}
 
-  const parsed = await callWithRetry(prompt);
+function isValidRegexPattern(pattern: string): boolean {
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeRuleMatchField(value: unknown): 'description' | 'counterparty' | 'both' {
+  return ['description', 'counterparty', 'both'].includes(String(value))
+    ? String(value) as 'description' | 'counterparty' | 'both'
+    : 'counterparty';
+}
+
+function buildRuleSuggestionFallback(context: SuggestContext): string {
+  const counterparty = context.counterparty.trim();
+  if (counterparty.length >= 3) return counterparty;
+
+  const descriptionWords = context.description
+    .replace(/[^\p{L}\p{N}\s.-]/gu, ' ')
+    .split(/\s+/)
+    .map(word => word.trim())
+    .filter(word => word.length >= 4 && !/^\d+[,.]?\d*$/.test(word));
+
+  return descriptionWords[0] || counterparty || 'Sonstiges';
+}
+
+function buildRuleSuggestionPrompt(context: SuggestContext): string {
+  const fallback = buildRuleSuggestionFallback(context);
+  const target = {
+    counterparty: context.counterparty || '',
+    description: context.description || '',
+    amount: context.amount ?? null,
+    direction: context.direction || '',
+    type: context.type || '',
+    purpose: context.purpose || '',
+    original_category: context.originalCategory || '',
+    target_category: context.category,
+  };
+  const samples = context.sampleDescriptions.slice(0, 12);
+
+  return `Du bist ein Experte fuer robuste Regeln zur Banktransaktions-Kategorisierung.
+
+Ziel: Erzeuge genau eine sichere Regel, die aehnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
+
+Zieltransaktion:
+${JSON.stringify(target, null, 2)}
+
+Aehnliche Transaktionen (maximal 12, ohne IBAN/Kontonummern):
+${JSON.stringify(samples, null, 2)}
+
+Fallback-Stichwort, falls keine bessere Regel moeglich ist:
+${fallback}
+
+Antworte NUR mit JSON:
+{
+  "pattern": "Stichwort oder Regex",
+  "match_type": "keyword",
+  "match_field": "counterparty",
+  "explanation": "kurze deutsche Erklaerung"
+}
+
+Regeln:
+- Bevorzuge "keyword"; nutze "regex" nur wenn es wirklich mehrere stabile Schreibvarianten abdeckt.
+- Bevorzuge match_field="counterparty", wenn der Empfaenger/Absender stabil ist.
+- Nutze match_field="description" nur fuer klare Anbieter- oder Vertragsbegriffe im Buchungstext.
+- Nutze match_field="both" nur wenn Empfaenger und Beschreibung beide noetig sind.
+- Das Muster muss kurz, robust und nicht zu breit sein.
+- Verwende keine Betragswerte, Datumswerte, IBANs, Kontonummern oder Dateinamen als Muster.
+- Erzeuge keine Regel, die generische Woerter wie "Kartenzahlung", "Lastschrift", "SEPA", "Online", "Payment" allein matched.
+- Wenn ein einfacher Anbietername reicht, antworte mit keyword und genau diesem Anbietername.
+- Die Erklaerung soll knapp sagen, warum das Muster aehnliche Buchungen trifft.`;
+}
+
+export async function suggestCategoryPattern(context: SuggestContext, _userId?: string): Promise<SuggestResult> {
+  const prompt = buildRuleSuggestionPrompt(context);
+  const fallback = buildRuleSuggestionFallback(context);
+  const parsed = await callWithRetry(prompt, 0.1, 3, { disableThinking: true });
+  let pattern = normalizeRulePattern(parsed.pattern, fallback);
+  let matchTypeSource = parsed.match_type;
+  if (parsed.match_type === 'regex' && !isValidRegexPattern(pattern)) {
+    pattern = fallback;
+    matchTypeSource = 'keyword';
+  }
+  const matchType = normalizeRuleMatchType(matchTypeSource, pattern);
+  const matchField = normalizeRuleMatchField(parsed.match_field);
+
   return {
-    pattern: parsed.pattern || context.counterparty,
-    match_type: parsed.match_type === 'keyword' ? 'keyword' : 'regex',
-    match_field: ['description', 'counterparty', 'both'].includes(parsed.match_field) ? parsed.match_field : 'description',
-    explanation: parsed.explanation || '',
+    pattern: matchType === 'regex' ? pattern : pattern.replace(/^["']|["']$/g, ''),
+    match_type: matchType,
+    match_field: matchField,
+    explanation: String(parsed.explanation || 'Regel anhand stabiler Anbietermerkmale vorgeschlagen.').trim(),
   };
 }

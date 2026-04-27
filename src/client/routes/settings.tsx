@@ -1,5 +1,6 @@
 import { createFileRoute, useSearch, useNavigate } from '@tanstack/react-router';
 import { useState, useEffect, useCallback } from 'react';
+import type { FormEvent } from 'react';
 import { authClient, useSession } from '../lib/auth';
 import {
   Fingerprint, Plus, Trash2, Loader2, AlertTriangle, Bot, Check,
@@ -10,7 +11,7 @@ import {
   useLocalAiStatus,
   useBankTemplates, useUpdateBankTemplate, useDeleteBankTemplate,
   useTestBankTemplate,
-  useAiImportSetting, useSaveAiImportSetting,
+  useAiImportSetting, useSaveAiImportSetting, useSaveLocalAiConfig,
 } from '../api/hooks';
 import type { BankTemplate } from '../api/hooks';
 import { useToast } from '../components/layout/Toast';
@@ -223,10 +224,34 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
 
 function AiTab() {
   const { data: aiStatus, isLoading: aiStatusLoading } = useLocalAiStatus();
+  const saveLocalAiConfig = useSaveLocalAiConfig();
+  const { toast } = useToast();
+  const [aiBaseUrl, setAiBaseUrl] = useState('http://192.168.178.72:8081/v1');
+  const [aiModel, setAiModel] = useState('');
 
   // ── AI Import Setting ───────────────────────────────────────────
   const { data: aiImportData } = useAiImportSetting();
   const saveAiImport = useSaveAiImportSetting();
+
+  useEffect(() => {
+    if (!aiStatus) return;
+    setAiBaseUrl(aiStatus.baseUrl || 'http://192.168.178.72:8081/v1');
+    setAiModel(aiStatus.model || '');
+  }, [aiStatus]);
+
+  function handleSaveLocalAiConfig(e: FormEvent) {
+    e.preventDefault();
+    saveLocalAiConfig.mutate(
+      { baseUrl: aiBaseUrl.trim(), model: aiModel.trim() },
+      {
+        onSuccess: () => toast('KI-Konfiguration gespeichert'),
+        onError: (err) => toast('Fehler: ' + err.message, 'error'),
+      },
+    );
+  }
+
+  const configChanged = aiBaseUrl.trim() !== (aiStatus?.baseUrl || 'http://192.168.178.72:8081/v1')
+    || aiModel.trim() !== (aiStatus?.model || '');
 
   return (
     <div className="space-y-8">
@@ -250,12 +275,44 @@ function AiTab() {
                 )}
               </div>
               <p className="text-[12px] text-text-3 leading-relaxed">
-                KI wird ausschließlich serverseitig konfiguriert. Zugangsdaten und lokale API-Adresse werden hier nicht angezeigt oder geändert.
+                Die lokale OpenAI-kompatible API wird serverseitig verwendet. Der API-Key bleibt in der Server-Umgebung; hier werden nur URL und Modellname gespeichert.
               </p>
-              <div className="mt-3 px-3 py-2 bg-surface-2 rounded-lg">
-                <div className="text-[11px] text-text-3 mb-0.5">Konfiguriertes Modell</div>
-                <div className="text-[13px] text-text font-mono truncate">{aiStatus?.model || 'Nicht konfiguriert'}</div>
-              </div>
+              <form onSubmit={handleSaveLocalAiConfig} className="mt-4 space-y-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-1.5">
+                    AI_BASE_URL
+                  </label>
+                  <input
+                    value={aiBaseUrl}
+                    onChange={(e) => setAiBaseUrl(e.target.value)}
+                    placeholder="http://192.168.178.72:8081/v1"
+                    className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text font-mono outline-none focus:border-accent"
+                    disabled={saveLocalAiConfig.isPending}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-1.5">
+                    AI_MODEL
+                  </label>
+                  <input
+                    value={aiModel}
+                    onChange={(e) => setAiModel(e.target.value)}
+                    placeholder="Modellname der lokalen API"
+                    className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text font-mono outline-none focus:border-accent"
+                    disabled={saveLocalAiConfig.isPending}
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saveLocalAiConfig.isPending || !aiModel.trim() || !configChanged}
+                    className="flex items-center gap-2 px-4 py-2.5 bg-accent text-white text-[13px] font-medium rounded-lg hover:bg-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {saveLocalAiConfig.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    Speichern
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         </div>

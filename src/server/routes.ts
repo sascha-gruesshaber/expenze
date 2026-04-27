@@ -12,7 +12,7 @@ import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
 import { createJob, getJob, processImportInBackground, createPreview, getPreview, deletePreview } from './importManager.js';
-import { getPublicLocalAiStatus } from './localAiConfig.js';
+import { DEFAULT_LOCAL_AI_BASE_URL, getPublicLocalAiStatus, setLocalAiRuntimeConfig } from './localAiConfig.js';
 import { authAllowSignup } from './auth.js';
 
 const router = Router();
@@ -23,6 +23,14 @@ router.get('/public/auth-config', (_req: Request, res: Response) => {
 
 // All API routes require authentication
 router.use(requireAuth);
+router.use(async (req: Request, _res: Response, next) => {
+  try {
+    await applyUserLocalAiConfig(getUserId(req));
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 router.use(chatRouter);
 
 function getUserId(req: Request): string {
@@ -98,6 +106,31 @@ async function upsertSetting(key: string, value: string, userId: string) {
     return prisma.setting.update({ where: { id: existing.id }, data: { value } });
   }
   return prisma.setting.create({ data: { key, value, userId } });
+}
+
+async function applyUserLocalAiConfig(userId: string) {
+  const settings = await prisma.setting.findMany({
+    where: { userId, key: { in: ['ai_base_url', 'ai_model'] } },
+  });
+  const values = new Map(settings.map(setting => [setting.key, setting.value]));
+  setLocalAiRuntimeConfig({
+    baseUrl: values.has('ai_base_url') ? values.get('ai_base_url') || null : null,
+    model: values.has('ai_model') ? values.get('ai_model') || null : null,
+  });
+}
+
+function normalizeLocalAiBaseUrl(value: unknown): string {
+  const raw = String(value || '').trim() || DEFAULT_LOCAL_AI_BASE_URL;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('AI_BASE_URL muss eine gültige URL sein.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('AI_BASE_URL muss mit http:// oder https:// beginnen.');
+  }
+  return raw.replace(/\/+$/, '');
 }
 
 // Find or create bank account from parsed transaction data (user-scoped)
@@ -1481,18 +1514,43 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
     const tx = await prisma.transaction.findFirst({ where: { id: transaction_id, account: { userId } } });
     if (!tx) return res.status(404).json({ error: 'Transaktion nicht gefunden' });
 
+    const searchPrefix = (tx.counterparty || tx.description || '').substring(0, 16);
     const samples: any[] = await prisma.$queryRawUnsafe(
-      `SELECT t.description, t.counterparty, t.amount FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
-       WHERE a.userId = ? AND (t.counterparty = ? OR t.description LIKE ?)
-       LIMIT 5`,
-      userId, tx.counterparty || '', `%${(tx.counterparty || '').substring(0, 10)}%`
+      `SELECT t.bu_date, t.description, t.counterparty, t.amount, t.direction, t.category, t.type, t.purpose, t.original_category
+       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
+       WHERE a.userId = ? AND (
+         t.counterparty = ?
+         OR t.description LIKE ?
+         OR t.counterparty LIKE ?
+       )
+       ORDER BY t.bu_date DESC, t.id DESC
+       LIMIT 12`,
+      userId,
+      tx.counterparty || '',
+      `%${searchPrefix}%`,
+      `%${searchPrefix}%`,
     );
 
     const result = await suggestCategoryPattern({
       counterparty: tx.counterparty || '',
       description: tx.description || '',
       category,
-      sampleDescriptions: samples.map((s: any) => `${s.counterparty}: ${s.description}`),
+      amount: tx.amount,
+      direction: tx.direction,
+      type: tx.type,
+      purpose: tx.purpose,
+      originalCategory: tx.original_category,
+      sampleDescriptions: samples.map((s: any) => JSON.stringify({
+        date: s.bu_date,
+        counterparty: s.counterparty,
+        description: s.description,
+        amount: s.amount,
+        direction: s.direction,
+        current_category: s.category,
+        type: s.type,
+        purpose: s.purpose,
+        original_category: s.original_category,
+      })),
     }, userId);
 
     res.json(result);
@@ -1754,6 +1812,26 @@ router.get('/settings/ai-status', async (_req: Request, res: Response) => {
     res.json(getPublicLocalAiStatus());
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/settings/ai-config', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const baseUrl = normalizeLocalAiBaseUrl(req.body?.baseUrl);
+    const model = String(req.body?.model || '').trim();
+    if (!model) {
+      res.status(400).json({ error: 'AI_MODEL darf nicht leer sein.' });
+      return;
+    }
+
+    await upsertSetting('ai_base_url', baseUrl, userId);
+    await upsertSetting('ai_model', model, userId);
+    setLocalAiRuntimeConfig({ baseUrl, model });
+
+    res.json({ success: true, ...getPublicLocalAiStatus() });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
   }
 });
 
