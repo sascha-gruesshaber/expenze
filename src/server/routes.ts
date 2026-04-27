@@ -1369,7 +1369,7 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
     });
     const existingCategories = catRows.map(r => r.name);
 
-    let sql = `SELECT t.id, t.counterparty, t.description, t.type, t.purpose, t.original_category, t.amount, t.direction
+    let sql = `SELECT t.*, a.bank as bank_name
        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
        WHERE t.category = 'Sonstiges'`;
     const params: any[] = [];
@@ -1392,12 +1392,13 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
       originalCategories: string[];
       amounts: number[];
       directions: string[];
+      sampleTransactions: any[];
     }>();
     for (const tx of sonstige) {
       const key = (tx.counterparty && tx.counterparty.trim() !== '')
         ? tx.counterparty
         : (tx.description || '').substring(0, 30).trim() || 'unbekannt';
-      const group = groupMap.get(key) || { ids: [], descriptions: [], types: [], purposes: [], originalCategories: [], amounts: [], directions: [] };
+      const group = groupMap.get(key) || { ids: [], descriptions: [], types: [], purposes: [], originalCategories: [], amounts: [], directions: [], sampleTransactions: [] };
       group.ids.push(Number(tx.id));
       if (group.descriptions.length < 5) {
         group.descriptions.push(tx.description || '');
@@ -1405,6 +1406,7 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
         group.purposes.push(tx.purpose || '');
         group.originalCategories.push(tx.original_category || '');
         group.amounts.push(Number(tx.amount) || 0);
+        group.sampleTransactions.push(serialize(tx));
       }
       group.directions.push(tx.direction || 'debit');
       groupMap.set(key, group);
@@ -1424,6 +1426,7 @@ router.post('/ai/batch-groups', async (req: Request, res: Response) => {
         sample_types: g.types,
         sample_purposes: g.purposes,
         sample_original_categories: g.originalCategories,
+        sample_transactions: g.sampleTransactions,
         direction,
         count: g.ids.length,
       };
@@ -1448,7 +1451,10 @@ router.post('/ai/batch-categorize', async (req: Request, res: Response) => {
     const suggestions = await categorizeGroups(groups, existing_categories, userId, req.body?.prompt_template, {
       disableThinking: req.body?.ai_options?.disable_thinking === true,
     });
-    res.json(suggestions);
+    res.json(suggestions.map((suggestion, index) => ({
+      ...suggestion,
+      sample_transactions: groups[index]?.sample_transactions || [],
+    })));
   } catch (err: any) {
     console.error('Batch categorize error:', err.message || err);
     const status = err.message?.includes('nicht konfiguriert') ? 400 : 500;

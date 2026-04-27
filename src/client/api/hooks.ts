@@ -52,6 +52,13 @@ export interface Transaction {
   category: string | null;
   source_file: string | null;
   counterparty_iban: string | null;
+  counterparty_bic: string | null;
+  purpose: string | null;
+  currency: string | null;
+  balance_after: number | null;
+  creditor_id: string | null;
+  mandate_reference: string | null;
+  original_category: string | null;
   hash: string | null;
   account_id: number | null;
   bank_name: string | null;
@@ -698,6 +705,7 @@ export interface BatchSuggestion {
   confidence: 'high' | 'medium' | 'low';
   confidence_score: number;
   count: number;
+  sample_transactions?: Transaction[];
 }
 
 export interface CounterpartyGroup {
@@ -708,6 +716,7 @@ export interface CounterpartyGroup {
   sample_types?: string[];
   sample_purposes?: string[];
   sample_original_categories?: string[];
+  sample_transactions?: Transaction[];
   direction: string;
   count: number;
 }

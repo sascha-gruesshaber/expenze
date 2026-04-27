@@ -1,5 +1,5 @@
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
-import { X, Minus, Loader2, Sparkles, CheckCircle2, AlertTriangle, HelpCircle, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { X, Minus, Loader2, Sparkles, CheckCircle2, AlertTriangle, HelpCircle, RotateCcw, SlidersHorizontal, ChevronDown, ChevronRight } from 'lucide-react';
 import {
   useBatchApply,
   useCategoryList,
@@ -10,6 +10,7 @@ import { useBatchContext, type RowState } from '../../lib/batchContext';
 import { useFilters } from '../../lib/filterContext';
 import { useToast } from '../layout/Toast';
 import { useConfirmClose, ConfirmCloseBar } from '../../lib/useConfirmClose';
+import { TransactionDetails } from '../transactions/TransactionDetails';
 
 type ConfidenceFilter = 'all' | 'high' | 'medium' | 'low';
 
@@ -51,6 +52,7 @@ export function BatchCategorizationDialog() {
   const [confidenceFilter, setConfidenceFilter] = useState<ConfidenceFilter>('all');
   const [isLeaving, setIsLeaving] = useState(false);
   const [showPromptEditor, setShowPromptEditor] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [promptTemplate, setPromptTemplate] = useState(() => {
     if (typeof window === 'undefined') return DEFAULT_BATCH_PROMPT;
     return window.localStorage.getItem(PROMPT_STORAGE_KEY) || DEFAULT_BATCH_PROMPT;
@@ -155,6 +157,15 @@ export function BatchCategorizationDialog() {
       const next = new Map(prev);
       const current = next.get(key) || { selected: false, category: '', createRule: true };
       next.set(key, { ...current, ...update });
+      return next;
+    });
+  };
+
+  const toggleGroupDetails = (key: string) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -502,6 +513,8 @@ export function BatchCategorizationDialog() {
                   if (!row) return null;
                   const meta = confidenceMeta[s.confidence];
                   const Icon = meta.icon;
+                  const isExpanded = expandedGroups.has(s.counterparty);
+                  const samples = s.sample_transactions || [];
 
                   return (
                     <div
@@ -525,6 +538,16 @@ export function BatchCategorizationDialog() {
                               <Icon size={10} />
                               {meta.label}{typeof s.confidence_score === 'number' ? ` ${s.confidence_score}` : ''}
                             </span>
+                            {samples.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => toggleGroupDetails(s.counterparty)}
+                                className="ml-auto inline-flex items-center gap-1 text-[11px] text-text-3 hover:text-text transition-colors"
+                              >
+                                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                Details
+                              </button>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 mt-1.5">
                             <select
@@ -546,6 +569,16 @@ export function BatchCategorizationDialog() {
                               Regel
                             </label>
                           </div>
+                          {isExpanded && samples.length > 0 && (
+                            <div className="mt-3 space-y-2">
+                              <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wider">
+                                Beispieltransaktionen
+                              </div>
+                              {samples.map((tx) => (
+                                <TransactionDetails key={tx.id} transaction={tx} compact />
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

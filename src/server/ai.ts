@@ -26,6 +26,7 @@ export interface CounterpartyGroup {
   sample_types?: string[];
   sample_purposes?: string[];
   sample_original_categories?: string[];
+  sample_transactions?: unknown[];
   direction: string;
   count: number;
 }

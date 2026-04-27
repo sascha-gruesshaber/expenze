@@ -8,8 +8,8 @@ import {
   useSuggestPattern,
 } from '../../api/hooks';
 import { useToast } from '../layout/Toast';
-import { fmtDate, fmt } from '../../lib/format';
 import { useConfirmClose, ConfirmCloseBar } from '../../lib/useConfirmClose';
+import { TransactionDetails } from './TransactionDetails';
 
 interface RecategorizeDialogProps {
   transaction: Transaction;
@@ -172,10 +172,8 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                   placeholder="Neue Kategorie eingeben..."
                 />
               )}
-              <div className="mt-4 p-3 bg-surface-2/50 rounded-lg text-[12px] text-text-3">
-                <div className="font-medium text-text-2 mb-1">{transaction.counterparty || '—'}</div>
-                <div>{transaction.description}</div>
-                <div className="mt-1">{fmtDate(transaction.bu_date)} · {transaction.direction === 'credit' ? '+' : '−'} {fmt(transaction.amount)}</div>
+              <div className="mt-4">
+                <TransactionDetails transaction={transaction} />
               </div>
               <div className="flex justify-end mt-5">
                 <button
@@ -239,8 +237,8 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                 <div className="mt-3 p-3 bg-surface-2/50 rounded-lg">
                   <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-2">Beispiele</div>
                   {samples.slice(0, 3).map((s) => (
-                    <div key={s.id} className="text-[12px] text-text-2 py-1 border-b border-border/40 last:border-0">
-                      {s.counterparty} · {fmtDate(s.bu_date)} · {s.direction === 'credit' ? '+' : '−'} {fmt(s.amount)}
+                    <div key={s.id} className="py-1.5 border-b border-border/40 last:border-0">
+                      <TransactionDetails transaction={s} compact />
                     </div>
                   ))}
                 </div>

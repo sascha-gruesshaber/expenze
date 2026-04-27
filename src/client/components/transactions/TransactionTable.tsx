@@ -1,5 +1,6 @@
 import { fmtDate, fmt } from '../../lib/format';
 import { CategoryTag } from './CategoryTag';
+import { TransactionDetails } from './TransactionDetails';
 import type { Transaction } from '../../api/hooks';
 
 interface TransactionTableProps {
@@ -64,6 +65,9 @@ export function TransactionTable({ transactions }: TransactionTableProps) {
                 <div className="text-[12px] text-text-3 max-w-[400px] overflow-hidden text-ellipsis whitespace-nowrap">
                   {tx.description || ''}
                 </div>
+                <div className="mt-2 max-w-xl">
+                  <TransactionDetails transaction={tx} compact />
+                </div>
               </td>
               <td className="px-4 py-3 border-b border-border/60 text-[13px]">
                 <CategoryTag transaction={tx} />
@@ -118,6 +122,9 @@ export function TransactionTable({ transactions }: TransactionTableProps) {
                 {tx.type}
               </span>
               <CategoryTag transaction={tx} />
+            </div>
+            <div className="mt-2">
+              <TransactionDetails transaction={tx} compact />
             </div>
           </div>
         ))}
