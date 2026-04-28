@@ -29,7 +29,7 @@ interface TransactionDetailsProps {
 function Field({ label, value, mono = false }: { label: string; value: string | number | null | undefined; mono?: boolean }) {
   const display = value === null || value === undefined || value === '' ? '-' : String(value);
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 max-w-full">
       <div className="text-[10px] uppercase tracking-wider text-text-3 font-semibold">{label}</div>
       <div className={`text-[12px] text-text-2 truncate ${mono ? 'font-mono' : ''}`} title={display}>
         {display}
@@ -46,7 +46,7 @@ export function TransactionDetails({ transaction, compact = false }: Transaction
       : transaction.direction || '-';
 
   return (
-    <div className={`rounded-lg border border-border bg-surface-2/40 overflow-hidden ${compact ? 'p-2.5' : 'p-3'}`}>
+    <div className={`w-full max-w-full rounded-lg border border-border bg-surface-2/40 overflow-hidden ${compact ? 'p-2.5' : 'p-3'}`}>
       <div className="min-w-0 mb-2">
         <div className="text-[13px] font-medium text-text truncate" title={transaction.counterparty || undefined}>
           {transaction.counterparty || '-'}
@@ -56,7 +56,7 @@ export function TransactionDetails({ transaction, compact = false }: Transaction
         </div>
       </div>
 
-      <div className={`grid gap-2 ${compact ? 'grid-cols-[repeat(auto-fit,minmax(120px,1fr))]' : 'grid-cols-[repeat(auto-fit,minmax(150px,1fr))]'}`}>
+      <div className={`grid min-w-0 gap-2 ${compact ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4' : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'}`}>
         <Field label="Datum" value={fmtDate(transaction.bu_date)} />
         <Field label="Valuta" value={fmtDate(transaction.value_date)} />
         <Field label="Richtung" value={directionLabel} />

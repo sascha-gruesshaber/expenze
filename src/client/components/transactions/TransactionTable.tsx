@@ -28,13 +28,21 @@ export function TransactionTable({ transactions, sortBy, sortDir, onSortChange }
   return (
     <>
       {/* Desktop table */}
-      <table className="w-full border-collapse hidden md:table">
+      <table className="w-full table-fixed border-collapse hidden md:table">
+        <colgroup>
+          <col className="w-[96px]" />
+          <col className="hidden xl:table-column xl:w-[132px]" />
+          <col />
+          <col className="hidden 2xl:table-column 2xl:w-[190px]" />
+          <col className="w-[146px] lg:w-[166px]" />
+          <col className="w-[112px]" />
+        </colgroup>
         <thead>
           <tr className="bg-surface">
             <SortableHeader field="date" label="Datum" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
-            <SortableHeader field="bank" label="Konto" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
+            <SortableHeader field="bank" label="Konto" className="hidden xl:table-cell" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
             <SortableHeader field="counterparty" label="Gegenkonto / Beschreibung" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
-            <SortableHeader field="type" label="Typ" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
+            <SortableHeader field="type" label="Typ" className="hidden 2xl:table-cell" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
             <SortableHeader field="category" label="Kategorie" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
             <SortableHeader field="amount" label="Betrag" align="right" sortBy={sortBy} sortDir={sortDir} onSortChange={onSortChange} />
           </tr>
@@ -43,30 +51,30 @@ export function TransactionTable({ transactions, sortBy, sortDir, onSortChange }
           {transactions.map((tx) => (
             <Fragment key={tx.id}>
               <tr className="hover:bg-surface-2/40 transition-colors">
-                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] text-text-2 whitespace-nowrap align-top">
+                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] text-text-2 whitespace-nowrap align-top overflow-hidden">
                   {fmtDate(tx.bu_date)}
                 </td>
-                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] text-text-2 align-top">
-                  <div className="max-w-[150px] truncate" title={tx.bank_name || tx.account_number || undefined}>
+                <td className="hidden xl:table-cell px-4 pt-3 pb-2 border-t border-border/60 text-[13px] text-text-2 align-top overflow-hidden">
+                  <div className="truncate" title={tx.bank_name || tx.account_number || undefined}>
                     {tx.bank_name || tx.account_number || '\u2014'}
                   </div>
                 </td>
-                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] align-top">
-                  <div className="font-medium text-text max-w-[320px] truncate" title={tx.counterparty || undefined}>
+                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] align-top overflow-hidden">
+                  <div className="font-medium text-text truncate" title={tx.counterparty || undefined}>
                     {tx.counterparty || '\u2014'}
                   </div>
-                  <div className="text-[12px] text-text-3 max-w-[460px] truncate" title={tx.description || undefined}>
+                  <div className="text-[12px] text-text-3 truncate" title={tx.description || undefined}>
                     {tx.description || '\u2014'}
                   </div>
                 </td>
-                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] align-top">
+                <td className="hidden 2xl:table-cell px-4 pt-3 pb-2 border-t border-border/60 text-[13px] align-top overflow-hidden">
                   <DirectionBadge transaction={tx} />
                 </td>
-                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] align-top">
+                <td className="px-4 pt-3 pb-2 border-t border-border/60 text-[13px] align-top overflow-hidden">
                   <CategoryTag transaction={tx} />
                 </td>
                 <td
-                  className={`px-4 pt-3 pb-2 border-t border-border/60 text-[13px] text-right whitespace-nowrap font-semibold align-top ${
+                  className={`px-4 pt-3 pb-2 border-t border-border/60 text-[13px] text-right whitespace-nowrap font-semibold align-top overflow-hidden ${
                     tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'
                   }`}
                 >
@@ -128,6 +136,7 @@ function SortableHeader({
   field,
   label,
   align = 'left',
+  className = '',
   sortBy,
   sortDir,
   onSortChange,
@@ -135,6 +144,7 @@ function SortableHeader({
   field: TransactionSortField;
   label: string;
   align?: 'left' | 'right';
+  className?: string;
   sortBy: TransactionSortField;
   sortDir: TransactionSortDir;
   onSortChange: (field: TransactionSortField) => void;
@@ -143,16 +153,16 @@ function SortableHeader({
   const Icon = active ? (sortDir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown;
 
   return (
-    <th className={`px-4 py-3 border-b border-border whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`}>
+    <th className={`px-4 py-3 border-b border-border whitespace-nowrap overflow-hidden ${align === 'right' ? 'text-right' : 'text-left'} ${className}`}>
       <button
         type="button"
         onClick={() => onSortChange(field)}
-        className={`inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-semibold transition-colors ${
+        className={`max-w-full inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider font-semibold transition-colors ${
           active ? 'text-text' : 'text-text-3 hover:text-text-2'
         } ${align === 'right' ? 'justify-end' : 'justify-start'}`}
       >
-        {label}
-        <Icon size={12} />
+        <span className="truncate">{label}</span>
+        <Icon size={12} className="shrink-0" />
       </button>
     </th>
   );

@@ -71,14 +71,12 @@ function TransactionsPage() {
         />
       )}
       <div className="bg-surface rounded-2xl shadow-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <TransactionTable
-            transactions={transactions}
-            sortBy={sortBy}
-            sortDir={sortDir}
-            onSortChange={handleSortChange}
-          />
-        </div>
+        <TransactionTable
+          transactions={transactions}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          onSortChange={handleSortChange}
+        />
       </div>
     </>
   );
