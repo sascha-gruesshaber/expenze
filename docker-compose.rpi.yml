@@ -20,31 +20,7 @@ services:
       - SMTP_USER
       - SMTP_PASS
       - SMTP_FROM
-    expose:
-      - "3000"
+    ports:
+      - "3000:3000"
     volumes:
       - /srv/expenze/data:/app/data
-    networks:
-      - expenze-internal
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      - expenze
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
-    networks:
-      - expenze-internal
-
-networks:
-  expenze-internal:
-
-volumes:
-  caddy-data:
-  caddy-config:
