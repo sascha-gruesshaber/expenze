@@ -1,169 +1,17 @@
-import { prisma } from './prisma.js';
-import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
+import { getLocalAiConfig } from './localAiConfig.js';
 import type { BankTemplateConfig } from './parsers/types.js';
-
-export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-export const DEFAULT_MODEL = 'google/gemini-3.1-flash-lite-preview';
-
-export const PRESET_MODELS = [
-  { id: 'google/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'qwen/qwen3.5-flash-02-23', label: 'Qwen 3.5 Flash' },
-  { id: 'anthropic/claude-sonnet-4.6', label: 'Claude Sonnet 4.6' },
-  { id: 'deepseek/deepseek-v3.2', label: 'DeepSeek V3.2' },
-  { id: 'moonshotai/kimi-k2.5', label: 'Kimi K2.5' },
-  { id: 'x-ai/grok-4.1-fast', label: 'Grok 4.1 Fast' },
-];
-
-export const FREE_MODEL = { id: 'openrouter/free', label: 'Kostenlos (Auto-Router)' };
-
-// ── Per-user API key ─────────────────────────────────────────────────
-
-export async function getApiKeyForUser(userId: string): Promise<string | null> {
-  const setting = await prisma.setting.findFirst({ where: { key: 'openrouter_api_key', userId } });
-  return setting?.value || null;
-}
-
-export async function hasApiKeyForUser(userId: string): Promise<boolean> {
-  const key = await getApiKeyForUser(userId);
-  return !!key;
-}
-
-// ── Dynamic model list from OpenRouter ──────────────────────────────
-
-interface OpenRouterModel {
-  id: string;
-  name: string;
-  pricing: { prompt: string; completion: string };
-  context_length: number;
-  top_provider: { max_completion_tokens: number } | null;
-  architecture: { output_modalities: string[] } | null;
-}
-
-export interface BrowseModel {
-  id: string;
-  name: string;
-  isFree: boolean;
-  promptPrice: number;    // $/M tokens
-  completionPrice: number;
-  contextLength: number;
-  provider: string;       // extracted from id (before "/")
-  supportsZdr: boolean;
-}
-
-// ── Caches (1 hour TTL, keyed by API key) ────────────────────────────
-
-const CACHE_TTL = 60 * 60 * 1000;
-
-const rawModelsCacheMap = new Map<string, { data: OpenRouterModel[]; ts: number }>();
-let zdrModelIdsCache: { data: Set<string>; ts: number } | null = null;
-
-async function fetchRawModels(apiKey: string | null): Promise<OpenRouterModel[]> {
-  const cacheKey = apiKey || '__public__';
-  const cached = rawModelsCacheMap.get(cacheKey);
-  if (cached && Date.now() - cached.ts < CACHE_TTL) {
-    return cached.data;
-  }
-
-  const headers: Record<string, string> = {};
-  let url = `${OPENROUTER_BASE}/models`;
-  if (apiKey) {
-    url = `${OPENROUTER_BASE}/models/user`;
-    headers['Authorization'] = `Bearer ${apiKey}`;
-  }
-
-  const res = await fetch(url, { headers });
-  if (!res.ok) throw new Error('OpenRouter models API unavailable');
-  const { data } = await res.json() as { data: OpenRouterModel[] };
-
-  rawModelsCacheMap.set(cacheKey, { data, ts: Date.now() });
-  return data;
-}
-
-export async function fetchZdrModelIds(): Promise<Set<string>> {
-  if (zdrModelIdsCache && Date.now() - zdrModelIdsCache.ts < CACHE_TTL) {
-    return zdrModelIdsCache.data;
-  }
-
-  try {
-    const res = await fetch(`${OPENROUTER_BASE}/endpoints/zdr`);
-    if (!res.ok) throw new Error('ZDR endpoint unavailable');
-    const { data } = await res.json() as { data: { model_id: string }[] };
-    const ids = new Set(data.map(e => e.model_id));
-    zdrModelIdsCache = { data: ids, ts: Date.now() };
-    return ids;
-  } catch (err) {
-    console.warn('[AI] Failed to fetch ZDR model list:', (err as Error).message);
-    return new Set();
-  }
-}
-
-async function isZdrSupported(model: string): Promise<boolean> {
-  const ids = await fetchZdrModelIds();
-  return ids.has(model);
-}
-
-export async function fetchAvailableModelIds(apiKey: string | null): Promise<Set<string>> {
-  try {
-    const models = await fetchRawModels(apiKey);
-    return new Set(models.map(m => m.id));
-  } catch {
-    return new Set();
-  }
-}
-
-function isTextCapable(m: OpenRouterModel): boolean {
-  if (!m.pricing) return false;
-  const outputs = m.architecture?.output_modalities ?? [];
-  if (!outputs.includes('text')) return false;
-  const maxComp = m.top_provider?.max_completion_tokens ?? 0;
-  if (maxComp > 0 && maxComp < 2048) return false;
-  return true;
-}
-
-export async function fetchAllModels(apiKey: string | null): Promise<{ models: BrowseModel[]; providers: string[] }> {
-  const [data, zdrIds] = await Promise.all([fetchRawModels(apiKey), fetchZdrModelIds()]);
-
-  const models: BrowseModel[] = data
-    .filter(m => {
-      if (!isTextCapable(m)) return false;
-      const price = parseFloat(m.pricing.prompt);
-      if (isNaN(price)) return false;
-      return true;
-    })
-    .map(m => {
-      const promptPrice = Math.round(parseFloat(m.pricing.prompt) * 1_000_000 * 1000) / 1000;
-      const completionPrice = Math.round(parseFloat(m.pricing.completion) * 1_000_000 * 1000) / 1000;
-      const provider = m.id.split('/')[0] || '';
-      return {
-        id: m.id,
-        name: m.name || m.id,
-        isFree: parseFloat(m.pricing.prompt) === 0,
-        promptPrice,
-        completionPrice,
-        contextLength: m.context_length,
-        provider,
-        supportsZdr: zdrIds.has(m.id),
-      };
-    })
-    .sort((a, b) => {
-      if (a.isFree !== b.isFree) return a.isFree ? -1 : 1;
-      return a.promptPrice - b.promptPrice;
-    });
-
-  const providers = [...new Set(models.map(m => m.provider))].sort();
-  return { models, providers };
-}
-
-export async function getModelForUser(userId: string): Promise<string> {
-  const setting = await prisma.setting.findFirst({ where: { key: 'ai_model', userId } });
-  return setting?.value || DEFAULT_MODEL;
-}
+import { parseCSVRows } from './parsers/csvUtils.js';
 
 interface SuggestContext {
   counterparty: string;
   description: string;
   category: string;
   sampleDescriptions: string[];
+  amount?: number | null;
+  direction?: string | null;
+  type?: string | null;
+  purpose?: string | null;
+  originalCategory?: string | null;
 }
 
 interface SuggestResult {
@@ -173,6 +21,8 @@ interface SuggestResult {
   explanation: string;
 }
 
+const RULE_PATTERN_MAX_LENGTH = 120;
+
 // ── Batch AI Categorization ─────────────────────────────────────────
 
 export interface CounterpartyGroup {
@@ -180,6 +30,13 @@ export interface CounterpartyGroup {
   transaction_ids: number[];
   sample_descriptions: string[];
   sample_amounts: number[];
+  sample_types?: string[];
+  sample_purposes?: string[];
+  sample_original_categories?: string[];
+  sample_transactions?: unknown[];
+  total_abs_amount?: number;
+  max_abs_amount?: number;
+  avg_abs_amount?: number;
   direction: string;
   count: number;
 }
@@ -190,23 +47,84 @@ export interface BatchSuggestion {
   suggested_category: string;
   is_new_category: boolean;
   confidence: 'high' | 'medium' | 'low';
+  confidence_score: number;
   count: number;
+  total_abs_amount?: number;
+  max_abs_amount?: number;
+  avg_abs_amount?: number;
 }
 
-async function callWithRetry(apiKey: string, model: string, prompt: string, zdr: boolean, retries = 3): Promise<any> {
+const LOCAL_AI_CONFIG_ERROR = 'Lokale KI-Konfiguration fehlt. Bitte AI_BASE_URL, AI_API_KEY und AI_MODEL serverseitig konfigurieren.';
+
+export interface BatchCategorizationOptions {
+  disableThinking?: boolean;
+}
+
+export interface CsvImportAnalysisResult {
+  config: BankTemplateConfig;
+  bankName: string;
+  templateName: string;
+  templateId: string;
+  mappingRationales: Record<string, string>;
+}
+
+export const DEFAULT_BATCH_CATEGORIZATION_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
+
+Vorhandene Kategorien (bevorzuge diese wenn passend):
+{{categories}}
+
+Hier sind {{group_count}} Empfängergruppen. Kategorisiere jede einzeln:
+
+{{groups_json}}
+
+Antworte NUR mit JSON:
+{"results": [{"index": 0, "category": "...", "confidence_score": 0}, ...]}
+
+Regeln:
+- Wähle pro Gruppe die beste passende Kategorie.
+- Verwende bevorzugt eine vorhandene Kategorie.
+- Verwende "Sonstiges" nur als absolute Ausnahme, wenn keine andere Kategorie auch nur ungefähr passt.
+- "confidence_score" ist eine ganze Zahl von 0 bis 100.
+- 90-100 = eindeutige Kategorie, 60-89 = wahrscheinlich, 1-59 = unsicher aber beste Kategorie, 0 = wirklich nicht kategorisierbar.
+- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index.`;
+
+function requireLocalAiConfig() {
+  const config = getLocalAiConfig();
+  if (!config) {
+    throw new Error(LOCAL_AI_CONFIG_ERROR);
+  }
+  return config;
+}
+
+async function callWithRetry(
+  prompt: string,
+  temperature = 0.3,
+  retries = 3,
+  options?: BatchCategorizationOptions,
+): Promise<any> {
+  const config = requireLocalAiConfig();
+
   for (let attempt = 0; attempt < retries; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+    const body: any = {
+      model: config.model,
+      messages: [{ role: 'user', content: prompt }],
+      temperature,
+    };
+
+    if (options?.disableThinking) {
+      body.chat_template_kwargs = {
+        enable_thinking: false,
+        preserve_thinking: false,
+      };
+    }
+
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
+        'Authorization': `Bearer ${config.apiKey}`,
       },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.3,
-        ...(zdr ? { provider: { zdr: true } } : {}),
-      }),
+      body: JSON.stringify(body),
     });
 
     if (res.status === 429 && attempt < retries - 1) {
@@ -216,54 +134,95 @@ async function callWithRetry(apiKey: string, model: string, prompt: string, zdr:
     }
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`OpenRouter error: ${res.status} ${text}`);
+      throw new Error(`Lokale KI-Anfrage fehlgeschlagen: ${res.status}`);
     }
 
     const data: any = await res.json();
     const content = data.choices?.[0]?.message?.content || '';
     if (!content) {
-      console.error('[AI] Empty response from model. Full response:', JSON.stringify(data, null, 2));
+      console.error('[AI] Empty response from local AI model.');
       throw new Error('AI returned empty response');
     }
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      console.error('[AI] No JSON found in response:', content.substring(0, 500));
-      throw new Error('AI returned invalid response format');
-    }
-    try {
-      return JSON.parse(jsonMatch[0]);
-    } catch (parseErr) {
-      console.error('[AI] JSON parse failed:', jsonMatch[0].substring(0, 500));
-      throw new Error('AI returned malformed JSON');
-    }
+    return parseAiJson(content);
   }
   throw new Error('Max retries exceeded');
 }
 
-// ── Plain text AI call (for PDF conversion etc.) ────────────────────
+function parseAiJson(content: string): any {
+  const candidates = [
+    content.trim(),
+    content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim(),
+  ];
 
-export async function callAiForText(prompt: string, userId: string): Promise<string> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('OPENROUTER_API_KEY nicht konfiguriert. PDF-Import benötigt KI-Analyse.');
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+
+  const balanced = extractBalancedJson(content);
+  if (balanced) candidates.push(balanced);
+
+  for (const candidate of [...new Set(candidates)].filter(Boolean)) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // Try the next safe extraction candidate.
+    }
   }
 
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
+  console.error('[AI] Local AI response did not contain parseable JSON.');
+  throw new Error('KI-Antwort konnte nicht als JSON gelesen werden.');
+}
+
+function extractBalancedJson(content: string): string | null {
+  const start = content.search(/[\[{]/);
+  if (start < 0) return null;
+
+  const stack = [content[start]];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start + 1; i < content.length; i++) {
+    const ch = content[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === '{' || ch === '[') stack.push(ch);
+    if (ch === '}' || ch === ']') {
+      const last = stack.pop();
+      if ((ch === '}' && last !== '{') || (ch === ']' && last !== '[')) return null;
+      if (stack.length === 0) return content.slice(start, i + 1);
+    }
+  }
+
+  return null;
+}
+
+// ── Plain text AI call (for PDF conversion etc.) ────────────────────
+
+export async function callAiForText(prompt: string, _userId?: string): Promise<string> {
+  const config = requireLocalAiConfig();
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
+    const res = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
+        'Authorization': `Bearer ${config.apiKey}`,
       },
       body: JSON.stringify({
-        model,
+        model: config.model,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.1,
-        ...(zdr ? { provider: { zdr: true } } : {}),
       }),
     });
 
@@ -274,8 +233,7 @@ export async function callAiForText(prompt: string, userId: string): Promise<str
     }
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`KI-Analyse fehlgeschlagen: ${res.status} ${text}`);
+      throw new Error(`KI-Analyse fehlgeschlagen: ${res.status}`);
     }
 
     const data: any = await res.json();
@@ -288,37 +246,36 @@ export async function callAiForText(prompt: string, userId: string): Promise<str
   throw new Error('KI-Analyse fehlgeschlagen: Maximale Wiederholungen überschritten.');
 }
 
-function buildMultiGroupPrompt(groups: CounterpartyGroup[], existingCategories: string[]): string {
+function renderBatchPromptTemplate(template: string, values: Record<string, string>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match);
+}
+
+function buildMultiGroupPrompt(groups: CounterpartyGroup[], existingCategories: string[], promptTemplate?: string): string {
   const groupEntries = groups.map((g, i) => {
     const direction = g.direction === 'credit' ? 'Einnahme' : 'Ausgabe';
     const label = (!g.counterparty || g.counterparty.trim() === '')
       ? g.sample_descriptions[0]?.substring(0, 60) || 'unbekannt'
       : g.counterparty;
+    const samples = g.sample_descriptions.slice(0, 5).map((description, sampleIndex) => ({
+      description,
+      type: g.sample_types?.[sampleIndex] || '',
+      purpose: g.sample_purposes?.[sampleIndex] || '',
+      original_category: g.sample_original_categories?.[sampleIndex] || '',
+      amount: g.sample_amounts[sampleIndex] !== undefined ? g.sample_amounts[sampleIndex].toFixed(2) + ' €' : '',
+    }));
     return {
       index: i,
       name: label,
       direction,
-      descriptions: g.sample_descriptions.slice(0, 3),
-      amounts: g.sample_amounts.slice(0, 3).map(a => a.toFixed(2) + ' €'),
+      samples,
     };
   });
 
-  return `Du bist ein Experte für Banktransaktions-Kategorisierung.
-
-Vorhandene Kategorien (bevorzuge diese wenn passend):
-${existingCategories.join(', ')}
-
-Hier sind ${groups.length} Empfängergruppen. Kategorisiere jede einzeln:
-
-${JSON.stringify(groupEntries, null, 1)}
-
-Antworte NUR mit JSON:
-{"results": [{"index": 0, "category": "...", "confidence": "high|medium|low"}, ...]}
-
-Regeln:
-- Verwende vorhandene Kategorien wenn möglich
-- "confidence" ist "high" bei eindeutigen Zuordnungen, "medium" bei wahrscheinlichen, "low" bei unsicheren
-- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index`;
+  return renderBatchPromptTemplate(promptTemplate?.trim() || DEFAULT_BATCH_CATEGORIZATION_PROMPT, {
+    categories: existingCategories.join(', '),
+    group_count: String(groups.length),
+    groups_json: JSON.stringify(groupEntries, null, 1),
+  });
 }
 
 function makeFallback(group: CounterpartyGroup): BatchSuggestion {
@@ -328,135 +285,119 @@ function makeFallback(group: CounterpartyGroup): BatchSuggestion {
     suggested_category: 'Sonstiges',
     is_new_category: false,
     confidence: 'low',
+    confidence_score: 0,
     count: group.count,
+    total_abs_amount: group.total_abs_amount || 0,
+    max_abs_amount: group.max_abs_amount || 0,
+    avg_abs_amount: group.avg_abs_amount || 0,
   };
+}
+
+function normalizeConfidence(value: unknown): 'high' | 'medium' | 'low' {
+  const raw = String(value || '').trim().toLowerCase();
+  if (['high', 'hoch', 'sicher', 'eindeutig', 'true'].includes(raw)) return 'high';
+  if (['medium', 'mittel', 'wahrscheinlich', 'ok', 'likely'].includes(raw)) return 'medium';
+  if (['low', 'niedrig', 'unsicher', 'unklar', 'false'].includes(raw)) return 'low';
+  return 'medium';
+}
+
+function normalizeSuggestedCategory(value: unknown, existingCategories: string[]): string {
+  const raw = String(value || '').trim().replace(/^["']|["']$/g, '');
+  if (!raw) return 'Sonstiges';
+  if (/^einzahlung(en)?$/i.test(raw)) {
+    return existingCategories.includes('Nebeneinkünfte') ? 'Nebeneinkünfte' : raw;
+  }
+  const exact = existingCategories.find(c => c === raw);
+  if (exact) return exact;
+  const caseInsensitive = existingCategories.find(c => c.toLowerCase() === raw.toLowerCase());
+  return caseInsensitive || raw;
+}
+
+function normalizeConfidenceScore(result: any): number {
+  const rawScore = result?.confidence_score ?? result?.score ?? result?.confidenceScore;
+  const numeric = typeof rawScore === 'number' ? rawScore : Number(String(rawScore ?? '').replace(',', '.'));
+  if (Number.isFinite(numeric)) {
+    return Math.max(0, Math.min(100, Math.round(numeric)));
+  }
+
+  const confidence = normalizeConfidence(result?.confidence);
+  if (confidence === 'high') return 90;
+  if (confidence === 'medium') return 70;
+  return 35;
+}
+
+function confidenceFromScore(score: number): 'high' | 'medium' | 'low' {
+  if (score >= 90) return 'high';
+  if (score >= 60) return 'medium';
+  return 'low';
 }
 
 export async function categorizeGroups(
   groups: CounterpartyGroup[],
   existingCategories: string[],
-  userId: string,
+  _userId?: string,
+  promptTemplate?: string,
+  options?: BatchCategorizationOptions,
 ): Promise<BatchSuggestion[]> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
+  requireLocalAiConfig();
+
+  const prompt = buildMultiGroupPrompt(groups, existingCategories, promptTemplate);
+  const parsed = await callWithRetry(prompt, 0.3, 3, options);
+
+  const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
+  const aiResults = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed.results)
+      ? parsed.results
+      : Array.isArray(parsed.categories)
+        ? parsed.categories
+        : [];
+
+  if (aiResults.length === 0) {
+    throw new Error('KI-Antwort enthält keine Ergebnisliste.');
   }
 
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
-
-  try {
-    const prompt = buildMultiGroupPrompt(groups, existingCategories);
-    const parsed = await callWithRetry(apiKey, model, prompt, zdr);
-
-    const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
-
-    const aiResults = Array.isArray(parsed.results) ? parsed.results : [];
-    for (const r of aiResults) {
-      const idx = typeof r.index === 'number' ? r.index : -1;
-      if (idx < 0 || idx >= groups.length) continue;
-      const group = groups[idx];
-      const confidence = (['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'low') as 'high' | 'medium' | 'low';
-      results[idx] = {
-        counterparty: group.counterparty,
-        transaction_ids: group.transaction_ids,
-        suggested_category: r.category || 'Sonstiges',
-        is_new_category: !existingCategories.includes(r.category),
-        confidence,
-        count: group.count,
-      };
-    }
-
-    return results;
-  } catch (err: any) {
-    console.error(`[AI] categorizeGroups failed:`, err.message || err);
-    return groups.map(g => makeFallback(g));
+  let matchedResults = 0;
+  for (const r of aiResults) {
+    const idx = typeof r.index === 'number' ? r.index : Number(r.index);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= groups.length) continue;
+    const group = groups[idx];
+    const confidenceScore = normalizeConfidenceScore(r);
+    const confidence = confidenceFromScore(confidenceScore);
+    const suggestedCategory = normalizeSuggestedCategory(
+      r.category ?? r.suggested_category ?? r.suggestedCategory ?? r.category_name,
+      existingCategories,
+    );
+    results[idx] = {
+      counterparty: group.counterparty,
+      transaction_ids: group.transaction_ids,
+      suggested_category: suggestedCategory,
+      is_new_category: !existingCategories.includes(suggestedCategory),
+      confidence,
+      confidence_score: confidenceScore,
+      count: group.count,
+      total_abs_amount: group.total_abs_amount || 0,
+      max_abs_amount: group.max_abs_amount || 0,
+      avg_abs_amount: group.avg_abs_amount || 0,
+    };
+    matchedResults++;
   }
+
+  if (matchedResults === 0) {
+    throw new Error('KI-Antwort konnte keiner Empfängergruppe zugeordnet werden.');
+  }
+
+  return results;
 }
 
 // ── AI Template Generation ──────────────────────────────────────────
 
-function buildTemplatePrompt(csvSample: string): string {
-  const c24Config = JSON.stringify(BUILTIN_TEMPLATES[0].config, null, 2);
-  const vbConfig = JSON.stringify(BUILTIN_TEMPLATES[1].config, null, 2);
-
-  return `Du bist ein Experte für CSV-Bankdaten. Analysiere die folgende CSV-Datei und erzeuge eine BankTemplateConfig als JSON.
-
-## TypeScript-Interface (Schema-Referenz)
-
-interface ColumnMapping {
-  column: string;           // exakter Header-Spaltenname
-  fallbackIndex?: number;   // optionaler Index falls Header-Encoding kaputt
-  defaultValue?: string;    // Standardwert falls Spalte nicht existiert
-  joinColumns?: string[];   // mehrere Spalten zusammenführen
-  joinSeparator?: string;   // Trennzeichen beim Zusammenführen
+function normalizeTemplateId(value: string): string {
+  const id = value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 60);
+  return id ? `ai-${id}` : `ai-csv-${Date.now()}`;
 }
 
-interface FallbackRule {
-  field: string;
-  when: 'empty';
-  copyFrom: string;
-}
-
-interface BankTemplateConfig {
-  detection: { headerStartsWith: string };  // Anfang der Header-Zeile zur Erkennung
-  csv: { delimiter: 'auto' | ';' | ','; minColumnsPerRow: number };
-  columns: {
-    account_number?: ColumnMapping;
-    iban?: ColumnMapping;
-    bank_name?: ColumnMapping;
-    bu_date: ColumnMapping;       // PFLICHT: Buchungsdatum
-    value_date?: ColumnMapping;
-    type?: ColumnMapping;
-    counterparty: ColumnMapping;  // PFLICHT: Zahlungsempfänger/-auftraggeber
-    counterparty_iban?: ColumnMapping;
-    counterparty_bic?: ColumnMapping;
-    purpose?: ColumnMapping;
-    amount: ColumnMapping;        // PFLICHT: Betrag
-    currency?: ColumnMapping;
-    balance_after?: ColumnMapping;
-    creditor_id?: ColumnMapping;
-    mandate_reference?: ColumnMapping;
-    original_category?: ColumnMapping;
-  };
-  descriptionTemplate: string;   // z.B. '{type} {purpose}'
-  hashFields: string[];          // Felder für Deduplizierung
-  typeMap?: Record<string, string>;
-  fallbacks?: FallbackRule[];
-}
-
-## Beispiel 1: C24 Bank
-${c24Config}
-
-## Beispiel 2: Volksbank
-${vbConfig}
-
-## Regeln
-- Verwende die EXAKTEN Spaltennamen aus dem CSV-Header für "column"
-- detection.headerStartsWith: die ersten Zeichen der Header-Zeile (erstes Feld reicht)
-- Erkenne das Trennzeichen (Semikolon, Komma, oder auto)
-- bu_date, counterparty und amount sind PFLICHT
-- hashFields: mindestens bu_date, amount, direction, counterparty
-- descriptionTemplate: sinnvolle Kombination aus verfügbaren Feldern
-- Falls eine Spalte für Empfänger leer sein könnte, füge eine fallback-Regel hinzu
-- Antworte NUR mit dem JSON-Objekt, kein Markdown, keine Erklärung
-
-## CSV-Daten (Header + Beispielzeilen)
-${csvSample}`;
-}
-
-export async function generateTemplateConfig(csvSample: string, userId: string): Promise<BankTemplateConfig> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
-  const prompt = buildTemplatePrompt(csvSample);
-  const parsed = await callWithRetry(apiKey, model, prompt, zdr);
-
-  // Validate required fields
+function validateTemplateConfig(parsed: any): BankTemplateConfig {
   if (!parsed.detection?.headerStartsWith) {
     throw new Error('KI-Antwort fehlt: detection.headerStartsWith');
   }
@@ -473,7 +414,6 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
     throw new Error('KI-Antwort fehlt: hashFields (Array)');
   }
 
-  // Ensure csv defaults
   if (!parsed.csv) {
     parsed.csv = { delimiter: 'auto', minColumnsPerRow: 5 };
   }
@@ -484,39 +424,383 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
   return parsed as BankTemplateConfig;
 }
 
-export async function suggestCategoryPattern(context: SuggestContext, userId: string): Promise<SuggestResult> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
-
-  const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
-
-Transaktion:
-- Empfänger: ${context.counterparty}
-- Beschreibung: ${context.description}
-
-Ähnliche Transaktionen:
-${context.sampleDescriptions.map(s => `- ${s}`).join('\n')}
-
-Antworte NUR mit einem JSON-Objekt (keine Markdown-Formatierung):
-{
-  "pattern": "das regex-muster oder stichwort",
-  "match_type": "regex" oder "keyword",
-  "match_field": "description" oder "counterparty" oder "both",
-  "explanation": "kurze deutsche Erklärung warum dieses Muster gewählt wurde"
+export async function generateTemplateConfig(csvSample: string, _userId?: string): Promise<BankTemplateConfig> {
+  const analysis = await analyzeCsvImportTemplate(csvSample, undefined);
+  return analysis.config;
 }
 
-Bevorzuge einfache, robuste Muster. Verwende "keyword" wenn ein einfaches Stichwort ausreicht. Verwende "regex" nur wenn mehrere Varianten abgedeckt werden müssen.`;
+interface CsvHeaderAnalysis {
+  headerLine: string;
+  delimiter: ';' | ',';
+  headers: string[];
+  sampleRows: string[][];
+}
 
-  const parsed = await callWithRetry(apiKey, model, prompt, zdr);
+const AI_MAPPING_FIELDS = [
+  'bu_date',
+  'value_date',
+  'counterparty',
+  'purpose',
+  'amount',
+  'currency',
+  'type',
+  'iban',
+  'account_number',
+  'bank_name',
+  'counterparty_iban',
+  'counterparty_bic',
+  'balance_after',
+  'creditor_id',
+  'mandate_reference',
+  'original_category',
+];
+
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function parseCsvPhysicalLine(line: string, delimiter: ';' | ','): string[] {
+  return parseCSVRows(line, delimiter)[0]?.map(cell => cell.trim()) || [];
+}
+
+function looksLikeDate(value: string): boolean {
+  return /^\s*\d{1,2}\.\d{1,2}\.(\d{2}|\d{4})\s*$/.test(value) || /^\s*\d{4}-\d{2}-\d{2}\s*$/.test(value);
+}
+
+function looksLikeAmount(value: string): boolean {
+  return /^\s*[+-]?\d{1,3}(\.\d{3})*(,\d{2})\s*(EUR|€)?\s*$/i.test(value)
+    || /^\s*[+-]?\d+([,.]\d{2})\s*(EUR|€)?\s*$/i.test(value);
+}
+
+function scoreHeaderCandidate(cells: string[], followingRows: string[][]): number {
+  const normalized = cells.map(normalizeText);
+  let score = cells.length * 2;
+  const joined = normalized.join(' ');
+
+  if (/(datum|date|buchungstag|belegdatum|wertstellung|valuta)/.test(joined)) score += 12;
+  if (/(betrag|amount|umsatz|wert)/.test(joined)) score += 12;
+  if (/(empfanger|auftraggeber|partner|name|beschreibung|text|verwendungszweck|purpose)/.test(joined)) score += 10;
+  if (/(iban|konto|bic|waehrung|wahrung|currency|saldo|status|typ|type)/.test(joined)) score += 4;
+
+  for (const row of followingRows.slice(0, 3)) {
+    if (row.length >= Math.max(3, cells.length - 1)) score += 3;
+    if (row.some(looksLikeDate)) score += 5;
+    if (row.some(looksLikeAmount)) score += 5;
+  }
+
+  if (cells.length < 3) score -= 20;
+  if (cells.every(cell => cell === '' || looksLikeDate(cell) || looksLikeAmount(cell))) score -= 20;
+  return score;
+}
+
+function analyzeCsvHeader(csvSample: string): CsvHeaderAnalysis {
+  const lines = csvSample.split(/\r?\n/).filter(line => line.trim());
+  let best: (CsvHeaderAnalysis & { score: number }) | null = null;
+
+  for (const delimiter of [';' as const, ',' as const]) {
+    const parsedLines = lines.map(line => parseCsvPhysicalLine(line, delimiter));
+    for (let i = 0; i < parsedLines.length; i++) {
+      const cells = parsedLines[i].map(cell => cell.trim()).filter((_, idx, arr) => idx < arr.length);
+      const followingRows = parsedLines.slice(i + 1).filter(row => row.length > 1);
+      const score = scoreHeaderCandidate(cells, followingRows);
+      if (!best || score > best.score) {
+        best = {
+          headerLine: lines[i].trim().replace(/^\uFEFF/, ''),
+          delimiter,
+          headers: cells,
+          sampleRows: followingRows.slice(0, 3),
+          score,
+        };
+      }
+    }
+  }
+
+  if (!best || best.headers.length < 3) {
+    throw new Error('CSV-Header konnte in den ersten 10 Zeilen nicht zuverlässig erkannt werden.');
+  }
+
   return {
-    pattern: parsed.pattern || context.counterparty,
-    match_type: parsed.match_type === 'keyword' ? 'keyword' : 'regex',
-    match_field: ['description', 'counterparty', 'both'].includes(parsed.match_field) ? parsed.match_field : 'description',
-    explanation: parsed.explanation || '',
+    headerLine: best.headerLine,
+    delimiter: best.delimiter,
+    headers: best.headers,
+    sampleRows: best.sampleRows,
+  };
+}
+
+function buildCsvImportAnalysisPrompt(headerAnalysis: CsvHeaderAnalysis, additionalContext?: string): string {
+  const context = additionalContext?.trim()
+    ? `\n## Zusätzlicher Nutzer-Kontext\n${additionalContext.trim()}\n`
+    : '';
+  const payload = {
+    delimiter: headerAnalysis.delimiter,
+    headerLine: headerAnalysis.headerLine,
+    validHeaders: headerAnalysis.headers,
+    sampleRows: headerAnalysis.sampleRows,
+  };
+
+  return `Du bist ein strikter CSV-Bankimport-Mapping-Assistent.
+
+Du bekommst bereits vom Server erkannte CSV-Struktur. Deine Aufgabe ist NUR, Felder aus "validHeaders" auszuwählen.
+
+Harte Regeln:
+- Antworte ausschließlich mit einem JSON-Objekt.
+- Kein Markdown, kein Fließtext, keine Kommentare.
+- Jeder Wert in "fields" muss entweder exakt einer Zeichenkette aus "validHeaders" entsprechen oder null sein.
+- Erfinde niemals Header-Namen.
+- Nutze sampleRows nur zur Entscheidung, nicht zur Rückgabe.
+- Pflichtfelder: bu_date, counterparty, amount.
+- Wenn es ein getrenntes Buchungsdatum und Wertstellungsdatum gibt: bu_date = Buchungsdatum/Belegdatum, value_date = Wertstellung/Valuta.
+- amount ist die Spalte mit dem tatsächlichen Umsatzbetrag, nicht Saldo.
+- balance_after ist nur Kontostand/Saldo nach Buchung.
+- counterparty ist Händler/Empfänger/Auftraggeber/Partner/Name.
+- purpose ist Verwendungszweck/Text/Beschreibung, falls vorhanden.
+
+## JSON-Antwortschema
+{
+  "bankName": "kurzer Bank- oder Kartenname",
+  "templateName": "sprechender Template-Name",
+  "templateId": "ai-kurzer-technischer-name",
+  "fields": {
+    "bu_date": "EXAKTER_HEADER_ODER_NULL",
+    "value_date": "EXAKTER_HEADER_ODER_NULL",
+    "counterparty": "EXAKTER_HEADER_ODER_NULL",
+    "purpose": "EXAKTER_HEADER_ODER_NULL",
+    "amount": "EXAKTER_HEADER_ODER_NULL",
+    "currency": "EXAKTER_HEADER_ODER_NULL",
+    "type": "EXAKTER_HEADER_ODER_NULL",
+    "iban": "EXAKTER_HEADER_ODER_NULL",
+    "account_number": "EXAKTER_HEADER_ODER_NULL",
+    "bank_name": "EXAKTER_HEADER_ODER_NULL",
+    "counterparty_iban": "EXAKTER_HEADER_ODER_NULL",
+    "counterparty_bic": "EXAKTER_HEADER_ODER_NULL",
+    "balance_after": "EXAKTER_HEADER_ODER_NULL"
+  },
+  "mappingRationales": {
+    "bu_date": "kurze Begründung",
+    "counterparty": "kurze Begründung",
+    "amount": "kurze Begründung"
+  }
+}
+${context}
+## Erkannte CSV-Struktur
+${JSON.stringify(payload, null, 2)}`;
+}
+
+function normalizeMappingRationales(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, explanation] of Object.entries(value as Record<string, unknown>)) {
+    const trimmed = String(explanation || '').trim();
+    if (trimmed) result[key] = trimmed.slice(0, 500);
+  }
+  return result;
+}
+
+function resolveHeader(value: unknown, validHeaders: string[]): string | null {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const exact = validHeaders.find(header => header === raw);
+  if (exact) return exact;
+  const normalized = normalizeText(raw);
+  return validHeaders.find(header => normalizeText(header) === normalized) || null;
+}
+
+function findHeaderByPatterns(validHeaders: string[], include: RegExp[], exclude: RegExp[] = []): string | null {
+  return validHeaders.find(header => {
+    const normalized = normalizeText(header);
+    return include.some(pattern => pattern.test(normalized)) && !exclude.some(pattern => pattern.test(normalized));
+  }) || null;
+}
+
+function normalizeAiFields(parsed: any, validHeaders: string[]): Record<string, string> {
+  const rawFields = parsed.fields || parsed.mapping || parsed.columns || {};
+  const fields: Record<string, string> = {};
+
+  for (const field of AI_MAPPING_FIELDS) {
+    const raw = rawFields[field]?.column ?? rawFields[field];
+    const header = resolveHeader(raw, validHeaders);
+    if (header) fields[field] = header;
+  }
+
+  fields.bu_date ||= findHeaderByPatterns(validHeaders, [/buchungstag|belegdatum|datum|date/], [/valuta|wertstellung/]) || '';
+  fields.value_date ||= findHeaderByPatterns(validHeaders, [/valuta|wertstellung|value date/]) || '';
+  fields.amount ||= findHeaderByPatterns(validHeaders, [/betrag|amount|umsatz/], [/saldo|kontostand|balance/]) || '';
+  fields.balance_after ||= findHeaderByPatterns(validHeaders, [/saldo|kontostand|balance/]) || '';
+  fields.counterparty ||= findHeaderByPatterns(validHeaders, [/empfanger|auftraggeber|zahlungspflichtiger|partner|haendler|handler|merchant|name|beschreibung/]) || '';
+  fields.purpose ||= findHeaderByPatterns(validHeaders, [/verwendungszweck|purpose|text|beschreibung|details|referenz/]) || '';
+  fields.currency ||= findHeaderByPatterns(validHeaders, [/waehrung|wahrung|currency/]) || '';
+  fields.type ||= findHeaderByPatterns(validHeaders, [/buchungstext|umsatztyp|typ|type|art|status/]) || '';
+  fields.iban ||= findHeaderByPatterns(validHeaders, [/iban/], [/gegen|zahlung|beteiligter|empfanger|auftraggeber/]) || '';
+  fields.counterparty_iban ||= findHeaderByPatterns(validHeaders, [/iban.*(gegen|zahlung|beteiligter|empfanger|auftraggeber)|(gegen|zahlung|beteiligter|empfanger|auftraggeber).*iban/]) || '';
+  fields.counterparty_bic ||= findHeaderByPatterns(validHeaders, [/bic.*(gegen|zahlung|beteiligter|empfanger|auftraggeber|swift)|(gegen|zahlung|beteiligter|empfanger|auftraggeber|swift).*bic/]) || '';
+  fields.bank_name ||= findHeaderByPatterns(validHeaders, [/bankname|bank/]) || '';
+  fields.account_number ||= findHeaderByPatterns(validHeaders, [/auftragskonto|kontonummer|konto/], [/gegen|zahlung|beteiligter|empfanger|auftraggeber/]) || '';
+
+  for (const key of Object.keys(fields)) {
+    if (!fields[key]) delete fields[key];
+  }
+  return fields;
+}
+
+function buildConfigFromFields(headerAnalysis: CsvHeaderAnalysis, fields: Record<string, string>): BankTemplateConfig {
+  const columns: any = {};
+  for (const field of AI_MAPPING_FIELDS) {
+    if (fields[field]) columns[field] = { column: fields[field] };
+  }
+  if (!columns.currency) columns.currency = { defaultValue: 'EUR' };
+
+  const descriptionParts = ['type', 'counterparty', 'purpose']
+    .filter(field => columns[field])
+    .map(field => `{${field}}`);
+  const descriptionTemplate = descriptionParts.length > 0 ? descriptionParts.join(' ') : '{counterparty}';
+
+  return validateTemplateConfig({
+    detection: { headerStartsWith: headerAnalysis.headerLine },
+    csv: { delimiter: headerAnalysis.delimiter, minColumnsPerRow: Math.max(3, headerAnalysis.headers.length) },
+    columns,
+    descriptionTemplate,
+    hashFields: ['bu_date', 'amount', 'direction', 'counterparty', ...(columns.purpose ? ['purpose'] : [])],
+  });
+}
+
+export async function analyzeCsvImportTemplate(
+  csvSample: string,
+  additionalContext: string | undefined,
+  _userId?: string,
+  options?: BatchCategorizationOptions,
+): Promise<CsvImportAnalysisResult> {
+  const headerAnalysis = analyzeCsvHeader(csvSample);
+  const prompt = buildCsvImportAnalysisPrompt(headerAnalysis, additionalContext);
+  const parsed = await callWithRetry(prompt, 0.1, 3, options);
+  const fields = normalizeAiFields(parsed, headerAnalysis.headers);
+  const config = buildConfigFromFields(headerAnalysis, fields);
+  const bankName = String(parsed.bankName || parsed.bank_name || 'KI-Erkennung').trim() || 'KI-Erkennung';
+  const templateName = String(parsed.templateName || parsed.template_name || `${bankName} (KI)`).trim() || `${bankName} (KI)`;
+  const rawTemplateId = String(parsed.templateId || parsed.template_id || templateName).trim();
+
+  return {
+    config,
+    bankName,
+    templateName,
+    templateId: rawTemplateId.startsWith('ai-') ? normalizeTemplateId(rawTemplateId.slice(3)) : normalizeTemplateId(rawTemplateId),
+    mappingRationales: normalizeMappingRationales(parsed.mappingRationales || parsed.mapping_rationales),
+  };
+}
+
+function normalizeRulePattern(value: unknown, fallback: string): string {
+  const raw = String(value || fallback || '').replace(/\s+/g, ' ').trim();
+  const normalized = raw || fallback || 'Sonstiges';
+  return normalized.slice(0, RULE_PATTERN_MAX_LENGTH);
+}
+
+function normalizeRuleMatchType(value: unknown, pattern: string): 'regex' | 'keyword' {
+  if (value !== 'regex') return 'keyword';
+  try {
+    new RegExp(pattern);
+    return 'regex';
+  } catch {
+    return 'keyword';
+  }
+}
+
+function isValidRegexPattern(pattern: string): boolean {
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeRuleMatchField(value: unknown): 'description' | 'counterparty' | 'both' {
+  return ['description', 'counterparty', 'both'].includes(String(value))
+    ? String(value) as 'description' | 'counterparty' | 'both'
+    : 'counterparty';
+}
+
+function buildRuleSuggestionFallback(context: SuggestContext): string {
+  const counterparty = context.counterparty.trim();
+  if (counterparty.length >= 3) return counterparty;
+
+  const descriptionWords = context.description
+    .replace(/[^\p{L}\p{N}\s.-]/gu, ' ')
+    .split(/\s+/)
+    .map(word => word.trim())
+    .filter(word => word.length >= 4 && !/^\d+[,.]?\d*$/.test(word));
+
+  return descriptionWords[0] || counterparty || 'Sonstiges';
+}
+
+function buildRuleSuggestionPrompt(context: SuggestContext): string {
+  const fallback = buildRuleSuggestionFallback(context);
+  const target = {
+    counterparty: context.counterparty || '',
+    description: context.description || '',
+    amount: context.amount ?? null,
+    direction: context.direction || '',
+    type: context.type || '',
+    purpose: context.purpose || '',
+    original_category: context.originalCategory || '',
+    target_category: context.category,
+  };
+  const samples = context.sampleDescriptions.slice(0, 12);
+
+  return `Du bist ein Experte fuer robuste Regeln zur Banktransaktions-Kategorisierung.
+
+Ziel: Erzeuge genau eine sichere Regel, die aehnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
+
+Zieltransaktion:
+${JSON.stringify(target, null, 2)}
+
+Aehnliche Transaktionen (maximal 12, ohne IBAN/Kontonummern):
+${JSON.stringify(samples, null, 2)}
+
+Fallback-Stichwort, falls keine bessere Regel moeglich ist:
+${fallback}
+
+Antworte NUR mit JSON:
+{
+  "pattern": "Stichwort oder Regex",
+  "match_type": "keyword",
+  "match_field": "counterparty",
+  "explanation": "kurze deutsche Erklaerung"
+}
+
+Regeln:
+- Bevorzuge "keyword"; nutze "regex" nur wenn es wirklich mehrere stabile Schreibvarianten abdeckt.
+- Bevorzuge match_field="counterparty", wenn der Empfaenger/Absender stabil ist.
+- Nutze match_field="description" nur fuer klare Anbieter- oder Vertragsbegriffe im Buchungstext.
+- Nutze match_field="both" nur wenn Empfaenger und Beschreibung beide noetig sind.
+- Das Muster muss kurz, robust und nicht zu breit sein.
+- Verwende keine Betragswerte, Datumswerte, IBANs, Kontonummern oder Dateinamen als Muster.
+- Erzeuge keine Regel, die generische Woerter wie "Kartenzahlung", "Lastschrift", "SEPA", "Online", "Payment" allein matched.
+- Wenn ein einfacher Anbietername reicht, antworte mit keyword und genau diesem Anbietername.
+- Die Erklaerung soll knapp sagen, warum das Muster aehnliche Buchungen trifft.`;
+}
+
+export async function suggestCategoryPattern(context: SuggestContext, _userId?: string): Promise<SuggestResult> {
+  const prompt = buildRuleSuggestionPrompt(context);
+  const fallback = buildRuleSuggestionFallback(context);
+  const parsed = await callWithRetry(prompt, 0.1, 3, { disableThinking: true });
+  let pattern = normalizeRulePattern(parsed.pattern, fallback);
+  let matchTypeSource = parsed.match_type;
+  if (parsed.match_type === 'regex' && !isValidRegexPattern(pattern)) {
+    pattern = fallback;
+    matchTypeSource = 'keyword';
+  }
+  const matchType = normalizeRuleMatchType(matchTypeSource, pattern);
+  const matchField = normalizeRuleMatchField(parsed.match_field);
+
+  return {
+    pattern: matchType === 'regex' ? pattern : pattern.replace(/^["']|["']$/g, ''),
+    match_type: matchType,
+    match_field: matchField,
+    explanation: String(parsed.explanation || 'Regel anhand stabiler Anbietermerkmale vorgeschlagen.').trim(),
   };
 }

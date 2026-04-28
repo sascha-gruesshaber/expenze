@@ -45,7 +45,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <p className="text-[12px] text-text-3">
-        Regeln werden beim Import automatisch auf Transaktionen angewendet. Das Muster wird gegen das gewählte Feld geprüft.
+        Regeln werden beim Import automatisch nach Priorität geprüft. Kleinere Zahlen werden früher geprüft; die erste passende Regel gewinnt.
       </p>
 
       {/* Kategorie */}
@@ -109,9 +109,13 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
           <input
             type="number"
             value={priority}
-            onChange={(e) => setPriority(parseInt(e.target.value) || 100)}
+            onChange={(e) => {
+              const parsed = Number.parseInt(e.target.value, 10);
+              setPriority(Number.isNaN(parsed) ? 100 : parsed);
+            }}
             className={inputClass}
           />
+          <p className="text-[11px] text-text-3 mt-1">Kleinere Zahl = weiter oben.</p>
         </div>
       </div>
 
@@ -126,8 +130,8 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
         />
         <p className="text-[11px] text-text-3 mt-1">
           {matchType === 'regex'
-            ? 'Regulärer Ausdruck — mehrere Begriffe mit | trennen'
-            : 'Einfaches Stichwort — Groß-/Kleinschreibung wird ignoriert'}
+            ? 'Regex: Muster wird ohne Beachtung der Groß-/Kleinschreibung geprüft, mehrere Begriffe z.B. mit | trennen.'
+            : 'Stichwort: einfache Enthalten-Prüfung, Groß-/Kleinschreibung wird ignoriert.'}
         </p>
       </div>
 

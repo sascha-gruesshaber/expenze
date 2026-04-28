@@ -1,0 +1,4 @@
+expenze.home.arpa {
+	tls internal
+	reverse_proxy expenze:3000
+}

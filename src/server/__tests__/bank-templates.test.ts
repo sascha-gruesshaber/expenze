@@ -1,12 +1,22 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase } from './helpers.js';
-import { ensureBuiltinTemplates } from '../parsers/registry.js';
+import { ensureBuiltinTemplates, invalidateTemplateCache } from '../parsers/registry.js';
+import { detectTemplates } from '../parser.js';
+
+const SPARKASSE_HEADER = '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Beguenstigter/Zahlungspflichtiger";"Kontonummer";"BLZ";"Betrag";"Waehrung";"Info"';
+const SPARKASSE_CSV = [
+  SPARKASSE_HEADER,
+  '"DE39700543060055194336";"24.04.26";"27.04.26";"FOLGELASTSCHRIFT";"EREF+123 Amazon.de";"AMAZON EU S.A R.L.";"DE93300308800013441006";"TUBDDEDD";"-6,25";"EUR";"Umsatz vorgemerkt"',
+].join('\n');
 
 beforeAll(async () => {
   await createTestApp();
   await ensureBuiltinTemplates();
 });
-beforeEach(async () => { await cleanDatabase(); });
+beforeEach(async () => {
+  await cleanDatabase();
+  invalidateTemplateCache();
+});
 
 describe('GET /api/bank-templates', () => {
   it('returns list including builtins', async () => {
@@ -14,6 +24,8 @@ describe('GET /api/bank-templates', () => {
     expect(res.status).toBe(200);
     expect(Array.isArray(res.body)).toBe(true);
     expect(res.body.length).toBeGreaterThan(0);
+    expect(res.body.map((t: any) => t.name)).not.toContain('Visa Kreditkarte CSV');
+    expect(res.body.map((t: any) => t.name)).not.toContain('Sparkasse Girokonto CSV');
     // All should have parsed config objects
     for (const t of res.body) {
       expect(typeof t.config).toBe('object');
@@ -136,5 +148,48 @@ describe('POST /api/bank-templates/test', () => {
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(2);
     expect(res.body.transactions).toHaveLength(2);
+  });
+});
+
+describe('Sparkasse CSV import', () => {
+  it('does not use a built-in template when only an ambiguous user template matches', async () => {
+    const { prisma } = await import('../prisma.js');
+    await prisma.bankTemplate.create({
+      data: {
+        id: 'short-sparkasse-like-template',
+        name: 'Short Header Bank',
+        config: JSON.stringify({
+          detection: { headerStartsWith: '"Auftragskonto";"Buchungstag"' },
+          csv: { delimiter: ';', minColumnsPerRow: 3 },
+          columns: {
+            bu_date: { column: 'Buchungstag' },
+            counterparty: { column: 'Beguenstigter/Zahlungspflichtiger' },
+            amount: { column: 'Betrag' },
+          },
+          descriptionTemplate: '{counterparty}',
+          hashFields: ['bu_date', 'amount', 'counterparty'],
+        }),
+        is_builtin: false,
+        enabled: true,
+        userId: 'test-user-id',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      },
+    });
+    invalidateTemplateCache();
+
+    const matches = await detectTemplates(Buffer.from(SPARKASSE_CSV), 'sparkasse.csv');
+
+    expect(matches).toEqual([{ id: 'short-sparkasse-like-template', name: 'Short Header Bank' }]);
+  });
+
+  it('goes through AI analysis flow when no custom template matches', async () => {
+    const res = await api()
+      .post('/api/import/preview')
+      .attach('file', Buffer.from(SPARKASSE_CSV), 'sparkasse.csv');
+
+    expect(res.status).toBe(200);
+    expect(res.body.requiresAiAnalysis).toBe(true);
+    expect(res.body.reason).toBe('csv');
   });
 });

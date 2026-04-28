@@ -14,7 +14,8 @@ export function CategoryTag({ transaction }: CategoryTagProps) {
     <>
       <span
         onClick={() => setOpen(true)}
-        className="inline-block px-2.5 py-1 bg-surface-2 rounded-lg text-[11px] text-text-2 font-medium cursor-pointer hover:bg-accent/8 hover:text-accent transition-colors"
+        className="inline-block max-w-full truncate px-2.5 py-1 bg-surface-2 rounded-lg text-[11px] text-text-2 font-medium cursor-pointer hover:bg-accent/8 hover:text-accent transition-colors"
+        title={category}
       >
         {category}
       </span>

@@ -1,21 +1,20 @@
 import { createFileRoute, useSearch, useNavigate } from '@tanstack/react-router';
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import type { FormEvent } from 'react';
 import { authClient, useSession } from '../lib/auth';
 import {
   Fingerprint, Plus, Trash2, Loader2, AlertTriangle, Bot, Check,
-  X, ChevronDown, Shield, Search, Key, Eye, EyeOff, FileCode2,
+  X, ChevronDown, FileCode2,
   User, Brain, ChevronUp, FlaskConical, Pencil,
 } from 'lucide-react';
 import {
-  useApiKey, useSaveApiKey, useDeleteApiKey,
-  useAiModel, useSetAiModel, useAddCustomModel, useRemoveCustomModel,
+  useLocalAiStatus,
   useBankTemplates, useUpdateBankTemplate, useDeleteBankTemplate,
   useTestBankTemplate,
-  useAiImportSetting, useSaveAiImportSetting,
+  useAiImportSetting, useSaveAiImportSetting, useSaveLocalAiConfig,
 } from '../api/hooks';
 import type { BankTemplate } from '../api/hooks';
 import { useToast } from '../components/layout/Toast';
-import { ModelBrowserDialog } from '../components/layout/ModelBrowserDialog';
 import ManualTemplateWizard from '../components/templates/ManualTemplateWizard';
 
 const TABS = [
@@ -97,7 +96,7 @@ function SettingsPage() {
 
       {/* Tab content */}
       {activeTab === 'account' && <AccountTab toast={toast} />}
-      {activeTab === 'ai' && <AiTab toast={toast} />}
+      {activeTab === 'ai' && <AiTab />}
       {activeTab === 'templates' && <TemplatesTab />}
       {activeTab === 'danger' && <DangerTab />}
     </div>
@@ -223,230 +222,98 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
 // AI Tab
 // ══════════════════════════════════════════════════════════════════════
 
-function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
-  // ── API Key ───────────────────────────────────────────────────────
-  const { data: apiKeyStatus } = useApiKey();
-  const saveApiKey = useSaveApiKey();
-  const deleteApiKey = useDeleteApiKey();
-  const [apiKeyInput, setApiKeyInput] = useState('');
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [editingApiKey, setEditingApiKey] = useState(false);
-
-  function handleSaveApiKey() {
-    const trimmed = apiKeyInput.trim();
-    if (!trimmed.startsWith('sk-')) { toast('API-Key muss mit "sk-" beginnen', 'error'); return; }
-    saveApiKey.mutate(trimmed, {
-      onSuccess: () => { toast('API-Key gespeichert'); setApiKeyInput(''); setEditingApiKey(false); },
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
-    });
-  }
-
-  function handleDeleteApiKey() {
-    deleteApiKey.mutate(undefined, {
-      onSuccess: () => toast('API-Key entfernt'),
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
-    });
-  }
-
-  // ── AI Model ──────────────────────────────────────────────────────
-  const { data: modelData } = useAiModel();
-  const setModel = useSetAiModel();
-  const addCustom = useAddCustomModel();
-  const removeCustom = useRemoveCustomModel();
-
-  const [showBrowser, setShowBrowser] = useState(false);
-  const [addingCustom, setAddingCustom] = useState(false);
-  const [customInput, setCustomInput] = useState('');
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
-  const modelBtnRef = useRef<HTMLButtonElement>(null);
+function AiTab() {
+  const { data: aiStatus, isLoading: aiStatusLoading } = useLocalAiStatus();
+  const saveLocalAiConfig = useSaveLocalAiConfig();
+  const { toast } = useToast();
+  const [aiBaseUrl, setAiBaseUrl] = useState('http://192.168.178.72:8081/v1');
+  const [aiModel, setAiModel] = useState('');
 
   // ── AI Import Setting ───────────────────────────────────────────
   const { data: aiImportData } = useAiImportSetting();
   const saveAiImport = useSaveAiImportSetting();
 
-  const zdrSet = useMemo(() => new Set(modelData?.zdrModelIds), [modelData?.zdrModelIds]);
-  const availableSet = useMemo(() => new Set(modelData?.availableModelIds), [modelData?.availableModelIds]);
+  useEffect(() => {
+    if (!aiStatus) return;
+    setAiBaseUrl(aiStatus.baseUrl || 'http://192.168.178.72:8081/v1');
+    setAiModel(aiStatus.model || '');
+  }, [aiStatus]);
 
-  const allModels = modelData ? [
-    { id: modelData.freeModel.id, label: modelData.freeModel.label, removable: false },
-    ...(modelData.hasApiKey ? modelData.presets.map(p => ({ id: p.id, label: p.label, removable: false })) : []),
-    ...modelData.custom.map(m => ({ id: m, label: m, removable: true })),
-  ] : [];
-
-  const currentModelLabel = modelData
-    ? (allModels.find(m => m.id === modelData.current)?.label || modelData.current.split('/').pop() || modelData.current)
-    : '...';
-
-  function handleSelectModel(modelId: string) {
-    if (modelId === modelData?.current) return;
-    setModel.mutate(modelId, {
-      onSuccess: () => toast(`Modell gewechselt: ${modelId.split('/').pop()}`),
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
-    });
+  function handleSaveLocalAiConfig(e: FormEvent) {
+    e.preventDefault();
+    saveLocalAiConfig.mutate(
+      { baseUrl: aiBaseUrl.trim(), model: aiModel.trim() },
+      {
+        onSuccess: () => toast('KI-Konfiguration gespeichert'),
+        onError: (err) => toast('Fehler: ' + err.message, 'error'),
+      },
+    );
   }
 
-  function handleAddCustomModel() {
-    const trimmed = customInput.trim();
-    if (!trimmed || !trimmed.includes('/')) { toast('Format: provider/model-name', 'error'); return; }
-    addCustom.mutate(trimmed, {
-      onSuccess: () => { handleSelectModel(trimmed); setCustomInput(''); setAddingCustom(false); },
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
-    });
-  }
-
-  function handleRemoveCustomModel(modelId: string) {
-    removeCustom.mutate(modelId);
-    if (modelData?.current === modelId) handleSelectModel(modelData.freeModel.id);
-  }
+  const configChanged = aiBaseUrl.trim() !== (aiStatus?.baseUrl || 'http://192.168.178.72:8081/v1')
+    || aiModel.trim() !== (aiStatus?.model || '');
 
   return (
     <div className="space-y-8">
-      {/* OpenRouter API Key */}
+      {/* Local AI Status */}
       <section>
-        <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-3">OpenRouter API-Key</h2>
+        <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-3">Lokale KI</h2>
         <div className="bg-surface border border-border rounded-xl p-5">
-          <p className="text-[13px] text-text-2 mb-4 leading-relaxed">
-            Für KI-Funktionen (Kategorisierung, Chat, Template-Erkennung) benötigst du einen eigenen{' '}
-            <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">OpenRouter API-Key</a>.
-            Erstelle ein kostenloses Konto und generiere einen Key.
-          </p>
-
-          {apiKeyStatus?.hasKey && !editingApiKey ? (
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2 flex-1 px-3 py-2 bg-surface-2 rounded-lg">
-                <Key size={14} className="text-accent shrink-0" />
-                <span className="text-[13px] text-text font-mono">{apiKeyStatus.maskedKey}</span>
-              </div>
-              <button onClick={() => setEditingApiKey(true)} className="px-3 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text-2 hover:text-text transition-colors">Ändern</button>
-              <button onClick={handleDeleteApiKey} className="px-3 py-2 text-[13px] font-medium rounded-lg text-red-400 hover:bg-red-500/10 transition-colors">Entfernen</button>
+          <div className="flex items-start gap-3">
+            <div className={`mt-0.5 w-8 h-8 rounded-lg flex items-center justify-center ${aiStatus?.configured ? 'bg-accent/10 text-accent' : 'bg-exp-amber/10 text-exp-amber'}`}>
+              <Bot size={16} />
             </div>
-          ) : (
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <div className="relative flex-1">
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleSaveApiKey(); }}
-                    placeholder="sk-or-v1-..."
-                    className="w-full px-3 py-2 pr-9 text-[13px] bg-surface-2 border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-none focus:border-accent font-mono"
-                    autoFocus={editingApiKey}
-                  />
-                  <button type="button" onClick={() => setShowApiKey(!showApiKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text transition-colors">
-                    {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={handleSaveApiKey}
-                  disabled={!apiKeyInput.trim() || saveApiKey.isPending}
-                  className="px-4 py-2 text-[13px] font-medium rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {saveApiKey.isPending ? 'Speichere...' : 'Speichern'}
-                </button>
-                {editingApiKey && (
-                  <button onClick={() => { setEditingApiKey(false); setApiKeyInput(''); }} className="px-4 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text-2 hover:text-text transition-colors">Abbrechen</button>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                <p className="text-[13px] text-text font-medium">
+                  {aiStatusLoading ? 'Status wird geladen...' : aiStatus?.configured ? 'Lokale KI ist konfiguriert' : 'Lokale KI ist nicht konfiguriert'}
+                </p>
+                {!aiStatusLoading && (
+                  <span className={`text-[11px] px-2 py-0.5 rounded-full ${aiStatus?.configured ? 'bg-accent/10 text-accent' : 'bg-exp-amber/10 text-exp-amber'}`}>
+                    {aiStatus?.configured ? 'aktiv' : 'fehlt'}
+                  </span>
                 )}
               </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* AI Model Selection */}
-      <section>
-        <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-3">KI-Modell</h2>
-        <div className="bg-surface border border-border rounded-xl p-5">
-          <p className="text-[13px] text-text-2 mb-4 leading-relaxed">
-            Wähle das KI-Modell für Kategorisierung und Chat.
-            {!modelData?.hasApiKey && (
-              <span className="text-amber-400"> Hinterlege zuerst einen API-Key um Premium-Modelle freizuschalten.</span>
-            )}
-          </p>
-
-          {/* Current model + dropdown */}
-          <div className="mb-4">
-            <button
-              ref={modelBtnRef}
-              onClick={() => setModelDropdownOpen(!modelDropdownOpen)}
-              className="flex items-center gap-2 w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text hover:border-accent/50 transition-colors"
-            >
-              <Bot size={15} strokeWidth={1.5} className="shrink-0 text-accent" />
-              <span className="truncate flex-1 text-left font-medium">{currentModelLabel}</span>
-              {modelData && zdrSet.has(modelData.current) && <Shield size={12} className="text-accent shrink-0" />}
-              <ChevronDown size={13} className={`shrink-0 text-text-3 transition-transform ${modelDropdownOpen ? 'rotate-180' : ''}`} />
-            </button>
-
-            {modelDropdownOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setModelDropdownOpen(false)} />
-                <div
-                  className="fixed bg-surface border border-border rounded-xl shadow-xl z-50 overflow-hidden"
-                  style={(() => {
-                    const rect = modelBtnRef.current?.getBoundingClientRect();
-                    if (!rect) return {};
-                    return { top: rect.bottom + 4, left: rect.left, width: rect.width };
-                  })()}
-                >
-                  <div className="max-h-[320px] overflow-y-auto py-1">
-                    {allModels.map(m => {
-                      const unavailable = availableSet.size > 0 && !availableSet.has(m.id) && m.id !== modelData?.freeModel.id;
-                      return (
-                        <button
-                          key={m.id}
-                          onClick={() => {
-                            if (unavailable) { toast('Modell nicht verfügbar — prüfe deine OpenRouter Datenschutz-Einstellungen', 'error'); return; }
-                            handleSelectModel(m.id); setModelDropdownOpen(false);
-                          }}
-                          className={`flex items-center gap-2 w-full px-3 py-2 text-left transition-colors group ${unavailable ? 'opacity-40 cursor-not-allowed' : 'hover:bg-surface-2'}`}
-                        >
-                          <div className="w-4 shrink-0">{modelData?.current === m.id && <Check size={13} className="text-accent" />}</div>
-                          <div className="min-w-0 flex-1">
-                            <div className={`text-[12px] text-text truncate ${unavailable ? 'line-through' : ''}`}>{m.label}</div>
-                            {m.id !== m.label && <div className="text-[10px] text-text-3 truncate">{m.id}</div>}
-                          </div>
-                          {zdrSet.has(m.id) && <Shield size={11} className="text-accent/60 shrink-0" title="Zero Data Retention" />}
-                          {m.removable && (
-                            <button
-                              onClick={(e) => { e.stopPropagation(); handleRemoveCustomModel(m.id); }}
-                              className="p-0.5 opacity-0 group-hover:opacity-100 text-text-3 hover:text-red-400 transition-all"
-                            ><X size={12} /></button>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="border-t border-border px-3 py-2 space-y-2">
-                    <button onClick={() => { setShowBrowser(true); setModelDropdownOpen(false); }} className="flex items-center gap-1.5 text-[12px] text-accent hover:text-accent/80 transition-colors">
-                      <Search size={13} /> Alle Modelle durchsuchen
-                    </button>
-                    {addingCustom ? (
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text" value={customInput} onChange={(e) => setCustomInput(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === 'Enter') handleAddCustomModel(); if (e.key === 'Escape') { setAddingCustom(false); setCustomInput(''); } }}
-                          placeholder="provider/model-name" autoFocus
-                          className="flex-1 min-w-0 text-[12px] bg-surface-2 border border-border rounded px-2 py-1.5 outline-none text-text placeholder:text-text-3 focus:border-accent"
-                        />
-                        <button onClick={handleAddCustomModel} className="p-1.5 text-accent hover:text-accent/80 transition-colors"><Check size={14} /></button>
-                        <button onClick={() => { setAddingCustom(false); setCustomInput(''); }} className="p-1.5 text-text-3 hover:text-text transition-colors"><X size={14} /></button>
-                      </div>
-                    ) : (
-                      <button onClick={() => setAddingCustom(true)} className="flex items-center gap-1.5 text-[12px] text-text-3 hover:text-text transition-colors">
-                        <Plus size={13} /> Eigenes Modell hinzufügen
-                      </button>
-                    )}
-                  </div>
+              <p className="text-[12px] text-text-3 leading-relaxed">
+                Die lokale OpenAI-kompatible API wird serverseitig verwendet. Der API-Key bleibt in der Server-Umgebung; hier werden nur URL und Modellname gespeichert.
+              </p>
+              <form onSubmit={handleSaveLocalAiConfig} className="mt-4 space-y-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-1.5">
+                    AI_BASE_URL
+                  </label>
+                  <input
+                    value={aiBaseUrl}
+                    onChange={(e) => setAiBaseUrl(e.target.value)}
+                    placeholder="http://192.168.178.72:8081/v1"
+                    className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text font-mono outline-none focus:border-accent"
+                    disabled={saveLocalAiConfig.isPending}
+                  />
                 </div>
-              </>
-            )}
-          </div>
-
-          <div className="text-[11px] text-text-3 leading-relaxed">
-            <Shield size={10} className="inline text-accent mr-1" />
-            Modelle mit dem Schild-Symbol unterstützen Zero Data Retention — der KI-Anbieter speichert keine Daten.
+                <div>
+                  <label className="block text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-1.5">
+                    AI_MODEL
+                  </label>
+                  <input
+                    value={aiModel}
+                    onChange={(e) => setAiModel(e.target.value)}
+                    placeholder="Modellname der lokalen API"
+                    className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text font-mono outline-none focus:border-accent"
+                    disabled={saveLocalAiConfig.isPending}
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={saveLocalAiConfig.isPending || !aiModel.trim() || !configChanged}
+                    className="flex items-center gap-2 px-4 py-2.5 bg-accent text-white text-[13px] font-medium rounded-lg hover:bg-accent/90 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {saveLocalAiConfig.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    Speichern
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         </div>
       </section>
@@ -470,7 +337,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                 <p className="text-[13px] text-text font-medium">KI-gestützte Imports erlauben</p>
               </div>
               <p className="text-[12px] text-text-3 leading-relaxed">
-                Bei PDF-Dateien und unbekannten CSV-Formaten werden Daten an den KI-Dienst (OpenRouter) zur Analyse gesendet.
+                Bei PDF-Dateien und unbekannten CSV-Formaten werden Daten an die lokal konfigurierte KI-API zur Analyse gesendet.
                 PDFs werden vollständig übermittelt, bei CSVs nur die ersten Zeilen.
               </p>
             </div>
@@ -488,8 +355,6 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
           </div>
         </button>
       </section>
-
-      <ModelBrowserDialog open={showBrowser} onClose={() => setShowBrowser(false)} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { Eye, Save, Code2, ChevronDown, ChevronUp } from 'lucide-react';
 import { useTestBankTemplate, useCreateBankTemplate } from '../../../api/hooks';
+import { TransactionDetails } from '../../transactions/TransactionDetails';
 
 interface Props {
   templateName: string;
@@ -104,31 +105,10 @@ export default function TestSaveStep({
           <div className="text-[12px] text-text-2 mb-1">
             {testResult.total} Transaktionen erkannt
           </div>
-          <div className="max-h-48 overflow-auto rounded-lg border border-border">
-            <table className="w-full text-[11px]">
-              <thead>
-                <tr className="bg-surface-2 text-text-3">
-                  <th className="text-left px-2 py-1.5 font-medium">Datum</th>
-                  <th className="text-left px-2 py-1.5 font-medium">Empfänger</th>
-                  <th className="text-right px-2 py-1.5 font-medium">Betrag</th>
-                  <th className="text-left px-2 py-1.5 font-medium">Beschreibung</th>
-                </tr>
-              </thead>
-              <tbody>
-                {testResult.transactions.map((tx: any, i: number) => (
-                  <tr key={i} className="border-t border-border">
-                    <td className="px-2 py-1.5 text-text-2 whitespace-nowrap">{tx.bu_date}</td>
-                    <td className="px-2 py-1.5 text-text truncate max-w-[140px]">{tx.counterparty}</td>
-                    <td className={`px-2 py-1.5 text-right font-mono whitespace-nowrap ${tx.direction === 'debit' ? 'text-exp-red' : 'text-accent'}`}>
-                      {tx.direction === 'debit' ? '−' : '+'}{tx.amount?.toFixed(2)} €
-                    </td>
-                    <td className="px-2 py-1.5 text-text-2 truncate max-w-[200px]" title={tx.description}>
-                      {tx.description}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="max-h-72 overflow-auto rounded-lg border border-border p-2 space-y-2">
+            {testResult.transactions.map((tx: any, i: number) => (
+              <TransactionDetails key={i} transaction={tx} compact />
+            ))}
           </div>
         </div>
       )}

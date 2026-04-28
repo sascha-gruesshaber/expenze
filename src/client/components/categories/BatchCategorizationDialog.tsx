@@ -1,5 +1,5 @@
-import { useMemo, useState, useCallback, useRef } from 'react';
-import { X, Minus, Loader2, Sparkles, CheckCircle2, AlertTriangle, HelpCircle } from 'lucide-react';
+import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
+import { X, Minus, Loader2, Sparkles, CheckCircle2, AlertTriangle, HelpCircle, RotateCcw, SlidersHorizontal, ChevronDown, ChevronRight } from 'lucide-react';
 import {
   useBatchApply,
   useCategoryList,
@@ -10,14 +10,39 @@ import { useBatchContext, type RowState } from '../../lib/batchContext';
 import { useFilters } from '../../lib/filterContext';
 import { useToast } from '../layout/Toast';
 import { useConfirmClose, ConfirmCloseBar } from '../../lib/useConfirmClose';
+import { TransactionDetails } from '../transactions/TransactionDetails';
 
 type ConfidenceFilter = 'all' | 'high' | 'medium' | 'low';
+type ReviewSort = 'impact' | 'count' | 'amount' | 'uncertainty';
+type PreAnalysisSort = 'impact' | 'count' | 'amount';
 
 const confidenceMeta: Record<string, { label: string; color: string; icon: typeof CheckCircle2 }> = {
   high: { label: 'Sicher', color: 'text-emerald-400 bg-emerald-400/10', icon: CheckCircle2 },
   medium: { label: 'Wahrscheinlich', color: 'text-amber-400 bg-amber-400/10', icon: AlertTriangle },
   low: { label: 'Unsicher', color: 'text-red-400 bg-red-400/10', icon: HelpCircle },
 };
+
+const PROMPT_STORAGE_KEY = 'expenze.batchCategorizationPrompt.v4';
+const DISABLE_THINKING_STORAGE_KEY = 'expenze.batchCategorization.disableThinking';
+const DEFAULT_BATCH_PROMPT = `Du bist ein Experte für Banktransaktions-Kategorisierung.
+
+Vorhandene Kategorien (bevorzuge diese wenn passend):
+{{categories}}
+
+Hier sind {{group_count}} Empfängergruppen. Kategorisiere jede einzeln:
+
+{{groups_json}}
+
+Antworte NUR mit JSON:
+{"results": [{"index": 0, "category": "...", "confidence_score": 0}, ...]}
+
+Regeln:
+- Wähle pro Gruppe die beste passende Kategorie.
+- Verwende bevorzugt eine vorhandene Kategorie.
+- Verwende "Sonstiges" nur als absolute Ausnahme, wenn keine andere Kategorie auch nur ungefähr passt.
+- "confidence_score" ist eine ganze Zahl von 0 bis 100.
+- 90-100 = eindeutige Kategorie, 60-89 = wahrscheinlich, 1-59 = unsicher aber beste Kategorie, 0 = wirklich nicht kategorisierbar.
+- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index.`;
 
 export function BatchCategorizationDialog() {
   const {
@@ -27,7 +52,25 @@ export function BatchCategorizationDialog() {
   } = useBatchContext();
 
   const [confidenceFilter, setConfidenceFilter] = useState<ConfidenceFilter>('all');
+  const [minAmount, setMinAmount] = useState('');
+  const [minCount, setMinCount] = useState('');
+  const [minConfidenceScore, setMinConfidenceScore] = useState('');
+  const [reviewSort, setReviewSort] = useState<ReviewSort>('impact');
+  const [preMinAmount, setPreMinAmount] = useState('');
+  const [preMinCount, setPreMinCount] = useState('');
+  const [groupLimit, setGroupLimit] = useState(50);
+  const [preSort, setPreSort] = useState<PreAnalysisSort>('impact');
   const [isLeaving, setIsLeaving] = useState(false);
+  const [showPromptEditor, setShowPromptEditor] = useState(false);
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
+  const [promptTemplate, setPromptTemplate] = useState(() => {
+    if (typeof window === 'undefined') return DEFAULT_BATCH_PROMPT;
+    return window.localStorage.getItem(PROMPT_STORAGE_KEY) || DEFAULT_BATCH_PROMPT;
+  });
+  const [disableThinking, setDisableThinking] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(DISABLE_THINKING_STORAGE_KEY) === 'true';
+  });
   const panelRef = useRef<HTMLDivElement>(null);
 
   const { filters } = useFilters();
@@ -42,6 +85,23 @@ export function BatchCategorizationDialog() {
   const suggestions = progress.suggestions;
   const isLoading = progress.status === 'loading';
   const canMinimize = progress.status !== 'idle';
+  const hasDefaultPrompt = promptTemplate.trim() === DEFAULT_BATCH_PROMPT.trim();
+
+  const startOptions = {
+    disableThinking,
+    groupLimit,
+    minAmount: Number(preMinAmount.replace(',', '.')) || undefined,
+    minCount: Math.floor(Number(preMinCount) || 0) || undefined,
+    sort: preSort,
+  };
+
+  useEffect(() => {
+    window.localStorage.setItem(PROMPT_STORAGE_KEY, promptTemplate);
+  }, [promptTemplate]);
+
+  useEffect(() => {
+    window.localStorage.setItem(DISABLE_THINKING_STORAGE_KEY, String(disableThinking));
+  }, [disableThinking]);
 
   // Dirty when AI analysis has produced results the user might lose
   const isDirty = step > 1 || suggestions.length > 0;
@@ -81,9 +141,27 @@ export function BatchCategorizationDialog() {
   }, [categories, suggestions]);
 
   const filteredSuggestions = useMemo(() => {
-    if (confidenceFilter === 'all') return suggestions;
-    return suggestions.filter(s => s.confidence === confidenceFilter);
-  }, [suggestions, confidenceFilter]);
+    const amount = Number(minAmount.replace(',', '.')) || 0;
+    const count = Math.max(0, Math.floor(Number(minCount) || 0));
+    const confidenceScore = Math.max(0, Math.min(100, Math.floor(Number(minConfidenceScore) || 0)));
+
+    const filtered = suggestions.filter(s => {
+      if (confidenceFilter !== 'all' && s.confidence !== confidenceFilter) return false;
+      if (amount > 0 && (s.max_abs_amount || 0) < amount && (s.total_abs_amount || 0) < amount) return false;
+      if (count > 0 && s.count < count) return false;
+      if (confidenceScore > 0 && (s.confidence_score || 0) < confidenceScore) return false;
+      return true;
+    });
+
+    return [...filtered].sort((a, b) => {
+      if (reviewSort === 'count') return b.count - a.count;
+      if (reviewSort === 'amount') return (b.max_abs_amount || 0) - (a.max_abs_amount || 0);
+      if (reviewSort === 'uncertainty') return (a.confidence_score || 0) - (b.confidence_score || 0);
+      return (b.total_abs_amount || 0) - (a.total_abs_amount || 0);
+    });
+  }, [suggestions, confidenceFilter, minAmount, minCount, minConfidenceScore, reviewSort]);
+
+  const hiddenSuggestionCount = suggestions.length - filteredSuggestions.length;
 
   const selectedCount = useMemo(() => {
     let count = 0;
@@ -115,6 +193,15 @@ export function BatchCategorizationDialog() {
       const next = new Map(prev);
       const current = next.get(key) || { selected: false, category: '', createRule: true };
       next.set(key, { ...current, ...update });
+      return next;
+    });
+  };
+
+  const toggleGroupDetails = (key: string) => {
+    setExpandedGroups(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
@@ -202,6 +289,57 @@ export function BatchCategorizationDialog() {
             ))}
           </div>
 
+          <div className="mb-5 rounded-xl border border-border bg-surface-2/30">
+            <button
+              type="button"
+              onClick={() => setShowPromptEditor(v => !v)}
+              className="w-full px-3 py-2 flex items-center justify-between text-left"
+            >
+              <span className="inline-flex items-center gap-2 text-[12px] font-medium text-text">
+                <SlidersHorizontal size={13} className="text-accent" />
+                KI-Prompt
+              </span>
+              <span className="text-[11px] text-text-3">
+                {showPromptEditor ? 'Ausblenden' : hasDefaultPrompt ? 'Standard' : 'Angepasst'}
+              </span>
+            </button>
+            {showPromptEditor && (
+              <div className="px-3 pb-3">
+                <textarea
+                  value={promptTemplate}
+                  onChange={(e) => setPromptTemplate(e.target.value)}
+                  spellCheck={false}
+                  disabled={isLoading}
+                  className="w-full min-h-[220px] px-3 py-2 bg-surface border border-border rounded-lg text-[12px] text-text font-mono leading-relaxed outline-none focus:border-accent disabled:opacity-60"
+                />
+                <div className="flex items-center justify-between mt-2 gap-3">
+                  <span className="text-[11px] text-text-3 truncate">
+                    Platzhalter: {'{{categories}}'}, {'{{group_count}}'}, {'{{groups_json}}'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPromptTemplate(DEFAULT_BATCH_PROMPT)}
+                    disabled={isLoading || hasDefaultPrompt}
+                    className="px-2 py-1 text-[11px] text-text-3 hover:text-text rounded-md hover:bg-surface-2 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw size={11} />
+                    Zurücksetzen
+                  </button>
+                </div>
+                <label className="mt-3 flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-surface border border-border cursor-pointer">
+                  <span className="text-[12px] text-text-2">Thinking für diese KI-Kategorisierung ausschalten</span>
+                  <input
+                    type="checkbox"
+                    checked={disableThinking}
+                    onChange={(e) => setDisableThinking(e.target.checked)}
+                    disabled={isLoading}
+                    className="accent-accent"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
           {/* Step 1: Start + live progress */}
           {step === 1 && (
             <div>
@@ -225,12 +363,87 @@ export function BatchCategorizationDialog() {
                   <p className="text-[12px] text-text-3 mb-6 max-w-sm mx-auto">
                     Die KI analysiert alle &quot;Sonstiges&quot;-Transaktionen gruppiert nach Empfänger und schlägt passende Kategorien vor.
                   </p>
+                  <div className="mb-5 max-w-md mx-auto grid grid-cols-2 gap-2 p-3 rounded-xl border border-border bg-surface-2/30 text-left">
+                    <label className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Batchgröße</span>
+                      <select
+                        value={groupLimit}
+                        onChange={(e) => setGroupLimit(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                      >
+                        {[25, 50, 100, 200].map(v => <option key={v} value={v}>{v} Gruppen</option>)}
+                      </select>
+                    </label>
+                    <label className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Sortierung</span>
+                      <select
+                        value={preSort}
+                        onChange={(e) => setPreSort(e.target.value as PreAnalysisSort)}
+                        className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                      >
+                        <option value="impact">Wirkung</option>
+                        <option value="count">Treffer</option>
+                        <option value="amount">Betrag</option>
+                      </select>
+                    </label>
+                    <label className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Min. Betrag</span>
+                      <input
+                        value={preMinAmount}
+                        onChange={(e) => setPreMinAmount(e.target.value)}
+                        inputMode="decimal"
+                        placeholder="z.B. 10"
+                        className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                      />
+                    </label>
+                    <label className="min-w-0">
+                      <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Min. Treffer</span>
+                      <input
+                        value={preMinCount}
+                        onChange={(e) => setPreMinCount(e.target.value)}
+                        inputMode="numeric"
+                        placeholder="z.B. 2"
+                        className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                      />
+                    </label>
+                  </div>
                   <button
-                    onClick={() => start(filters)}
+                    onClick={() => start(filters, promptTemplate, startOptions)}
                     className="px-6 py-2.5 text-[13px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90 transition-colors inline-flex items-center gap-2"
                   >
                     <Sparkles size={14} />
                     KI-Analyse starten
+                  </button>
+                </div>
+              )}
+
+              {progress.status === 'done' && suggestions.length === 0 && (
+                <div className="text-center py-6">
+                  <div className="text-[14px] text-text-2 mb-2">Keine Gruppen für diese Vorfilter</div>
+                  <p className="text-[12px] text-text-3 mb-4 max-w-sm mx-auto">
+                    Reduziere Mindestbetrag oder Mindesttreffer, um weitere &quot;Sonstiges&quot;-Buchungen zu analysieren.
+                  </p>
+                  <div className="mb-4 max-w-sm mx-auto grid grid-cols-2 gap-2 text-left">
+                    <input
+                      value={preMinAmount}
+                      onChange={(e) => setPreMinAmount(e.target.value)}
+                      inputMode="decimal"
+                      placeholder="Min. Betrag"
+                      className="px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                    />
+                    <input
+                      value={preMinCount}
+                      onChange={(e) => setPreMinCount(e.target.value)}
+                      inputMode="numeric"
+                      placeholder="Min. Treffer"
+                      className="px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                    />
+                  </div>
+                  <button
+                    onClick={() => start(filters, promptTemplate, startOptions)}
+                    className="px-4 py-2 text-[13px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90 transition-colors"
+                  >
+                    Erneut suchen
                   </button>
                 </div>
               )}
@@ -293,7 +506,7 @@ export function BatchCategorizationDialog() {
                             <span className="text-[12px] text-text-2 shrink-0 max-w-[120px] truncate">{s.suggested_category}</span>
                             <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${meta.color}`}>
                               <Icon size={9} />
-                              {meta.label}
+                              {meta.label}{typeof s.confidence_score === 'number' ? ` ${s.confidence_score}` : ''}
                             </span>
                           </div>
                         );
@@ -328,7 +541,7 @@ export function BatchCategorizationDialog() {
                             Verwerfen
                           </button>
                           <button
-                            onClick={() => start(filters)}
+                            onClick={() => start(filters, promptTemplate, startOptions)}
                             className="px-4 py-2 text-[13px] text-accent hover:text-accent/80 rounded-lg hover:bg-accent/10 transition-colors inline-flex items-center gap-2"
                           >
                             <Sparkles size={13} />
@@ -405,12 +618,65 @@ export function BatchCategorizationDialog() {
                 </div>
               </div>
 
+              <div className="mb-4 grid grid-cols-2 md:grid-cols-4 gap-2 p-3 rounded-xl border border-border bg-surface-2/30">
+                <label className="min-w-0">
+                  <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Min. Betrag</span>
+                  <input
+                    value={minAmount}
+                    onChange={(e) => setMinAmount(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="z.B. 10"
+                    className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="min-w-0">
+                  <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Min. Treffer</span>
+                  <input
+                    value={minCount}
+                    onChange={(e) => setMinCount(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="z.B. 2"
+                    className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="min-w-0">
+                  <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Min. Sicherheit</span>
+                  <input
+                    value={minConfidenceScore}
+                    onChange={(e) => setMinConfidenceScore(e.target.value)}
+                    inputMode="numeric"
+                    placeholder="0-100"
+                    className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="min-w-0">
+                  <span className="block text-[10px] uppercase tracking-wider text-text-3 font-semibold mb-1">Sortierung</span>
+                  <select
+                    value={reviewSort}
+                    onChange={(e) => setReviewSort(e.target.value as ReviewSort)}
+                    className="w-full px-2 py-1.5 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                  >
+                    <option value="impact">Wirkung</option>
+                    <option value="count">Treffer</option>
+                    <option value="amount">Betrag</option>
+                    <option value="uncertainty">Unsicherheit</option>
+                  </select>
+                </label>
+                {hiddenSuggestionCount > 0 && (
+                  <div className="col-span-2 md:col-span-4 text-[11px] text-text-3">
+                    {hiddenSuggestionCount} Gruppen durch Filter ausgeblendet
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-1">
                 {filteredSuggestions.map((s) => {
                   const row = rowStates.get(s.counterparty);
                   if (!row) return null;
                   const meta = confidenceMeta[s.confidence];
                   const Icon = meta.icon;
+                  const isExpanded = expandedGroups.has(s.counterparty);
+                  const samples = s.sample_transactions || [];
 
                   return (
                     <div
@@ -430,10 +696,23 @@ export function BatchCategorizationDialog() {
                           <div className="flex items-center gap-2 mb-1">
                             <span className="text-[13px] font-medium text-text truncate">{s.counterparty}</span>
                             <span className="text-[11px] text-text-3 shrink-0">{s.count} Tx</span>
+                            <span className="text-[11px] text-text-3 shrink-0">
+                              {new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(s.total_abs_amount || 0)}
+                            </span>
                             <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${meta.color}`}>
                               <Icon size={10} />
-                              {meta.label}
+                              {meta.label}{typeof s.confidence_score === 'number' ? ` ${s.confidence_score}` : ''}
                             </span>
+                            {samples.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => toggleGroupDetails(s.counterparty)}
+                                className="ml-auto inline-flex items-center gap-1 text-[11px] text-text-3 hover:text-text transition-colors"
+                              >
+                                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                Details
+                              </button>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 mt-1.5">
                             <select
@@ -455,6 +734,16 @@ export function BatchCategorizationDialog() {
                               Regel
                             </label>
                           </div>
+                          {isExpanded && samples.length > 0 && (
+                            <div className="mt-3 space-y-2">
+                              <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wider">
+                                Beispieltransaktionen
+                              </div>
+                              {samples.map((tx) => (
+                                <TransactionDetails key={tx.id} transaction={tx} compact />
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>

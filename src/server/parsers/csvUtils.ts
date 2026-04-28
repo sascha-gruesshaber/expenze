@@ -81,11 +81,12 @@ export function parseCSVRows(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-/** Parse DD.MM.YYYY → YYYY-MM-DD */
+/** Parse DD.MM.YYYY or DD.MM.YY -> YYYY-MM-DD */
 export function parseCsvDate(dateStr: string): string | null {
-  const m = dateStr.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  const m = dateStr.trim().match(/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})$/);
   if (!m) return null;
-  return `${m[3]}-${m[2]}-${m[1]}`;
+  const year = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${year}-${m[2]}-${m[1]}`;
 }
 
 /**

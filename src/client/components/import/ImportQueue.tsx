@@ -3,7 +3,15 @@ import { CheckCircle2, XCircle, Loader2, RotateCcw, AlertTriangle, Eye, FileText
 import type { ImportPreviewResponse } from '../../api/hooks';
 import { BankLogo } from '../BankLogo';
 
-export type FileStatus = 'queued' | 'uploading' | 'processing' | 'done' | 'error' | 'conflict' | 'preview' | 'ai-consent';
+export type FileStatus = 'queued' | 'uploading' | 'processing' | 'done' | 'error' | 'conflict' | 'preview' | 'ai-consent' | 'ai-ready' | 'ai-analyzing' | 'ai-review';
+
+export interface AiTemplateDraft {
+  config: any;
+  bankName: string;
+  templateName: string;
+  templateId: string;
+  mappingRationales?: Record<string, string>;
+}
 
 export interface FileImportState {
   id: string;
@@ -23,10 +31,12 @@ interface ImportQueueProps {
   files: FileImportState[];
   onClear: () => void;
   onSelectTemplate?: (fileId: string, templateId: string) => void;
-  onConfirmPreview?: (fileId: string, bankName?: string) => void;
+  onConfirmPreview?: (fileId: string, bankName?: string, options?: { saveTemplate?: boolean; templateName?: string; templateId?: string }) => void;
   onDiscardPreview?: (fileId: string) => void;
   onAiConsent?: (fileId: string, remember: boolean) => void;
   onAiConsentDismiss?: (fileId: string) => void;
+  onStartAiAnalysis?: (fileId: string, context: string, disableThinking: boolean) => void;
+  onRefreshAiPreview?: (fileId: string, draft: AiTemplateDraft) => void;
   autoApprove?: boolean;
   onAutoApproveChange?: (value: boolean) => void;
 }
@@ -41,15 +51,16 @@ function formatAmount(amount: number): string {
   return amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-export function ImportQueue({ files, onClear, onSelectTemplate, onConfirmPreview, onDiscardPreview, onAiConsent, onAiConsentDismiss, autoApprove, onAutoApproveChange }: ImportQueueProps) {
+export function ImportQueue({ files, onClear, onSelectTemplate, onConfirmPreview, onDiscardPreview, onAiConsent, onAiConsentDismiss, onStartAiAnalysis, onRefreshAiPreview, autoApprove, onAutoApproveChange }: ImportQueueProps) {
   const done = files.filter(f => f.status === 'done').length;
   const errors = files.filter(f => f.status === 'error').length;
   const conflicts = files.filter(f => f.status === 'conflict').length;
   const previews = files.filter(f => f.status === 'preview').length;
   const processing = files.filter(f => f.status === 'processing').length;
   const aiConsents = files.filter(f => f.status === 'ai-consent').length;
+  const aiPending = files.filter(f => f.status === 'ai-ready' || f.status === 'ai-analyzing' || f.status === 'ai-review').length;
   const total = files.length;
-  const allDone = done + errors === total && conflicts === 0 && processing === 0 && previews === 0 && aiConsents === 0;
+  const allDone = done + errors === total && conflicts === 0 && processing === 0 && previews === 0 && aiConsents === 0 && aiPending === 0;
   const progress = total > 0 ? ((done + errors) / total) * 100 : 0;
 
   const totalImported = files.reduce((sum, f) => sum + (f.result?.imported || 0), 0);
@@ -131,6 +142,8 @@ export function ImportQueue({ files, onClear, onSelectTemplate, onConfirmPreview
             onDiscardPreview={onDiscardPreview}
             onAiConsent={onAiConsent}
             onAiConsentDismiss={onAiConsentDismiss}
+            onStartAiAnalysis={onStartAiAnalysis}
+            onRefreshAiPreview={onRefreshAiPreview}
             autoApprove={autoApprove}
           />
         ))}
@@ -147,15 +160,19 @@ function FileCard({
   onDiscardPreview,
   onAiConsent,
   onAiConsentDismiss,
+  onStartAiAnalysis,
+  onRefreshAiPreview,
   autoApprove,
 }: {
   file: FileImportState;
   index: number;
   onSelectTemplate?: (fileId: string, templateId: string) => void;
-  onConfirmPreview?: (fileId: string, bankName?: string) => void;
+  onConfirmPreview?: (fileId: string, bankName?: string, options?: { saveTemplate?: boolean; templateName?: string; templateId?: string }) => void;
   onDiscardPreview?: (fileId: string) => void;
   onAiConsent?: (fileId: string, remember: boolean) => void;
   onAiConsentDismiss?: (fileId: string) => void;
+  onStartAiAnalysis?: (fileId: string, context: string, disableThinking: boolean) => void;
+  onRefreshAiPreview?: (fileId: string, draft: AiTemplateDraft) => void;
   autoApprove?: boolean;
 }) {
   const autoApprovedRef = useRef(false);
@@ -179,7 +196,7 @@ function FileCard({
           {file.status === 'queued' && (
             <div className="w-3 h-3 rounded-full border-2 border-border-2" />
           )}
-          {(file.status === 'uploading' || file.status === 'processing') && (
+          {(file.status === 'uploading' || file.status === 'processing' || file.status === 'ai-analyzing') && (
             <Loader2 size={18} className="text-accent animate-spin" />
           )}
           {file.status === 'done' && (
@@ -196,6 +213,9 @@ function FileCard({
           )}
           {file.status === 'ai-consent' && (
             <Brain size={18} className="text-exp-amber" />
+          )}
+          {(file.status === 'ai-ready' || file.status === 'ai-review') && (
+            <Brain size={18} className="text-exp-blue" />
           )}
         </div>
 
@@ -215,6 +235,15 @@ function FileCard({
             {file.status === 'queued' && 'Warte...'}
             {file.status === 'uploading' && (
               file.file.name.toLowerCase().endsWith('.pdf') ? 'KI-Analyse läuft...' : 'Wird analysiert...'
+            )}
+            {file.status === 'ai-ready' && (
+              <span className="text-exp-blue">Kein Template gefunden — KI-Analyse kann gestartet werden</span>
+            )}
+            {file.status === 'ai-analyzing' && (
+              <span className="text-exp-blue">KI analysiert die ersten 10 CSV-Zeilen...</span>
+            )}
+            {file.status === 'ai-review' && file.preview && (
+              <span className="text-exp-blue">{file.preview.total} Transaktionen mit KI-Mapping erkannt — Mapping prüfen</span>
             )}
             {file.status === 'processing' && file.progress && (
               <>Verarbeite {file.progress.processed}/{file.progress.total} Transaktionen...</>
@@ -293,6 +322,31 @@ function FileCard({
 
       {/* AI consent dialog */}
       {file.status === 'ai-consent' && <AiConsentPanel file={file} onConsent={onAiConsent} onDismiss={onAiConsentDismiss} />}
+
+      {(file.status === 'ai-ready' || file.status === 'ai-analyzing') && (
+        <AiAnalysisPanel
+          file={file}
+          onStart={(context, disableThinking) => onStartAiAnalysis?.(file.id, context, disableThinking)}
+        />
+      )}
+
+      {file.status === 'ai-review' && file.preview && (
+        <AiReviewPanel
+          file={file.file}
+          preview={file.preview}
+          error={file.error}
+          onRefresh={(draft) => onRefreshAiPreview?.(file.id, draft)}
+          onDiscard={() => onDiscardPreview?.(file.id)}
+          onConfirm={(draft, saveTemplate) => {
+            const bankName = draft.bankName !== file.preview?.bank ? draft.bankName : undefined;
+            onConfirmPreview?.(file.id, bankName, {
+              saveTemplate,
+              templateName: draft.templateName,
+              templateId: draft.templateId,
+            });
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -317,9 +371,9 @@ function AiConsentPanel({
         <Brain size={18} className="text-exp-amber flex-shrink-0 mt-0.5" />
         <div className="text-[12px] text-text-2 leading-relaxed">
           {isPdf ? (
-            <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Transaktionen zu extrahieren.</>
+            <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an die lokal konfigurierte KI-API gesendet, um die Transaktionen zu extrahieren.</>
           ) : (
-            <>Für diese CSV-Datei wurde kein passendes Template gefunden. Zur automatischen Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an einen KI-Dienst (OpenRouter) gesendet.</>
+            <>Für diese CSV-Datei wurde kein passendes Template gefunden. Zur automatischen Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an die lokal konfigurierte KI-API gesendet.</>
           )}
         </div>
       </div>
@@ -345,6 +399,417 @@ function AiConsentPanel({
         >
           KI-Analyse erlauben
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ── AI CSV Analysis Panels ──────────────────────────────────────────
+
+function AiAnalysisPanel({
+  file,
+  onStart,
+}: {
+  file: FileImportState;
+  onStart: (context: string, disableThinking: boolean) => void;
+}) {
+  const [context, setContext] = useState('');
+  const [disableThinking, setDisableThinking] = useState(true);
+  const isLoading = file.status === 'ai-analyzing';
+
+  return (
+    <div className="ml-8 mt-2 border border-exp-blue/30 rounded-xl bg-exp-blue/5 p-4">
+      <div className="flex items-start gap-3 mb-3">
+        <Brain size={18} className="text-exp-blue flex-shrink-0 mt-0.5" />
+        <div className="text-[12px] text-text-2 leading-relaxed">
+          Die KI bekommt nur die ersten 10 CSV-Zeilen. Prüfe den Kontext, bevor du die Analyse startest.
+        </div>
+      </div>
+      <textarea
+        value={context}
+        onChange={(e) => setContext(e.target.value)}
+        disabled={isLoading}
+        placeholder="Optionaler Hinweis, z.B. Kreditkartenumsätze, Header steht nach Metadatenzeilen..."
+        className="w-full min-h-[88px] px-3 py-2 bg-surface border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent disabled:opacity-60"
+      />
+      <label className="mt-3 flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-surface border border-border cursor-pointer">
+        <span className="text-[12px] text-text-2">Thinking für diese KI-Analyse ausschalten</span>
+        <input
+          type="checkbox"
+          checked={disableThinking}
+          onChange={(e) => setDisableThinking(e.target.checked)}
+          disabled={isLoading}
+          className="accent-accent"
+        />
+      </label>
+      {file.error && (
+        <div className="mt-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-[12px] text-red-500">
+          {file.error}
+        </div>
+      )}
+      <div className="mt-3 flex justify-end">
+        <button
+          onClick={() => onStart(context, disableThinking)}
+          disabled={isLoading}
+          className="inline-flex items-center gap-2 text-[12px] font-medium px-4 py-2 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-50"
+        >
+          {isLoading ? <Loader2 size={14} className="animate-spin" /> : <Brain size={14} />}
+          KI-Analyse starten
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const AI_FIELD_LABELS: Record<string, string> = {
+  bu_date: 'Buchungsdatum',
+  counterparty: 'Empfänger',
+  amount: 'Betrag',
+  account_number: 'Kontonummer',
+  iban: 'IBAN',
+  bank_name: 'Bankname',
+  value_date: 'Valutadatum',
+  type: 'Buchungstext',
+  counterparty_iban: 'IBAN Gegenkonto',
+  counterparty_bic: 'BIC Gegenkonto',
+  purpose: 'Verwendungszweck',
+  currency: 'Währung',
+  balance_after: 'Saldo',
+  creditor_id: 'Gläubiger-ID',
+  mandate_reference: 'Mandatsreferenz',
+  original_category: 'Originalkategorie',
+};
+
+const AI_FIELD_ORDER = [
+  'bu_date', 'counterparty', 'amount', 'value_date', 'type', 'purpose', 'currency',
+  'iban', 'account_number', 'bank_name', 'counterparty_iban', 'counterparty_bic',
+  'balance_after', 'creditor_id', 'mandate_reference', 'original_category',
+];
+
+function detectCsvDelimiter(line: string): ';' | ',' {
+  let semi = 0;
+  let comma = 0;
+  for (const ch of line) {
+    if (ch === ';') semi++;
+    if (ch === ',') comma++;
+  }
+  return semi >= comma ? ';' : ',';
+}
+
+function parseCsvLine(line: string, delimiter: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current);
+  return result.map(v => v.trim());
+}
+
+function fieldsForConfig(config: any): string[] {
+  const keys = new Set<string>(AI_FIELD_ORDER);
+  for (const key of Object.keys(config?.columns || {})) keys.add(key);
+  return [...keys];
+}
+
+function sampleValuesForColumn(headers: string[], sampleRows: string[][], column: string): string[] {
+  const idx = headers.indexOf(column);
+  if (idx < 0) return [];
+  return sampleRows
+    .map(row => row[idx]?.trim())
+    .filter((value): value is string => !!value)
+    .slice(0, 3);
+}
+
+function AiReviewPanel({
+  file,
+  preview,
+  error,
+  onRefresh,
+  onDiscard,
+  onConfirm,
+}: {
+  file: File;
+  preview: ImportPreviewResponse;
+  error?: string;
+  onRefresh: (draft: AiTemplateDraft) => void;
+  onDiscard: () => void;
+  onConfirm: (draft: AiTemplateDraft, saveTemplate: boolean) => void;
+}) {
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [sampleRows, setSampleRows] = useState<string[][]>([]);
+  const [draft, setDraft] = useState<AiTemplateDraft>({
+    config: preview.generatedConfig || {},
+    bankName: preview.bank,
+    templateName: preview.templateName || `${preview.bank} (KI)`,
+    templateId: preview.templateId || '',
+    mappingRationales: preview.mappingRationales || {},
+  });
+
+  useEffect(() => {
+    setDraft({
+      config: preview.generatedConfig || {},
+      bankName: preview.bank,
+      templateName: preview.templateName || `${preview.bank} (KI)`,
+      templateId: preview.templateId || '',
+      mappingRationales: preview.mappingRationales || {},
+    });
+  }, [preview]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const headerLine = String(preview.generatedConfig?.detection?.headerStartsWith || '');
+    const configuredDelimiter = draft.config?.csv?.delimiter === ',' || draft.config?.csv?.delimiter === ';'
+      ? draft.config.csv.delimiter
+      : undefined;
+    if (headerLine) {
+      const delimiter = configuredDelimiter || detectCsvDelimiter(headerLine);
+      setHeaders(parseCsvLine(headerLine, delimiter));
+    }
+    file.text().then(text => {
+      if (cancelled) return;
+      const lines = text.split(/\r?\n/).slice(0, 10).filter(l => l.trim());
+      const headerIndex = lines.findIndex(line => headerLine && line.trim() === headerLine.trim());
+      const fallbackIndex = lines.findIndex(line => line.includes(';') || line.includes(','));
+      const index = headerIndex >= 0 ? headerIndex : fallbackIndex;
+      if (index < 0) return;
+      const match = lines[index];
+      const delimiter = configuredDelimiter || detectCsvDelimiter(match);
+      const parsedHeaders = parseCsvLine(match, delimiter);
+      setHeaders(parsedHeaders);
+      setSampleRows(
+        lines
+          .slice(index + 1)
+          .map(line => parseCsvLine(line, delimiter))
+          .filter(row => row.length > 1)
+          .slice(0, 3)
+      );
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [file, preview, draft.config?.csv?.delimiter]);
+
+  const updateColumn = (field: string, column: string) => {
+    setDraft(current => {
+      const nextColumns = { ...(current.config?.columns || {}) };
+      if (column) nextColumns[field] = { column };
+      else delete nextColumns[field];
+      return {
+        ...current,
+        config: {
+          ...current.config,
+          columns: nextColumns,
+        },
+      };
+    });
+  };
+
+  const requiredOk = ['bu_date', 'counterparty', 'amount'].every(field => {
+    const mapping = draft.config?.columns?.[field];
+    return mapping?.column || mapping?.joinColumns?.length || mapping?.defaultValue || mapping?.fallbackIndex !== undefined;
+  });
+
+  const totalCredit = preview.transactions
+    .filter(tx => tx.direction === 'credit')
+    .reduce((sum, tx) => sum + tx.amount, 0);
+  const totalDebit = preview.transactions
+    .filter(tx => tx.direction === 'debit')
+    .reduce((sum, tx) => sum + tx.amount, 0);
+
+  return (
+    <div className="mt-3 border border-border rounded-xl overflow-hidden bg-surface">
+      <div className="px-4 py-3 bg-surface-2/50 border-b border-border">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <label className="min-w-0">
+            <span className="block text-[11px] text-text-3 mb-1">Bankname</span>
+            <input
+              value={draft.bankName}
+              onChange={(e) => setDraft({ ...draft, bankName: e.target.value })}
+              className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface border border-border outline-none focus:border-accent"
+            />
+          </label>
+          <label className="min-w-0">
+            <span className="block text-[11px] text-text-3 mb-1">Template-Name</span>
+            <input
+              value={draft.templateName}
+              onChange={(e) => setDraft({ ...draft, templateName: e.target.value })}
+              className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface border border-border outline-none focus:border-accent"
+            />
+          </label>
+          <label className="min-w-0">
+            <span className="block text-[11px] text-text-3 mb-1">Template-ID</span>
+            <input
+              value={draft.templateId}
+              onChange={(e) => setDraft({ ...draft, templateId: e.target.value })}
+              className="w-full text-[12px] font-mono px-3 py-2 rounded-lg bg-surface border border-border outline-none focus:border-accent"
+            />
+          </label>
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-3 text-[12px]">
+          <div><span className="text-text-3">Erkannt</span><div className="text-text font-medium">{preview.total} Transaktionen</div></div>
+          <div><span className="text-text-3">Eingänge</span><div className="text-accent font-medium">+{formatAmount(totalCredit)} €</div></div>
+          <div><span className="text-text-3">Ausgänge</span><div className="text-exp-red font-medium">{formatAmount(totalDebit)} €</div></div>
+        </div>
+      </div>
+
+      <div className="p-4 border-b border-border">
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-[12px] font-semibold text-text-2">Mapping prüfen</div>
+          <button
+            onClick={() => onRefresh(draft)}
+            disabled={!requiredOk}
+            className="text-[12px] font-medium px-3 py-1.5 rounded-lg bg-accent/10 text-accent hover:bg-accent/20 transition-colors disabled:opacity-40"
+          >
+            Vorschau aktualisieren
+          </button>
+        </div>
+        {!requiredOk && (
+          <div className="mb-3 px-3 py-2 rounded-lg bg-exp-amber/10 border border-exp-amber/20 text-[12px] text-exp-amber">
+            Buchungsdatum, Empfänger und Betrag müssen zugeordnet sein.
+          </div>
+        )}
+        {error && (
+          <div className="mb-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-[12px] text-red-500">
+            {error}
+          </div>
+        )}
+        {headers.length > 0 && sampleRows.length > 0 && (
+          <div className="mb-3 rounded-lg border border-border overflow-auto">
+            <table className="w-full text-[11px]">
+              <thead className="bg-surface-2">
+                <tr>
+                  {headers.map((header, index) => (
+                    <th key={`${header}-${index}`} className="px-2 py-1.5 text-left font-medium text-text-3 whitespace-nowrap">
+                      {header || `Spalte ${index + 1}`}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/50">
+                {sampleRows.map((row, rowIndex) => (
+                  <tr key={rowIndex}>
+                    {headers.map((header, colIndex) => (
+                      <td key={`${header}-${colIndex}`} className="px-2 py-1.5 text-text-2 max-w-[180px] truncate" title={row[colIndex] || ''}>
+                        {row[colIndex] || '-'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="space-y-2 max-h-72 overflow-auto pr-1">
+          {fieldsForConfig(draft.config).map(field => {
+            const mapping = draft.config?.columns?.[field];
+            const value = mapping?.column || '';
+            const rationale = draft.mappingRationales?.[field];
+            const samples = value ? sampleValuesForColumn(headers, sampleRows, value) : [];
+            return (
+              <div key={field} className="rounded-lg border border-border bg-surface-2/30 px-3 py-2">
+                <div className="grid grid-cols-1 md:grid-cols-[150px_1fr] gap-2 items-center">
+                  <div>
+                    <div className="text-[12px] font-medium text-text">{AI_FIELD_LABELS[field] || field}</div>
+                    <div className="text-[10px] font-mono text-text-3">{field}</div>
+                  </div>
+                  <select
+                    value={value}
+                    onChange={(e) => updateColumn(field, e.target.value)}
+                    className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface border border-border outline-none focus:border-accent"
+                  >
+                    <option value="">- nicht zugeordnet -</option>
+                    {headers.map(header => (
+                      <option key={header} value={header}>{header}</option>
+                    ))}
+                  </select>
+                </div>
+                {samples.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {samples.map((sample, index) => (
+                      <span
+                        key={`${field}-${index}`}
+                        className="max-w-full truncate rounded-md bg-surface border border-border px-2 py-1 text-[11px] font-mono text-text-2"
+                        title={sample}
+                      >
+                        {sample}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {rationale && (
+                  <div className="mt-1 text-[11px] text-text-3">
+                    {rationale}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="max-h-72 overflow-auto">
+        <table className="w-full text-[12px]">
+          <thead className="sticky top-0 bg-surface-2">
+            <tr className="text-text-3 text-left">
+              <th className="px-3 py-2 font-medium">Datum</th>
+              <th className="px-3 py-2 font-medium">Empfänger</th>
+              <th className="px-3 py-2 font-medium">Beschreibung</th>
+              <th className="px-3 py-2 font-medium text-right">Betrag</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/50">
+            {preview.transactions.slice(0, 30).map((tx, i) => (
+              <tr key={i} className={tx.isDuplicate ? 'opacity-40 line-through' : ''}>
+                <td className="px-3 py-1.5 text-text-3 whitespace-nowrap">
+                  {tx.bu_date ? new Date(tx.bu_date).toLocaleDateString('de-DE') : '-'}
+                </td>
+                <td className="px-3 py-1.5 text-text font-medium truncate max-w-[140px]">{tx.counterparty || '-'}</td>
+                <td className="px-3 py-1.5 text-text-3 truncate max-w-[180px]">{tx.description || tx.purpose || '-'}</td>
+                <td className={`px-3 py-1.5 text-right font-medium whitespace-nowrap ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+                  {tx.direction === 'credit' ? '+' : ''}{formatAmount(tx.amount)} €
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="px-4 py-3 border-t border-border flex items-center justify-between bg-surface-2/30">
+        <button
+          onClick={onDiscard}
+          className="text-[12px] font-medium px-4 py-2 rounded-lg border border-border-2 text-text-3 hover:text-text-2 hover:bg-surface-2 transition-colors"
+        >
+          Abbrechen
+        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => onConfirm(draft, false)}
+            disabled={!requiredOk}
+            className="text-[12px] font-medium px-4 py-2 rounded-lg border border-border-2 text-text-2 hover:bg-surface-2 transition-colors disabled:opacity-40"
+          >
+            Einmal einfügen
+          </button>
+          <button
+            onClick={() => onConfirm(draft, true)}
+            disabled={!requiredOk || !draft.templateName.trim() || !draft.templateId.trim()}
+            className="text-[12px] font-medium px-5 py-2 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-40"
+          >
+            Template speichern + importieren
+          </button>
+        </div>
       </div>
     </div>
   );

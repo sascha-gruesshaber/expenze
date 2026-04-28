@@ -50,6 +50,38 @@ function resolveColumn(
   return mapping.defaultValue || '';
 }
 
+function hasColumn(mapping: ColumnMapping | undefined, headerIndex: Map<string, number>): boolean {
+  if (!mapping?.column) return true;
+  if (headerIndex.has(mapping.column)) return true;
+  if (mapping.column.length < 3) return false;
+  for (const name of headerIndex.keys()) {
+    if (name.startsWith(mapping.column)) return true;
+  }
+  return false;
+}
+
+function buildHeaderIndex(row: string[]): Map<string, number> {
+  const headerIndex = new Map<string, number>();
+  for (let i = 0; i < row.length; i++) {
+    headerIndex.set(row[i].trim(), i);
+  }
+  return headerIndex;
+}
+
+function findHeaderRowIndex(rows: string[][], config: BankTemplateConfig): number {
+  for (let r = 0; r < rows.length; r++) {
+    const headerIndex = buildHeaderIndex(rows[r]);
+    if (
+      hasColumn(config.columns.bu_date, headerIndex) &&
+      hasColumn(config.columns.counterparty, headerIndex) &&
+      hasColumn(config.columns.amount, headerIndex)
+    ) {
+      return r;
+    }
+  }
+  return 0;
+}
+
 /**
  * Parse a CSV text using a BankTemplateConfig and return ParsedTransaction[].
  */
@@ -69,15 +101,12 @@ export function parseWithTemplate(
   if (rows.length < 2) return [];
 
   // Build header index map
-  const header = rows[0];
-  const headerIndex = new Map<string, number>();
-  for (let i = 0; i < header.length; i++) {
-    headerIndex.set(header[i].trim(), i);
-  }
+  const headerRowIndex = findHeaderRowIndex(rows, config);
+  const headerIndex = buildHeaderIndex(rows[headerRowIndex]);
 
   const transactions: ParsedTransaction[] = [];
 
-  for (let r = 1; r < rows.length; r++) {
+  for (let r = headerRowIndex + 1; r < rows.length; r++) {
     const row = rows[r];
     if (row.length < config.csv.minColumnsPerRow) continue;
 

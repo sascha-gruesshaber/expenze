@@ -16,7 +16,9 @@ export function RuleList({ rules, category }: RuleListProps) {
   const deleteRule = useDeleteCategoryRule();
   const { toast } = useToast();
 
-  const categoryRules = rules.filter(r => r.category === category);
+  const categoryRules = rules
+    .filter(r => r.category === category)
+    .sort((a, b) => a.priority - b.priority);
 
   if (categoryRules.length === 0) {
     return <div className="text-[12px] text-text-3 py-2">Keine Regeln</div>;
@@ -56,7 +58,7 @@ export function RuleList({ rules, category }: RuleListProps) {
                   <span className="text-[10px] text-text-3">
                     {rule.match_field === 'description' ? 'Beschreibung' : rule.match_field === 'counterparty' ? 'Empfänger' : 'Beides'}
                   </span>
-                  <span className="text-[10px] text-text-3">P{rule.priority}</span>
+                  <span className="text-[10px] text-text-3">Priorität {rule.priority} · kleinere Zahl gewinnt</span>
                   {rule.is_default && (
                     <span className="text-[10px] px-1.5 py-0.5 bg-accent/8 text-accent rounded">Standard</span>
                   )}

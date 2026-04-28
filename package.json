@@ -4,11 +4,11 @@
   "description": "Personal banking statement analyzer",
   "type": "module",
   "scripts": {
-    "dev": "prisma generate && prisma db push --accept-data-loss && concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
+    "dev": "prisma generate && concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch src/server/server.ts",
     "dev:client": "vite",
     "build": "vite build",
-    "start": "prisma generate && prisma db push --accept-data-loss && tsx src/server/server.ts",
+    "start": "tsx src/server/server.ts",
     "postinstall": "node scripts/postinstall.js",
     "db:push": "prisma db push",
     "db:generate": "prisma generate",

@@ -1,44 +1,32 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiFetch, apiPost, apiPatch, apiDelete } from './client';
 
-// ── OpenRouter API Key ───────────────────────────────────────────────
+// ── Local AI status ─────────────────────────────────────────────────
 
-export interface ApiKeyStatus {
-  hasKey: boolean;
-  maskedKey: string;
+export interface LocalAiStatus {
+  configured: boolean;
+  provider: 'local';
+  baseUrl: string;
+  model: string | null;
 }
 
-export function useApiKey() {
-  return useQuery<ApiKeyStatus>({
-    queryKey: ['apiKey'],
-    queryFn: () => apiFetch('/settings/api-key'),
+export function useLocalAiStatus() {
+  return useQuery<LocalAiStatus>({
+    queryKey: ['localAiStatus'],
+    queryFn: () => apiFetch('/settings/ai-status'),
   });
 }
 
-export function useSaveApiKey() {
+export function useSaveLocalAiConfig() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (apiKey: string) =>
-      apiFetch<{ success: boolean }>('/settings/api-key', {
+    mutationFn: (data: { baseUrl: string; model: string }) =>
+      apiFetch<{ success: boolean } & LocalAiStatus>('/settings/ai-config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey }),
+        body: JSON.stringify(data),
       }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['apiKey'] });
-      qc.invalidateQueries({ queryKey: ['aiModel'] });
-    },
-  });
-}
-
-export function useDeleteApiKey() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => apiDelete<{ success: boolean }>('/settings/api-key'),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['apiKey'] });
-      qc.invalidateQueries({ queryKey: ['aiModel'] });
-    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['localAiStatus'] }),
   });
 }
 
@@ -64,81 +52,6 @@ export function useSaveAiImportSetting() {
   });
 }
 
-// ── AI Model Settings ───────────────────────────────────────────────
-
-export interface AiModelSettings {
-  current: string;
-  presets: { id: string; label: string }[];
-  freeModel: { id: string; label: string };
-  custom: string[];
-  hasApiKey: boolean;
-  zdrModelIds: string[];
-  availableModelIds: string[];
-}
-
-export function useAiModel() {
-  return useQuery<AiModelSettings>({
-    queryKey: ['aiModel'],
-    queryFn: () => apiFetch('/settings/ai-model'),
-  });
-}
-
-export function useSetAiModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (model: string) =>
-      apiPatch<{ success: boolean }>('/settings/ai-model', { model }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
-  });
-}
-
-export function useAddCustomModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (model: string) =>
-      apiPost<{ success: boolean }>('/settings/ai-model/custom', { model }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
-  });
-}
-
-export function useRemoveCustomModel() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (model: string) =>
-      apiFetch<{ success: boolean }>('/settings/ai-model/custom', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model }),
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
-  });
-}
-
-export interface BrowseModel {
-  id: string;
-  name: string;
-  isFree: boolean;
-  promptPrice: number;
-  completionPrice: number;
-  contextLength: number;
-  provider: string;
-  supportsZdr: boolean;
-}
-
-export interface BrowseModelsResponse {
-  models: BrowseModel[];
-  providers: string[];
-}
-
-export function useModelBrowser(enabled: boolean) {
-  return useQuery<BrowseModelsResponse>({
-    queryKey: ['modelBrowser'],
-    queryFn: () => apiFetch('/settings/ai-model/browse'),
-    enabled,
-    staleTime: 60 * 60 * 1000,
-  });
-}
-
 // Types
 export interface Transaction {
   id: number;
@@ -153,6 +66,13 @@ export interface Transaction {
   category: string | null;
   source_file: string | null;
   counterparty_iban: string | null;
+  counterparty_bic: string | null;
+  purpose: string | null;
+  currency: string | null;
+  balance_after: number | null;
+  creditor_id: string | null;
+  mandate_reference: string | null;
+  original_category: string | null;
   hash: string | null;
   account_id: number | null;
   bank_name: string | null;
@@ -251,7 +171,12 @@ export interface ImportPreviewResponse {
   matchingTemplates?: { id: string; name: string }[];
   aiGenerated?: boolean;
   requiresAiConsent?: boolean;
+  requiresAiAnalysis?: boolean;
   reason?: 'pdf' | 'csv';
+  generatedConfig?: any;
+  templateName?: string;
+  templateId?: string;
+  mappingRationales?: Record<string, string>;
 }
 
 export interface ImportConfirmResponse {
@@ -269,8 +194,42 @@ export function uploadForPreview(file: File, templateId?: string): Promise<Impor
   return apiPost<ImportPreviewResponse>('/import/preview', fd);
 }
 
-export function confirmImport(previewId: string, bankName?: string): Promise<ImportConfirmResponse> {
-  return apiPost<ImportConfirmResponse>('/import/confirm', { previewId, bankName });
+export function analyzeCsvImport(
+  file: File,
+  additionalContext: string,
+  disableThinking: boolean,
+): Promise<ImportPreviewResponse> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('additionalContext', additionalContext);
+  fd.append('disableThinking', String(disableThinking));
+  return apiPost<ImportPreviewResponse>('/import/ai-csv/analyze', fd);
+}
+
+export function previewWithTemplate(data: {
+  file: File;
+  config: any;
+  bankName: string;
+  templateName: string;
+  templateId: string;
+  mappingRationales?: Record<string, string>;
+}): Promise<ImportPreviewResponse> {
+  const fd = new FormData();
+  fd.append('file', data.file);
+  fd.append('config', JSON.stringify(data.config));
+  fd.append('bankName', data.bankName);
+  fd.append('templateName', data.templateName);
+  fd.append('templateId', data.templateId);
+  fd.append('mappingRationales', JSON.stringify(data.mappingRationales || {}));
+  return apiPost<ImportPreviewResponse>('/import/preview/template', fd);
+}
+
+export function confirmImport(
+  previewId: string,
+  bankName?: string,
+  options?: { saveTemplate?: boolean; templateName?: string; templateId?: string },
+): Promise<ImportConfirmResponse> {
+  return apiPost<ImportConfirmResponse>('/import/confirm', { previewId, bankName, ...options });
 }
 
 export function discardPreview(previewId: string): Promise<void> {
@@ -797,7 +756,12 @@ export interface BatchSuggestion {
   suggested_category: string;
   is_new_category: boolean;
   confidence: 'high' | 'medium' | 'low';
+  confidence_score: number;
   count: number;
+  total_abs_amount: number;
+  max_abs_amount: number;
+  avg_abs_amount: number;
+  sample_transactions?: Transaction[];
 }
 
 export interface CounterpartyGroup {
@@ -805,6 +769,13 @@ export interface CounterpartyGroup {
   transaction_ids: number[];
   sample_descriptions: string[];
   sample_amounts: number[];
+  sample_types?: string[];
+  sample_purposes?: string[];
+  sample_original_categories?: string[];
+  sample_transactions?: Transaction[];
+  total_abs_amount: number;
+  max_abs_amount: number;
+  avg_abs_amount: number;
   direction: string;
   count: number;
 }
@@ -878,11 +849,13 @@ export function useDailySpending(filters: { year?: string; account?: string; dat
   });
 }
 
-export function useCategoryMonthly(filters: { year?: string; account?: string; dateFrom?: string; dateTo?: string }) {
+export function useCategoryMonthly(filters: { year?: string; account?: string; dateFrom?: string; dateTo?: string; category?: string; direction?: string }) {
   const params = new URLSearchParams();
   if (filters.year) params.set('year', filters.year);
   if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
   if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if (filters.category) params.set('category', filters.category);
+  if (filters.direction) params.set('direction', filters.direction);
   if (filters.account) accountParams(params, filters.account);
   const qs = params.toString();
 

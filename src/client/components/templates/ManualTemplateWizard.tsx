@@ -121,7 +121,7 @@ export default function ManualTemplateWizard({ onClose }: Props) {
     const hdrs = allRows[0].map((h) => h.trim());
     setHeaders(hdrs);
     setSampleRows(allRows.slice(1, 6));
-    setHeaderStartsWith(rawHeader.substring(0, Math.min(rawHeader.length, 30)));
+    setHeaderStartsWith(rawHeader.trim());
     setMinColumnsPerRow(hdrs.length);
 
     // Auto-advance to step 1
