@@ -1,0 +1,141 @@
+import { useEffect, useState } from 'react';
+import { X, ArrowLeftRight, Filter, Lock, Unlock } from 'lucide-react';
+import { useUpdateTransaction, type Transaction } from '../../api/hooks';
+import { fmt, fmtDate } from '../../lib/format';
+import { CategoryTag } from './CategoryTag';
+import { SourceIcon } from './TransactionTable';
+import { useToast } from '../layout/Toast';
+
+const SOURCE_LABEL: Record<string, string> = {
+  user: 'von dir festgelegt',
+  ai: 'KI-Vorschlag, von dir übernommen',
+  rule: 'durch eine Regel',
+  import: 'aus der Bankdatei',
+};
+
+/** Seitenpanel mit allen Details einer Buchung. */
+export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
+  tx: Transaction | null;
+  onClose: () => void;
+  onFilterCounterparty?: (cp: string) => void;
+}) {
+  const update = useUpdateTransaction();
+  const { toast } = useToast();
+  const [note, setNote] = useState('');
+
+  useEffect(() => { setNote(tx?.note || ''); }, [tx?.id, tx?.note]);
+  useEffect(() => {
+    if (!tx) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tx, onClose]);
+
+  if (!tx) return null;
+  const isTransfer = !!Number(tx.is_transfer);
+  const locked = !!Number(tx.category_locked);
+
+  const rows: [string, React.ReactNode][] = [
+    ['Buchungstag', fmtDate(tx.bu_date)],
+    ['Wertstellung', fmtDate(tx.value_date)],
+    ['Konto', tx.account_name || tx.bank_name],
+    ['Buchungsart', tx.type],
+    ['IBAN Gegenkonto', tx.counterparty_iban && <span className="font-mono text-[12px]">{tx.counterparty_iban}</span>],
+    ['Gläubiger-ID', tx.creditor_id],
+    ['Mandatsreferenz', tx.mandate_reference],
+    ['Saldo danach', tx.balance_after != null ? fmt(tx.balance_after) : null],
+  ];
+
+  const save = (data: Parameters<typeof update.mutate>[0], msg: string) =>
+    update.mutate(data, { onSuccess: () => toast(msg), onError: (e) => toast((e as Error).message, 'error') });
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Buchungsdetails">
+      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+      <div className="relative w-full max-w-md h-full bg-surface shadow-card-hover overflow-y-auto animate-fade-slide-up">
+        <div className="px-6 py-5 border-b border-border flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="font-heading font-semibold text-[16px] text-text break-words">{tx.counterparty || '—'}</div>
+            <div className={`text-[22px] font-bold tabular-nums mt-1 ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+              {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
+            </div>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-text-3 hover:text-text hover:bg-surface-2" aria-label="Schließen"><X size={18} /></button>
+        </div>
+
+        <div className="px-6 py-4 space-y-5">
+          <section>
+            <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-2">Kategorie</div>
+            <div className="flex items-center gap-2">
+              <CategoryTag transaction={tx} />
+              <SourceIcon tx={tx} />
+              <span className="text-[12px] text-text-3">{tx.category_source ? SOURCE_LABEL[tx.category_source] : 'Herkunft unbekannt'}</span>
+            </div>
+            <button
+              onClick={() => save({ id: tx.id, category_locked: !locked }, locked ? 'Kategorie wieder freigegeben' : 'Kategorie festgeschrieben')}
+              className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-text-3 hover:text-text-2"
+            >
+              {locked ? <Unlock size={12} /> : <Lock size={12} />}
+              {locked ? 'Freigeben (Regeln dürfen wieder ändern)' : 'Festschreiben (Regeln und KI ändern sie nicht mehr)'}
+            </button>
+          </section>
+
+          {(tx.description || tx.purpose) && (
+            <section>
+              <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1">Verwendungszweck</div>
+              <div className="text-[13px] text-text-2 whitespace-pre-wrap break-words">{tx.purpose || tx.description}</div>
+            </section>
+          )}
+
+          <section>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+              {rows.filter(([, v]) => v).map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-text-3">{k}</dt>
+                  <dd className="text-text-2 break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          <section>
+            <label className="flex items-center justify-between gap-3 py-2 cursor-pointer">
+              <span className="flex items-center gap-2 text-[13px] text-text-2">
+                <ArrowLeftRight size={14} className="text-exp-blue" />
+                Umbuchung zwischen eigenen Konten
+              </span>
+              <input
+                type="checkbox"
+                checked={isTransfer}
+                onChange={(e) => save({ id: tx.id, is_transfer: e.target.checked }, e.target.checked ? 'Als Umbuchung markiert' : 'Keine Umbuchung mehr')}
+                className="accent-accent"
+              />
+            </label>
+            <div className="text-[11px] text-text-3">Umbuchungen zählen in Auswertungen weder als Einnahme noch als Ausgabe.</div>
+          </section>
+
+          <section>
+            <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1.5">Notiz</div>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              onBlur={() => { if ((tx.note || '') !== note) save({ id: tx.id, note: note || null }, 'Notiz gespeichert'); }}
+              rows={3}
+              placeholder="z. B. „Geschenk für Oma“, „wird erstattet“…"
+              className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-[13px] text-text outline-hidden focus:border-accent"
+            />
+          </section>
+
+          {tx.counterparty && onFilterCounterparty && (
+            <button
+              onClick={() => { onFilterCounterparty(tx.counterparty!); onClose(); }}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border text-[13px] text-text-2 hover:bg-surface-2"
+            >
+              <Filter size={14} /> Alle Buchungen von „{tx.counterparty}“
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

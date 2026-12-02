@@ -1,5 +1,6 @@
 import { createRootRoute, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
-import { useState, useEffect } from 'react';
+import { useEffect, useCallback } from 'react';
+import { useUrlState } from '../lib/urlState';
 import { Sidebar } from '../components/layout/Sidebar';
 import { Topbar } from '../components/layout/Topbar';
 import { FilterContext, type FilterState } from '../lib/filterContext';
@@ -13,7 +14,12 @@ export const Route = createRootRoute({
 });
 
 function RootLayout() {
-  const [filters, setFilters] = useState<FilterState>({ year: '', month: '', account: '' });
+  // Globale Filter liegen in der URL (Reload, Zurück, Links)
+  const [urlFilters, setUrlFilters] = useUrlState({ year: '', month: '', account: '', dateFrom: '', dateTo: '' });
+  const filters: FilterState = urlFilters;
+  const setFilters = useCallback((f: FilterState) => {
+    setUrlFilters({ year: f.year || '', month: f.month || '', account: f.account || '', dateFrom: f.dateFrom || '', dateTo: f.dateTo || '' });
+  }, [setUrlFilters]);
   const { data: session, isPending } = useSession();
   const location = useLocation();
   const navigate = useNavigate();

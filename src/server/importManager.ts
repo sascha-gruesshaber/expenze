@@ -1,107 +1,46 @@
-import crypto from 'crypto';
 import { prisma } from './prisma.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { categorizeWithRules, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
+import { parseFile, detectTemplates } from './parser.js';
+import { invalidateTemplateCache } from './parsers/registry.js';
+import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
+import { detectTransfers } from './insights.js';
 
-export interface ImportProgress {
-  id: string;
-  status: 'parsing' | 'processing' | 'done' | 'error';
-  filename: string;
-  total: number;
-  processed: number;
-  imported: number;
-  skipped: number;
-  duplicates: number;
-  error?: string;
-  bank: string;
-}
+// ── Import-Jobs ──────────────────────────────────────────────────────
+//
+// Jeder Upload wird als ImportLog-Zeile mit Status gespeichert und von einem
+// Worker im Serverprozess abgearbeitet. Damit überlebt ein Import das Schließen
+// des Tabs und einen Server-Neustart.
+//
+//   queued ──parse──▶ conflict | ai_consent | needs_review | confirmed | error
+//   confirmed ──import──▶ importing ──▶ done | error
+//   (jederzeit vor done) ──▶ discarded
 
-// ── Preview cache ────────────────────────────────────────────────────
+export type ImportStatus =
+  | 'queued' | 'parsing' | 'conflict' | 'ai_consent' | 'needs_review'
+  | 'confirmed' | 'importing' | 'done' | 'error' | 'discarded';
 
-export interface ImportPreview {
-  id: string;
-  filename: string;
-  transactions: ParsedTransaction[];
-  bank: string;
-  saldoWarning?: string;
-  startBalance?: number;
-  endBalance?: number;
-  pdfBuffer?: Buffer;
+export const ATTENTION_STATUSES: ImportStatus[] = ['conflict', 'ai_consent', 'needs_review'];
+export const ACTIVE_STATUSES: ImportStatus[] = ['queued', 'parsing', 'confirmed', 'importing'];
+
+export interface StoredPreview {
+  transactions: (ParsedTransaction & { isDuplicate: boolean })[];
+  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
   generatedConfig?: { config: BankTemplateConfig; bankName: string };
-  createdAt: number;
 }
 
-const previewCache = new Map<string, ImportPreview>();
-const PREVIEW_TTL = 30 * 60 * 1000; // 30 minutes
+// Live-Fortschritt beim Einfügen (nur im Speicher; der Endstand steht in der DB)
+const progress = new Map<number, { processed: number; total: number }>();
 
-function purgeOldPreviews() {
-  const cutoff = Date.now() - PREVIEW_TTL;
-  for (const [id, preview] of previewCache) {
-    if (preview.createdAt < cutoff) previewCache.delete(id);
-  }
+export function getProgress(id: number) {
+  return progress.get(id);
 }
 
-export function createPreview(
-  filename: string,
-  transactions: ParsedTransaction[],
-  bank: string,
-  saldoWarning?: string,
-  startBalance?: number,
-  endBalance?: number,
-  pdfBuffer?: Buffer,
-  generatedConfig?: { config: BankTemplateConfig; bankName: string },
-): string {
-  purgeOldPreviews();
-  const id = crypto.randomUUID();
-  previewCache.set(id, { id, filename, transactions, bank, saldoWarning, startBalance, endBalance, pdfBuffer, generatedConfig, createdAt: Date.now() });
-  return id;
-}
+const now = () => new Date().toISOString();
 
-export function getPreview(id: string): ImportPreview | undefined {
-  return previewCache.get(id);
-}
+// ── Deduplizierung ───────────────────────────────────────────────────
 
-export function deletePreview(id: string): void {
-  previewCache.delete(id);
-}
-
-// ── In-memory job tracker — auto-purge entries older than 1 hour ────
-const importJobs = new Map<string, ImportProgress & { createdAt: number }>();
-
-function purgeOldJobs() {
-  const cutoff = Date.now() - 60 * 60 * 1000;
-  for (const [id, job] of importJobs) {
-    if (job.createdAt < cutoff) importJobs.delete(id);
-  }
-}
-
-export function createJob(filename: string, total: number, bank: string): string {
-  purgeOldJobs();
-  const id = crypto.randomUUID();
-  importJobs.set(id, {
-    id,
-    status: 'processing',
-    filename,
-    total,
-    processed: 0,
-    imported: 0,
-    skipped: 0,
-    duplicates: 0,
-    bank,
-    createdAt: Date.now(),
-  });
-  return id;
-}
-
-export function getJob(id: string): ImportProgress | undefined {
-  const job = importJobs.get(id);
-  if (!job) return undefined;
-  // Strip internal createdAt
-  const { createdAt, ...progress } = job;
-  return progress;
-}
-
-function computeDedupKey(tx: {
+/** Formatübergreifender Schlüssel: Konto + Datum + Betrag + Richtung. */
+export function computeDedupKey(tx: {
   iban: string | null;
   account_number: string;
   bu_date: string | null;
@@ -114,7 +53,70 @@ function computeDedupKey(tx: {
   return computeHash([normalizedAccount, tx.bu_date || '', String(amountCents), tx.direction]);
 }
 
-// In-memory account matching (same 4-step logic as findOrCreateAccount)
+/**
+ * Gleiche Buchungen innerhalb einer Datei (z. B. zwei Mal 4,50 € beim Bäcker am
+ * selben Tag) bekommen sonst denselben Hash und würden am Unique-Index
+ * scheitern. Ab dem zweiten Vorkommen wird die Laufnummer angehängt; der erste
+ * Hash bleibt unverändert, damit bestehende Daten weiter passen.
+ */
+export function disambiguateHashes(transactions: ParsedTransaction[]): void {
+  const seen = new Map<string, number>();
+  for (const tx of transactions) {
+    const n = (seen.get(tx.hash) || 0) + 1;
+    seen.set(tx.hash, n);
+    if (n > 1) tx.hash = `${tx.hash}#${n}`;
+  }
+}
+
+/**
+ * Bestimmt Duplikate als Multimenge: Kommt ein Schlüssel in der Datei n-mal
+ * und in der DB k-mal vor, sind genau min(n, k) Zeilen Duplikate. Zeilen, deren
+ * exakter Hash schon existiert, werden bevorzugt als Duplikat gewertet.
+ */
+export async function planDuplicates(transactions: ParsedTransaction[], userId: string): Promise<{ dedupKeys: string[]; isDuplicate: boolean[] }> {
+  const dedupKeys = transactions.map(tx => computeDedupKey(tx));
+  const unique = [...new Set(dedupKeys.filter(Boolean))];
+  const dbCount = new Map<string, number>();
+  const existingHashes = new Set<string>();
+
+  for (let i = 0; i < unique.length; i += 500) {
+    const batch = unique.slice(i, i + 500);
+    const rows = await prisma.transaction.findMany({
+      where: { dedup_key: { in: batch }, account: { userId } },
+      select: { dedup_key: true, hash: true },
+    });
+    for (const r of rows) {
+      if (r.dedup_key) dbCount.set(r.dedup_key, (dbCount.get(r.dedup_key) || 0) + 1);
+      if (r.hash) existingHashes.add(r.hash);
+    }
+  }
+
+  const isDuplicate = transactions.map(() => false);
+  const remaining = new Map(dbCount);
+  const take = (key: string) => {
+    const left = remaining.get(key) || 0;
+    if (left <= 0) return false;
+    remaining.set(key, left - 1);
+    return true;
+  };
+
+  // 1. Exakte Treffer (gleicher Hash) zuerst
+  transactions.forEach((tx, i) => {
+    if (existingHashes.has(tx.hash)) {
+      take(dedupKeys[i]);
+      isDuplicate[i] = true;
+    }
+  });
+  // 2. Übrige über die Anzahl je Schlüssel
+  transactions.forEach((_tx, i) => {
+    if (!isDuplicate[i] && take(dedupKeys[i])) isDuplicate[i] = true;
+  });
+
+  return { dedupKeys, isDuplicate };
+}
+
+// ── Konto-Zuordnung ──────────────────────────────────────────────────
+
 interface InMemoryAccount {
   id: number;
   iban: string | null;
@@ -130,7 +132,6 @@ async function resolveAccountInMemory(
   const hasIban = !!tx.iban;
   const hasAccNum = tx.account_number !== '' && tx.account_number !== 'unknown';
 
-  // 1. Exact match by IBAN
   if (hasIban) {
     const existing = accounts.find(a => a.iban === tx.iban);
     if (existing) {
@@ -142,7 +143,6 @@ async function resolveAccountInMemory(
     }
   }
 
-  // 2. Exact match by account_number
   if (hasAccNum) {
     const existing = accounts.find(a => a.account_number === tx.account_number);
     if (existing) {
@@ -154,7 +154,6 @@ async function resolveAccountInMemory(
     }
   }
 
-  // 3. Cross-match: account_number embedded in existing IBAN
   if (hasAccNum) {
     const match = accounts.find(a => a.iban && a.iban.includes(tx.account_number));
     if (match) {
@@ -166,7 +165,6 @@ async function resolveAccountInMemory(
     }
   }
 
-  // 4. Cross-match: existing account_number embedded in incoming IBAN
   if (hasIban) {
     const match = accounts.find(a => a.account_number && tx.iban!.includes(a.account_number));
     if (match) {
@@ -178,7 +176,6 @@ async function resolveAccountInMemory(
     }
   }
 
-  // 5. Auto-create
   const name = tx.bank_name === 'C24' ? 'C24 Smartkonto' : `${tx.bank_name} Girokonto`;
   const account = await prisma.bankAccount.create({
     data: {
@@ -187,137 +184,304 @@ async function resolveAccountInMemory(
       account_number: hasAccNum ? tx.account_number : null,
       bank: tx.bank_name,
       account_type: 'checking',
-      created_at: new Date().toISOString(),
+      created_at: now(),
       userId,
     },
   });
-  // Add to in-memory list for subsequent lookups
   accounts.push({ id: account.id, iban: account.iban, account_number: account.account_number, bank: account.bank });
   return account.id;
 }
 
-export function processImportInBackground(
-  importId: string,
-  transactions: ParsedTransaction[],
-  existingDedupKeys: Set<string>,
-  dedupKeys: string[],
-  dbRules: DbCategoryRule[],
-  userId: string,
-) {
-  // Fire-and-forget — do NOT await this
-  (async () => {
-    const job = importJobs.get(importId);
-    if (!job) return;
+// ── Job anlegen ──────────────────────────────────────────────────────
 
-    try {
-      // Pre-load all user bank accounts
-      const rawAccounts = await prisma.bankAccount.findMany({
-        where: { userId },
-        select: { id: true, iban: true, account_number: true, bank: true },
+export async function enqueueImport(userId: string, file: { buffer: Buffer; originalname: string; size: number }) {
+  const job = await prisma.importLog.create({
+    data: {
+      userId,
+      filename: file.originalname,
+      status: 'queued',
+      file_data: new Uint8Array(file.buffer),
+      file_size: file.size,
+      created_at: now(),
+      updated_at: now(),
+    },
+  });
+  kickWorker();
+  return job;
+}
+
+async function setJob(id: number, data: Prisma.ImportLogUpdateInput) {
+  await prisma.importLog.update({ where: { id }, data: { ...data, updated_at: now() } });
+}
+
+async function getSetting(key: string, userId: string) {
+  const s = await prisma.setting.findFirst({ where: { key, userId } });
+  return s?.value;
+}
+
+// ── Phase 1: Datei analysieren ───────────────────────────────────────
+
+async function parseJob(jobId: number) {
+  const job = await prisma.importLog.findUnique({ where: { id: jobId } });
+  if (!job || !job.userId || !job.file_data) return;
+  const userId = job.userId;
+  const filename = job.filename || 'import';
+  const buffer = Buffer.from(job.file_data);
+  const ext = filename.toLowerCase().split('.').pop() || '';
+
+  await setJob(jobId, { status: 'parsing', error: null });
+
+  try {
+    const aiAllowed = (await getSetting('ai_import_allowed', userId)) === 'true';
+    const templateId = job.template_id || undefined;
+
+    if (!templateId && ext !== 'pdf') {
+      const matching = await detectTemplates(buffer, filename);
+      if (matching.length > 1) {
+        await setJob(jobId, { status: 'conflict', matching_templates: JSON.stringify(matching) });
+        return;
+      }
+      if (ext === 'csv' && matching.length === 0 && !aiAllowed) {
+        await setJob(jobId, { status: 'ai_consent', consent_reason: 'csv' });
+        return;
+      }
+    }
+    if (ext === 'pdf' && !aiAllowed) {
+      await setJob(jobId, { status: 'ai_consent', consent_reason: 'pdf' });
+      return;
+    }
+
+    const { transactions, detectedBank, saldoWarning, accountInfo, generatedConfig } =
+      await parseFile(buffer, filename, templateId, userId);
+
+    if (transactions.length === 0) {
+      await setJob(jobId, { status: 'error', error: 'Keine Transaktionen in der Datei erkannt.' });
+      return;
+    }
+
+    disambiguateHashes(transactions);
+    const { isDuplicate } = await planDuplicates(transactions, userId);
+    const duplicates = isDuplicate.filter(Boolean).length;
+
+    const preview: StoredPreview = {
+      transactions: transactions.map((tx, i) => ({ ...tx, isDuplicate: isDuplicate[i] })),
+      accountInfo,
+      generatedConfig,
+    };
+
+    // Automatisch übernehmen, wenn gewünscht und nichts Auffälliges vorliegt
+    const autoApprove = (await getSetting('import_auto_approve', userId)) === 'true';
+    const needsLook = !!saldoWarning || !!generatedConfig || ext === 'pdf';
+
+    await setJob(jobId, {
+      status: autoApprove && !needsLook ? 'confirmed' : 'needs_review',
+      bank: detectedBank,
+      total: transactions.length,
+      duplicates,
+      saldo_warning: saldoWarning || null,
+      ai_generated: !!generatedConfig || ext === 'pdf',
+      preview_json: JSON.stringify(preview),
+      matching_templates: null,
+      consent_reason: null,
+    });
+  } catch (err: any) {
+    console.error(`[Import ${jobId}] Analyse fehlgeschlagen:`, err.message || err);
+    await setJob(jobId, { status: 'error', error: err.message || 'Unbekannter Fehler' });
+  }
+}
+
+// ── Phase 2: Transaktionen schreiben ─────────────────────────────────
+
+async function importJob(jobId: number) {
+  const job = await prisma.importLog.findUnique({ where: { id: jobId } });
+  if (!job || !job.userId || !job.preview_json) return;
+  const userId = job.userId;
+
+  await setJob(jobId, { status: 'importing' });
+
+  try {
+    const preview = JSON.parse(job.preview_json) as StoredPreview;
+    const transactions: ParsedTransaction[] = preview.transactions.map(({ isDuplicate: _d, ...tx }) => tx);
+    const override = job.bank_name_override?.trim();
+    if (override) for (const tx of transactions) tx.bank_name = override;
+
+    // Duplikate neu bestimmen: Seit der Vorschau kann ein anderer Import gelaufen
+    // sein. Bei einem fortgesetzten Import zählen die eigenen Zeilen als vorhanden.
+    const { dedupKeys, isDuplicate } = await planDuplicates(transactions, userId);
+    const dbRules = await prisma.categoryRule.findMany({ where: { userId } }) as unknown as DbCategoryRule[];
+
+    const rawAccounts = await prisma.bankAccount.findMany({
+      where: { userId },
+      select: { id: true, iban: true, account_number: true, bank: true },
+    });
+    const accounts: InMemoryAccount[] = rawAccounts.map(a => ({ ...a }));
+    const accountCache = new Map<string, number>();
+
+    const p = { processed: 0, total: transactions.length };
+    progress.set(jobId, p);
+    let duplicates = 0;
+
+    for (let idx = 0; idx < transactions.length; idx++) {
+      const tx = transactions[idx];
+      p.processed++;
+      if (isDuplicate[idx]) { duplicates++; continue; }
+
+      const accountKey = tx.iban || tx.account_number || '';
+      let accountId: number | null = null;
+      if (accountKey) {
+        accountId = accountCache.get(accountKey) ?? null;
+        if (accountId === null) {
+          accountId = await resolveAccountInMemory(tx, userId, accounts);
+          accountCache.set(accountKey, accountId);
+        }
+      }
+
+      const { category, matched } = categorizeWithRulesDetailed(tx.description || '', tx.counterparty || '', dbRules, {
+        counterparty_iban: tx.counterparty_iban,
+        creditor_id: tx.creditor_id,
       });
-      const accounts: InMemoryAccount[] = rawAccounts.map(a => ({ ...a }));
 
-      // Account resolution cache (accountKey → accountId)
-      const accountCache = new Map<string, number>();
-
-      // Build data for createMany in chunks
-      const CHUNK_SIZE = 100;
-      const toInsert: {
-        account_number: string; bu_date: string | null; value_date: string | null;
-        type: string; description: string; counterparty: string; counterparty_iban: string | null;
-        counterparty_bic: string | null; purpose: string | null; currency: string | null;
-        balance_after: number | null; creditor_id: string | null; mandate_reference: string | null;
-        original_category: string | null; amount: number; direction: string; category: string;
-        source_file: string; hash: string; dedup_key: string; account_id: number | null;
-      }[] = [];
-
-      // Phase 1: categorize + resolve accounts, building toInsert array
-      for (let idx = 0; idx < transactions.length; idx++) {
-        const tx = transactions[idx];
-        const dedupKey = dedupKeys[idx];
-
-        if (dedupKey && existingDedupKeys.has(dedupKey)) {
-          job.duplicates++;
-          job.processed++;
-          continue;
-        }
-
-        // Resolve account
-        const accountKey = tx.iban || tx.account_number || '';
-        let accountId: number | null = null;
-        if (accountKey) {
-          if (accountCache.has(accountKey)) {
-            accountId = accountCache.get(accountKey)!;
-          } else {
-            accountId = await resolveAccountInMemory(tx, userId, accounts);
-            accountCache.set(accountKey, accountId);
-          }
-        }
-
-        const category = categorizeWithRules(tx.description || '', tx.counterparty || '', dbRules);
-
-        toInsert.push({
-          account_number: tx.account_number,
-          bu_date: tx.bu_date,
-          value_date: tx.value_date,
-          type: tx.type,
-          description: tx.description,
-          counterparty: tx.counterparty,
-          counterparty_iban: tx.counterparty_iban,
-          counterparty_bic: tx.counterparty_bic,
-          purpose: tx.purpose,
-          currency: tx.currency,
-          balance_after: tx.balance_after,
-          creditor_id: tx.creditor_id,
-          mandate_reference: tx.mandate_reference,
-          original_category: tx.original_category,
-          amount: tx.amount,
-          direction: tx.direction,
-          category,
-          source_file: tx.source_file,
-          hash: tx.hash,
-          dedup_key: dedupKey,
-          account_id: accountId,
+      try {
+        await prisma.transaction.create({
+          data: {
+            account_number: tx.account_number,
+            bu_date: tx.bu_date,
+            value_date: tx.value_date,
+            type: tx.type,
+            description: tx.description,
+            counterparty: tx.counterparty,
+            counterparty_iban: tx.counterparty_iban,
+            counterparty_bic: tx.counterparty_bic,
+            purpose: tx.purpose,
+            currency: tx.currency,
+            balance_after: tx.balance_after,
+            creditor_id: tx.creditor_id,
+            mandate_reference: tx.mandate_reference,
+            original_category: tx.original_category,
+            amount: tx.amount,
+            direction: tx.direction,
+            category,
+            category_source: matched ? 'rule' : null,
+            source_file: tx.source_file,
+            hash: tx.hash,
+            dedup_key: dedupKeys[idx],
+            account_id: accountId,
+            import_id: jobId,
+          },
         });
-      }
-
-      // Phase 2: insert rows in chunks with event loop yields
-      for (let i = 0; i < toInsert.length; i += CHUNK_SIZE) {
-        const chunk = toInsert.slice(i, i + CHUNK_SIZE);
-        for (const row of chunk) {
-          try {
-            await prisma.transaction.create({ data: row });
-            job.imported++;
-          } catch (e: any) {
-            if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-              job.skipped++;
-            } else {
-              throw e;
-            }
-          }
+      } catch (e: any) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+          duplicates++;
+        } else {
+          throw e;
         }
-        job.processed += chunk.length;
-
-        // Yield event loop so other requests can be served
-        await new Promise<void>(r => setImmediate(r));
       }
 
-      // Create import log
-      await prisma.importLog.create({
-        data: {
-          filename: job.filename,
-          imported_at: new Date().toISOString(),
-          records_imported: job.imported,
-          records_skipped: job.skipped + job.duplicates,
-          userId,
-        },
-      });
+      if (idx % 100 === 99) await new Promise<void>(r => setImmediate(r));
+    }
 
-      job.status = 'done';
-    } catch (err: any) {
-      console.error('Background import error:', err);
-      job.status = 'error';
-      job.error = err.message || 'Unbekannter Fehler';
+    if (preview.generatedConfig) await saveGeneratedTemplate(preview.generatedConfig, override, userId);
+
+    const imported = await prisma.transaction.count({ where: { import_id: jobId } });
+    await setJob(jobId, {
+      status: 'done',
+      imported_at: now(),
+      records_imported: imported,
+      records_skipped: transactions.length - imported,
+      duplicates,
+      bank: override || job.bank,
+      // Rohdaten nach erfolgreichem Import verwerfen
+      file_data: null,
+      preview_json: null,
+    });
+
+    await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));
+  } catch (err: any) {
+    console.error(`[Import ${jobId}] Import fehlgeschlagen:`, err);
+    await setJob(jobId, { status: 'error', error: err.message || 'Unbekannter Fehler' });
+  } finally {
+    progress.delete(jobId);
+  }
+}
+
+/** KI-generierte CSV-Vorlage speichern, damit das Format künftig direkt erkannt wird. */
+async function saveGeneratedTemplate(generated: NonNullable<StoredPreview['generatedConfig']>, override: string | undefined, userId: string) {
+  const { config } = generated;
+  const templateBankName = override || generated.bankName;
+  try {
+    const headerToMatch = config.detection.headerStartsWith?.trim();
+    const existingTemplates = await prisma.bankTemplate.findMany({ where: { userId, is_builtin: false } });
+    const duplicate = headerToMatch && existingTemplates.find(t => {
+      const parsed = JSON.parse(t.config);
+      return parsed.detection?.headerStartsWith?.trim() === headerToMatch;
+    });
+    if (duplicate) return;
+    const templateId = `ai-${config.detection.headerStartsWith.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase().slice(0, 40)}-${Date.now()}`;
+    await prisma.bankTemplate.create({
+      data: {
+        id: templateId,
+        name: `${templateBankName} (KI-generiert)`,
+        config: JSON.stringify(config),
+        is_builtin: false,
+        is_ai_generated: true,
+        enabled: true,
+        created_at: now(),
+        updated_at: now(),
+        userId,
+      },
+    });
+    invalidateTemplateCache();
+  } catch {
+    // best effort
+  }
+}
+
+// ── Worker ───────────────────────────────────────────────────────────
+
+let running = false;
+let again = false;
+
+/** Arbeitet alle offenen Jobs nacheinander ab. Mehrfachaufrufe sind harmlos. */
+export function kickWorker(): Promise<void> {
+  if (running) { again = true; return Promise.resolve(); }
+  running = true;
+  return (async () => {
+    try {
+      do {
+        again = false;
+        for (;;) {
+          const next = await prisma.importLog.findFirst({
+            where: { status: { in: ['queued', 'confirmed'] } },
+            orderBy: { id: 'asc' },
+            select: { id: true, status: true },
+          });
+          if (!next) break;
+          if (next.status === 'queued') await parseJob(next.id);
+          else await importJob(next.id);
+        }
+      } while (again);
+    } catch (err) {
+      console.error('[Import-Worker] Fehler:', err);
+    } finally {
+      running = false;
     }
   })();
+}
+
+/** Beim Serverstart: unterbrochene Jobs wieder aufnehmen und regelmäßig nachsehen. */
+export async function startImportWorker() {
+  await prisma.importLog.updateMany({ where: { status: 'parsing' }, data: { status: 'queued' } });
+  await prisma.importLog.updateMany({ where: { status: 'importing' }, data: { status: 'confirmed' } });
+  kickWorker();
+  setInterval(() => { kickWorker(); }, 10_000).unref();
+}
+
+/** Für Tests: wartet, bis der Worker nichts mehr zu tun hat. */
+export async function drainWorker() {
+  for (let i = 0; i < 200; i++) {
+    await kickWorker();
+    const open = await prisma.importLog.count({ where: { status: { in: ['queued', 'parsing', 'confirmed', 'importing'] } } });
+    if (!open && !running) return;
+    await new Promise(r => setTimeout(r, 25));
+  }
 }

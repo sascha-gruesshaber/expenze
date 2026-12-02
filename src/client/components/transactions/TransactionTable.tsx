@@ -1,12 +1,44 @@
+import { ArrowDown, ArrowUp, ArrowLeftRight, Bot, Lock, StickyNote, Wand2 } from 'lucide-react';
 import { fmtDate, fmt } from '../../lib/format';
 import { CategoryTag } from './CategoryTag';
 import type { Transaction } from '../../api/hooks';
 
 interface TransactionTableProps {
   transactions: Transaction[];
+  /** Mit Auswahl-Checkboxen */
+  selected?: Set<number>;
+  onToggleSelect?: (id: number, shiftKey: boolean) => void;
+  onToggleAll?: () => void;
+  /** Sortierung (nur Anzeige + Klick) */
+  sort?: string;
+  order?: string;
+  onSort?: (key: string) => void;
+  onOpen?: (tx: Transaction) => void;
 }
 
-export function TransactionTable({ transactions }: TransactionTableProps) {
+/** Kleines Symbol, wer die Kategorie gesetzt hat. */
+export function SourceIcon({ tx }: { tx: Transaction }) {
+  if (tx.category_source === 'user' || tx.category_locked) return <span title="Von dir festgelegt"><Lock size={11} className="text-text-3" /></span>;
+  if (tx.category_source === 'ai') return <span title="Von der KI vorgeschlagen und übernommen"><Bot size={11} className="text-purple-400" /></span>;
+  if (tx.category_source === 'rule') return <span title="Durch eine Regel gesetzt"><Wand2 size={11} className="text-text-3" /></span>;
+  return null;
+}
+
+function SortHeader({ label, k, sort, order, onSort, align = 'left' }: { label: string; k: string; sort?: string; order?: string; onSort?: (k: string) => void; align?: 'left' | 'right' }) {
+  const active = sort === k;
+  return (
+    <th className={`text-${align} text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap`}>
+      {onSort ? (
+        <button onClick={() => onSort(k)} className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-text-2 ${active ? 'text-text-2' : ''}`}>
+          {label}
+          {active && (order === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+        </button>
+      ) : label}
+    </th>
+  );
+}
+
+export function TransactionTable({ transactions, selected, onToggleSelect, onToggleAll, sort, order, onSort, onOpen }: TransactionTableProps) {
   if (!transactions.length) {
     return (
       <div className="text-center py-16 text-text-3">
@@ -16,108 +48,95 @@ export function TransactionTable({ transactions }: TransactionTableProps) {
     );
   }
 
+  const selectable = !!selected && !!onToggleSelect;
+  const allSelected = selectable && transactions.every(t => selected!.has(t.id));
+  const isTransfer = (tx: Transaction) => !!Number(tx.is_transfer);
+
   return (
     <>
-      {/* Desktop table */}
       <table className="w-full border-collapse hidden md:table">
         <thead>
           <tr>
-            <th className="text-left text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap">
-              Datum
-            </th>
-            <th className="text-left text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap">
-              Typ
-            </th>
-            <th className="text-left text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap">
-              Gegenkonto / Beschreibung
-            </th>
-            <th className="text-left text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap">
-              Kategorie
-            </th>
-            <th className="text-right text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap">
-              Betrag
-            </th>
+            {selectable && (
+              <th className="w-10 px-4 py-3 border-b border-border">
+                <input type="checkbox" checked={allSelected} onChange={onToggleAll} className="accent-accent" aria-label="Alle auswählen" />
+              </th>
+            )}
+            <SortHeader label="Datum" k="date" sort={sort} order={order} onSort={onSort} />
+            <SortHeader label="Gegenkonto / Beschreibung" k="counterparty" sort={sort} order={order} onSort={onSort} />
+            <SortHeader label="Kategorie" k="category" sort={sort} order={order} onSort={onSort} />
+            <SortHeader label="Betrag" k="amount" sort={sort} order={order} onSort={onSort} align="right" />
           </tr>
         </thead>
         <tbody>
-          {transactions.map((tx) => (
-            <tr key={tx.id} className="hover:bg-surface-2/50 transition-colors">
-              <td className="px-4 py-3 border-b border-border/60 text-[13px] text-text-2 whitespace-nowrap">
-                {fmtDate(tx.bu_date)}
-              </td>
-              <td className="px-4 py-3 border-b border-border/60 text-[13px]">
-                <span
-                  className={`inline-block px-2.5 py-0.5 rounded-lg text-[11px] tracking-wide font-medium ${
-                    tx.direction === 'credit'
-                      ? 'bg-accent/8 text-accent'
-                      : 'bg-exp-red/8 text-exp-red'
-                  }`}
-                >
-                  {tx.type}
-                </span>
-              </td>
-              <td className="px-4 py-3 border-b border-border/60 text-[13px]">
-                <div className="font-medium text-text">{tx.counterparty || '\u2014'}</div>
-                {tx.counterparty_iban && (
-                  <div className="text-[11px] text-text-3 font-mono tracking-wide">{tx.counterparty_iban}</div>
-                )}
-                <div className="text-[12px] text-text-3 max-w-[400px] overflow-hidden text-ellipsis whitespace-nowrap">
-                  {tx.description || ''}
-                </div>
-              </td>
-              <td className="px-4 py-3 border-b border-border/60 text-[13px]">
-                <CategoryTag transaction={tx} />
-              </td>
-              <td
-                className={`px-4 py-3 border-b border-border/60 text-[13px] text-right whitespace-nowrap font-semibold ${
-                  tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'
-                }`}
+          {transactions.map((tx) => {
+            const isSel = selected?.has(tx.id);
+            return (
+              <tr
+                key={tx.id}
+                onClick={() => onOpen?.(tx)}
+                className={`transition-colors ${onOpen ? 'cursor-pointer' : ''} ${isSel ? 'bg-accent/5' : 'hover:bg-surface-2/50'} ${isTransfer(tx) ? 'opacity-70' : ''}`}
               >
-                {tx.direction === 'credit' ? '+' : '\u2212'} {fmt(tx.amount)}
-              </td>
-            </tr>
-          ))}
+                {selectable && (
+                  <td className="px-4 py-3 border-b border-border/60" onClick={(e) => { e.stopPropagation(); onToggleSelect!(tx.id, e.shiftKey); }}>
+                    <input type="checkbox" checked={!!isSel} readOnly className="accent-accent pointer-events-none" aria-label="Auswählen" />
+                  </td>
+                )}
+                <td className="px-4 py-3 border-b border-border/60 text-[13px] text-text-2 whitespace-nowrap align-top">
+                  {fmtDate(tx.bu_date)}
+                  {tx.account_name && <div className="text-[11px] text-text-3 truncate max-w-[120px]">{tx.account_name}</div>}
+                </td>
+                <td className="px-4 py-3 border-b border-border/60 text-[13px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-medium text-text">{tx.counterparty || '—'}</span>
+                    {isTransfer(tx) && <span title="Umbuchung zwischen eigenen Konten"><ArrowLeftRight size={12} className="text-exp-blue" /></span>}
+                    {tx.note && <span title={tx.note}><StickyNote size={12} className="text-exp-amber" /></span>}
+                  </div>
+                  <div className="text-[12px] text-text-3 max-w-[460px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    {tx.type && <span className="text-text-3/80">{tx.type} · </span>}
+                    {tx.description || tx.purpose || ''}
+                  </div>
+                </td>
+                <td className="px-4 py-3 border-b border-border/60 text-[13px]" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-1.5">
+                    <CategoryTag transaction={tx} />
+                    <SourceIcon tx={tx} />
+                  </div>
+                </td>
+                <td className={`px-4 py-3 border-b border-border/60 text-[13px] text-right whitespace-nowrap font-semibold tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+                  {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
 
-      {/* Mobile card list */}
+      {/* Mobil: Karten */}
       <div className="md:hidden divide-y divide-border/60">
         {transactions.map((tx) => (
-          <div key={tx.id} className="px-4 py-3">
-            {/* Row 1: Counterparty + Amount */}
+          <div key={tx.id} className={`px-4 py-3 ${selected?.has(tx.id) ? 'bg-accent/5' : ''}`} onClick={() => onOpen?.(tx)}>
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-text truncate">
-                  {tx.counterparty || '\u2014'}
-                </div>
+              <div className="min-w-0 flex-1 flex items-center gap-2">
+                {selectable && (
+                  <input
+                    type="checkbox" checked={!!selected!.has(tx.id)}
+                    onClick={(e) => { e.stopPropagation(); onToggleSelect!(tx.id, e.shiftKey); }} readOnly
+                    className="accent-accent" aria-label="Auswählen"
+                  />
+                )}
+                <div className="text-[13px] font-medium text-text truncate">{tx.counterparty || '—'}</div>
+                {isTransfer(tx) && <ArrowLeftRight size={12} className="text-exp-blue shrink-0" />}
               </div>
-              <span
-                className={`text-[14px] font-semibold whitespace-nowrap shrink-0 ${
-                  tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'
-                }`}
-              >
-                {tx.direction === 'credit' ? '+' : '\u2212'} {fmt(tx.amount)}
+              <span className={`text-[14px] font-semibold whitespace-nowrap shrink-0 tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+                {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
               </span>
             </div>
-            {/* Row 2: Description (if present) */}
-            {tx.description && (
-              <div className="text-[12px] text-text-3 truncate mt-0.5">
-                {tx.description}
-              </div>
-            )}
-            {/* Row 3: Date + Type + Category */}
-            <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+            {(tx.description || tx.purpose) && <div className="text-[12px] text-text-3 truncate mt-0.5">{tx.description || tx.purpose}</div>}
+            <div className="flex items-center gap-2 mt-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
               <span className="text-[11px] text-text-3">{fmtDate(tx.bu_date)}</span>
-              <span
-                className={`inline-block px-2 py-0.5 rounded-md text-[10px] tracking-wide font-medium ${
-                  tx.direction === 'credit'
-                    ? 'bg-accent/8 text-accent'
-                    : 'bg-exp-red/8 text-exp-red'
-                }`}
-              >
-                {tx.type}
-              </span>
               <CategoryTag transaction={tx} />
+              <SourceIcon tx={tx} />
             </div>
           </div>
         ))}

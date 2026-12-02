@@ -54,64 +54,113 @@ beforeEach(async () => {
   invalidateTemplateCache();
 });
 
-describe('POST /api/import', () => {
-  it('uploads a CSV file and creates import job', async () => {
-    const res = await api()
-      .post('/api/import')
-      .attach('files', Buffer.from(TEST_CSV), 'umsaetze.csv');
+async function waitFor(id: number, statuses: string[]) {
+  const { drainWorker } = await import('../importManager.js');
+  await drainWorker();
+  for (let i = 0; i < 50; i++) {
+    const res = await api().get(`/api/imports/${id}`);
+    if (statuses.includes(res.body.status)) return res.body;
+    await new Promise(r => setTimeout(r, 50));
+  }
+  throw new Error('Import-Status nicht erreicht');
+}
 
+async function upload(csv: string, name = 'umsaetze.csv') {
+  const res = await api().post('/api/imports').attach('files', Buffer.from(csv), name);
+  expect(res.status).toBe(200);
+  return res.body.jobs[0].id as number;
+}
+
+async function importAndConfirm(csv: string, name = 'umsaetze.csv') {
+  const id = await upload(csv, name);
+  const review = await waitFor(id, ['needs_review', 'error']);
+  expect(review.status).toBe('needs_review');
+  await api().post(`/api/imports/${id}/confirm`).send({});
+  return waitFor(id, ['done', 'error']);
+}
+
+describe('Import-Jobs', () => {
+  it('legt einen Job an und liefert eine Vorschau', async () => {
+    const id = await upload(TEST_CSV);
+    const job = await waitFor(id, ['needs_review']);
+    expect(job.total).toBe(1);
+    expect(job.preview.transactions).toHaveLength(1);
+    expect(job.preview.transactions[0].isDuplicate).toBe(false);
+
+    const list = await api().get('/api/imports');
+    expect(list.body.attention).toBe(1);
+  });
+
+  it('importiert nach Bestätigung und verknüpft die Buchungen mit dem Import', async () => {
+    const job = await importAndConfirm(TEST_CSV);
+    expect(job.status).toBe('done');
+    expect(job.records_imported).toBe(1);
+
+    const txRes = await api().get(`/api/imports/${job.id}/transactions`);
+    expect(txRes.body.transactions).toHaveLength(1);
+    expect(txRes.body.transactions[0].import_id).toBe(job.id);
+  });
+
+  it('übernimmt automatisch, wenn Auto-Import aktiv ist', async () => {
+    await api().put('/api/settings/import-auto-approve').send({ enabled: true });
+    const id = await upload(TEST_CSV);
+    const job = await waitFor(id, ['done', 'error']);
+    expect(job.status).toBe('done');
+  });
+
+  it('erkennt einen erneuten Import derselben Datei als Duplikat', async () => {
+    await importAndConfirm(TEST_CSV);
+    const id = await upload(TEST_CSV, 'nochmal.csv');
+    const job = await waitFor(id, ['needs_review']);
+    expect(job.duplicates).toBe(1);
+    expect(job.preview.transactions[0].isDuplicate).toBe(true);
+  });
+
+  it('behält gleiche Buchungen (gleicher Tag, gleicher Betrag) in einer Datei', async () => {
+    const row = TEST_CSV.split('\n')[1];
+    const csv = [TEST_CSV_HEADER, row, row].join('\n');
+    const job = await importAndConfirm(csv);
+    expect(job.records_imported).toBe(2);
+  });
+
+  it('verwirft bei Überschneidung nur so viele Zeilen, wie schon vorhanden sind', async () => {
+    const row = TEST_CSV.split('\n')[1];
+    await importAndConfirm([TEST_CSV_HEADER, row].join('\n'), 'teil1.csv');
+    // Zweite Datei enthält dieselbe Buchung zweimal: eine ist neu
+    const job = await importAndConfirm([TEST_CSV_HEADER, row, row].join('\n'), 'teil2.csv');
+    expect(job.records_imported).toBe(1);
+  });
+
+  it('kann einen Import verwerfen, solange er nicht importiert ist', async () => {
+    const id = await upload(TEST_CSV);
+    await waitFor(id, ['needs_review']);
+    const res = await api().delete(`/api/imports/${id}`);
     expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.results).toHaveLength(1);
-
-    const result = res.body.results[0];
-    expect(result.importId).toBeTruthy();
-    expect(result.total).toBeGreaterThanOrEqual(1);
-  });
-});
-
-describe('GET /api/import/:id/status', () => {
-  it('returns 404 for non-existent import', async () => {
-    const res = await api().get('/api/import/nonexistent-uuid/status');
-    expect(res.status).toBe(404);
-  });
-
-  it('tracks import progress until done', async () => {
-    const importRes = await api()
-      .post('/api/import')
-      .attach('files', Buffer.from(TEST_CSV), 'umsaetze.csv');
-
-    const result = importRes.body.results[0];
-    expect(result.importId).toBeTruthy();
-
-    // Poll until done (max 3 seconds)
-    let status: any;
-    for (let i = 0; i < 30; i++) {
-      const statusRes = await api().get(`/api/import/${result.importId}/status`);
-      expect(statusRes.status).toBe(200);
-      status = statusRes.body;
-      if (status.status === 'done' || status.status === 'error') break;
-      await new Promise(r => setTimeout(r, 100));
-    }
-
-    expect(status.status).toBe('done');
-    expect(status.imported).toBeGreaterThanOrEqual(1);
-
-    // Verify transactions were created
-    const txRes = await api().get('/api/transactions');
-    expect(txRes.body.length).toBeGreaterThanOrEqual(1);
+    const list = await api().get('/api/imports');
+    expect(list.body.jobs.find((j: any) => j.id === id)).toBeUndefined();
   });
 });
 
 describe('DELETE /api/imports/:id', () => {
-  it('deletes import and associated transactions', async () => {
+  it('löscht nur die Buchungen dieses Imports, auch bei gleichem Dateinamen', async () => {
+    const first = await importAndConfirm(TEST_CSV, 'Umsaetze.csv');
+    const other = TEST_CSV.replace('15.01.2025;15.01.2025', '15.02.2025;15.02.2025');
+    const second = await importAndConfirm(other, 'Umsaetze.csv');
+    expect(second.records_imported).toBe(1);
+
+    const res = await api().delete(`/api/imports/${first.id}`);
+    expect(res.body.deleted_transactions).toBe(1);
+    const txRes = await api().get('/api/transactions');
+    expect(txRes.body.length).toBe(1);
+  });
+
+  it('löscht Altbestand ohne import_id über den Dateinamen', async () => {
     const account = await seedAccount();
     const importLog = await seedImportLog({ filename: 'delete-test.csv', records_imported: 2 });
 
     await seedTransaction(account.id, { description: 'TX1', hash: 'h1', dedup_key: 'd1' });
     await seedTransaction(account.id, { description: 'TX2', hash: 'h2', dedup_key: 'd2' });
 
-    // Override source_file to match import filename
     const { prisma } = await import('../prisma.js');
     await prisma.transaction.updateMany({
       where: { account_id: account.id },
@@ -120,11 +169,8 @@ describe('DELETE /api/imports/:id', () => {
 
     const res = await api().delete(`/api/imports/${importLog.id}`);
     expect(res.status).toBe(200);
-    expect(res.body.success).toBe(true);
     expect(res.body.deleted_transactions).toBe(2);
-    expect(res.body.filename).toBe('delete-test.csv');
 
-    // Verify transactions are gone
     const txRes = await api().get('/api/transactions');
     expect(txRes.body.length).toBe(0);
   });

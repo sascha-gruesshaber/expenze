@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { apiFetch, apiPost, apiPatch, apiDelete } from './client';
 
 // ── OpenRouter API Key ───────────────────────────────────────────────
@@ -156,6 +156,69 @@ export interface Transaction {
   hash: string | null;
   account_id: number | null;
   bank_name: string | null;
+  account_name?: string | null;
+  purpose?: string | null;
+  creditor_id?: string | null;
+  mandate_reference?: string | null;
+  balance_after?: number | null;
+  note?: string | null;
+  category_source?: 'rule' | 'ai' | 'user' | 'import' | null;
+  category_locked?: boolean | number;
+  is_transfer?: boolean | number;
+  import_id?: number | null;
+}
+
+export interface TransactionPage {
+  items: Transaction[];
+  total: number;
+  income: number;
+  expenses: number;
+  next_offset: number | null;
+}
+
+export interface TransactionQuery {
+  year?: string; month?: string; account?: string; dateFrom?: string; dateTo?: string;
+  search?: string; direction?: string; category?: string; counterparty?: string;
+  min?: string; max?: string; source?: string; transfer?: string;
+  sort?: string; order?: string;
+}
+
+export function transactionQueryString(q: TransactionQuery): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v && k !== 'account') params.set(k, v);
+  }
+  if (q.account) accountParams(params, q.account);
+  return params.toString();
+}
+
+/** Seitenweise Transaktionen mit Summen über den gesamten Filter. */
+export function useTransactionPage(q: TransactionQuery) {
+  const qs = transactionQueryString(q);
+  return useInfiniteQuery<TransactionPage>({
+    queryKey: ['transactions', 'page', qs],
+    queryFn: ({ pageParam }) => apiFetch(`/transactions/page?${qs}&limit=100&offset=${pageParam}`),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next_offset ?? undefined,
+  });
+}
+
+export function useUpdateTransaction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...data }: { id: number; category?: string; note?: string | null; is_transfer?: boolean; category_locked?: boolean }) =>
+      apiPatch<Transaction>(`/transactions/${id}`, data),
+    onSuccess: () => invalidateTransactionData(qc),
+  });
+}
+
+export function useBulkUpdateTransactions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: { ids: number[]; category?: string; is_transfer?: boolean }) =>
+      apiPost<{ success: boolean; updated: number }>('/transactions/bulk', data),
+    onSuccess: () => invalidateTransactionData(qc),
+  });
 }
 
 export interface MonthlyData {
@@ -194,37 +257,32 @@ export interface ImportLogEntry {
   records_skipped: number;
 }
 
-export interface ImportResult {
+// ── Import-Jobs (serverseitig) ──────────────────────────────────────
+
+export type ImportJobStatus =
+  | 'queued' | 'parsing' | 'conflict' | 'ai_consent' | 'needs_review'
+  | 'confirmed' | 'importing' | 'done' | 'error' | 'discarded';
+
+export interface ImportJob {
+  id: number;
   filename: string;
-  imported?: number;
-  skipped?: number;
-  duplicates?: number;
-  total: number;
-  bank: string;
-  importId?: string;
-  conflict?: boolean;
-  matchingTemplates?: { id: string; name: string }[];
-  saldoWarning?: string;
+  status: ImportJobStatus;
+  bank: string | null;
+  total: number | null;
+  duplicates: number | null;
+  records_imported: number | null;
+  records_skipped: number | null;
+  imported_at: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  saldo_warning: string | null;
+  ai_generated: boolean;
+  error: string | null;
+  consent_reason: 'pdf' | 'csv' | null;
+  matching_templates: { id: string; name: string }[] | null;
+  file_size: number | null;
+  progress: { processed: number; total: number } | null;
 }
-
-export interface ImportProgressResponse {
-  id: string;
-  status: 'parsing' | 'processing' | 'done' | 'error';
-  filename: string;
-  total: number;
-  processed: number;
-  imported: number;
-  skipped: number;
-  duplicates: number;
-  error?: string;
-  bank: string;
-}
-
-export function fetchImportStatus(importId: string): Promise<ImportProgressResponse> {
-  return apiFetch<ImportProgressResponse>(`/import/${importId}/status`);
-}
-
-// ── PDF Import Preview ──────────────────────────────────────────────
 
 export interface PreviewTransaction {
   bu_date: string | null;
@@ -240,44 +298,99 @@ export interface PreviewTransaction {
   isDuplicate: boolean;
 }
 
-export interface ImportPreviewResponse {
-  previewId: string;
-  filename: string;
-  bank: string;
-  total: number;
-  newCount: number;
-  duplicateCount: number;
-  saldoWarning?: string;
-  transactions: PreviewTransaction[];
-  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
-  conflict?: boolean;
-  matchingTemplates?: { id: string; name: string }[];
-  aiGenerated?: boolean;
-  requiresAiConsent?: boolean;
-  reason?: 'pdf' | 'csv';
+export interface ImportJobDetail extends ImportJob {
+  has_file: boolean;
+  preview: {
+    accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
+    transactions: PreviewTransaction[];
+  } | null;
 }
 
-export interface ImportConfirmResponse {
-  success: boolean;
-  importId: string;
-  total: number;
-  bank: string;
-  filename: string;
+export interface ImportJobList {
+  jobs: ImportJob[];
+  attention: number;
+  active: number;
 }
 
-export function uploadForPreview(file: File, templateId?: string): Promise<ImportPreviewResponse> {
-  const fd = new FormData();
-  fd.append('file', file);
-  if (templateId) fd.append('templateId', templateId);
-  return apiPost<ImportPreviewResponse>('/import/preview', fd);
+/** Alle Importe; pollt, solange etwas läuft. */
+export function useImportJobs() {
+  const qc = useQueryClient();
+  return useQuery<ImportJobList>({
+    queryKey: ['imports'],
+    queryFn: async () => {
+      const prev = qc.getQueryData<ImportJobList>(['imports']);
+      const data = await apiFetch<ImportJobList>('/imports');
+      // Ein Import wurde fertig: abhängige Daten neu laden
+      const finished = data.jobs.some(j => j.status === 'done' && prev?.jobs.find(p => p.id === j.id && p.status !== 'done'));
+      if (finished) invalidateTransactionData(qc);
+      return data;
+    },
+    refetchInterval: (q) => (q.state.data && q.state.data.active > 0 ? 1000 : 15000),
+  });
 }
 
-export function confirmImport(previewId: string, bankName?: string): Promise<ImportConfirmResponse> {
-  return apiPost<ImportConfirmResponse>('/import/confirm', { previewId, bankName });
+export function useImportJob(id: number | null) {
+  return useQuery<ImportJobDetail>({
+    queryKey: ['imports', id],
+    queryFn: () => apiFetch(`/imports/${id}`),
+    enabled: id !== null,
+  });
 }
 
-export function discardPreview(previewId: string): Promise<void> {
-  return apiFetch('/import/preview/' + previewId, { method: 'DELETE' });
+export function invalidateTransactionData(qc: ReturnType<typeof useQueryClient>) {
+  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'categoryOverview', 'insights', 'suggestions']) {
+    qc.invalidateQueries({ queryKey: [key] });
+  }
+}
+
+export function useImportActions() {
+  const qc = useQueryClient();
+  const refresh = () => qc.invalidateQueries({ queryKey: ['imports'] });
+  const opts = { onSuccess: refresh };
+  return {
+    upload: useMutation({
+      mutationFn: (files: File[]) => {
+        const fd = new FormData();
+        files.forEach(f => fd.append('files', f));
+        return apiPost<{ jobs: { id: number }[] }>('/imports', fd);
+      },
+      ...opts,
+    }),
+    confirm: useMutation({
+      mutationFn: ({ id, bankName }: { id: number; bankName?: string }) => apiPost(`/imports/${id}/confirm`, { bankName }),
+      ...opts,
+    }),
+    chooseTemplate: useMutation({
+      mutationFn: ({ id, templateId }: { id: number; templateId: string }) => apiPost(`/imports/${id}/template`, { templateId }),
+      ...opts,
+    }),
+    consent: useMutation({
+      mutationFn: (id: number) => apiPost(`/imports/${id}/consent`, {}),
+      onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ['aiImportSetting'] }); },
+    }),
+    retry: useMutation({ mutationFn: (id: number) => apiPost(`/imports/${id}/retry`, {}), ...opts }),
+    remove: useMutation({
+      mutationFn: (id: number) => apiDelete<{ success: boolean; deleted_transactions: number }>(`/imports/${id}`),
+      onSuccess: () => { refresh(); invalidateTransactionData(qc); },
+    }),
+  };
+}
+
+export function useImportAutoApprove() {
+  return useQuery<{ enabled: boolean }>({
+    queryKey: ['importAutoApprove'],
+    queryFn: () => apiFetch('/settings/import-auto-approve'),
+  });
+}
+
+export function useSetImportAutoApprove() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => apiFetch<{ enabled: boolean }>('/settings/import-auto-approve', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+    }),
+    onSuccess: (data) => qc.setQueryData(['importAutoApprove'], data),
+  });
 }
 
 export interface ImportTransaction {
@@ -300,7 +413,7 @@ export interface ImportTransaction {
 }
 
 export interface ImportDetailResponse {
-  import: ImportLogEntry;
+  import: ImportJob;
   transactions: ImportTransaction[];
 }
 
@@ -477,22 +590,6 @@ export function useAccounts() {
 }
 
 // Mutations
-export function useDeleteImport() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (id: number) =>
-      apiDelete<{ success: boolean; deleted_transactions: number; filename: string }>(`/imports/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['summary'] });
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['monthly'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      qc.invalidateQueries({ queryKey: ['categoryList'] });
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-    },
-  });
-}
-
 export function useUpdateCategory() {
   const qc = useQueryClient();
   return useMutation({

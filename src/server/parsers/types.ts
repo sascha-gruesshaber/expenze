@@ -128,28 +128,51 @@ export interface DbCategoryRule {
   priority: number;
 }
 
-export function categorizeWithRules(description: string, counterparty: string, dbRules: DbCategoryRule[]): string {
-  const sorted = [...dbRules].sort((a, b) => a.priority - b.priority);
-  for (const rule of sorted) {
-    const textToMatch =
-      rule.match_field === 'counterparty' ? counterparty :
-      rule.match_field === 'both' ? `${description} ${counterparty}` :
-      description;
+export interface RuleMatchContext {
+  description: string;
+  counterparty: string;
+  counterparty_iban?: string | null;
+  creditor_id?: string | null;
+}
 
-    if (rule.match_type === 'keyword') {
-      if (textToMatch.toLowerCase().includes(rule.pattern.toLowerCase())) {
-        return rule.category;
-      }
-    } else {
-      try {
-        const regex = new RegExp(rule.pattern, 'i');
-        if (regex.test(textToMatch)) return rule.category;
-      } catch {
-        // invalid regex, skip
-      }
-    }
+/** Prüft eine einzelne Regel gegen eine Buchung. */
+export function ruleMatches(rule: Pick<DbCategoryRule, 'pattern' | 'match_field' | 'match_type'>, ctx: RuleMatchContext): boolean {
+  const norm = (s: string | null | undefined) => (s || '').replace(/\s/g, '').toUpperCase();
+  // Eindeutige Kennungen: exakter Vergleich ohne Leerzeichen
+  if (rule.match_field === 'counterparty_iban') return !!ctx.counterparty_iban && norm(ctx.counterparty_iban) === norm(rule.pattern);
+  if (rule.match_field === 'creditor_id') return !!ctx.creditor_id && norm(ctx.creditor_id) === norm(rule.pattern);
+
+  const textToMatch =
+    rule.match_field === 'counterparty' ? ctx.counterparty :
+    rule.match_field === 'both' ? `${ctx.description} ${ctx.counterparty}` :
+    ctx.description;
+
+  if (rule.match_type === 'keyword') {
+    return textToMatch.toLowerCase().includes(rule.pattern.toLowerCase());
   }
-  return 'Sonstiges';
+  try {
+    return new RegExp(rule.pattern, 'i').test(textToMatch);
+  } catch {
+    return false; // ungültige Regex überspringen
+  }
+}
+
+export function categorizeWithRulesDetailed(
+  description: string,
+  counterparty: string,
+  dbRules: DbCategoryRule[],
+  extra: { counterparty_iban?: string | null; creditor_id?: string | null } = {},
+): { category: string; matched: boolean; ruleId?: number } {
+  const sorted = [...dbRules].sort((a, b) => a.priority - b.priority);
+  const ctx = { description, counterparty, ...extra };
+  for (const rule of sorted) {
+    if (ruleMatches(rule, ctx)) return { category: rule.category, matched: true, ruleId: rule.id };
+  }
+  return { category: 'Sonstiges', matched: false };
+}
+
+export function categorizeWithRules(description: string, counterparty: string, dbRules: DbCategoryRule[]): string {
+  return categorizeWithRulesDetailed(description, counterparty, dbRules).category;
 }
 
 export function extractCounterpartyIban(text: string): string | null {

@@ -58,6 +58,9 @@ export async function cleanDatabase() {
   await prisma.category.deleteMany();
   await prisma.bankTemplate.deleteMany({ where: { is_builtin: false } });
   await prisma.setting.deleteMany();
+  await prisma.categorySuggestion.deleteMany();
+  await prisma.budget.deleteMany();
+  await prisma.chatThread.deleteMany();
 }
 
 // ── Seed helpers ───────────────────────────────────────────────────

@@ -1,8 +1,5 @@
 import { Router, Request, Response } from 'express';
-import multer from 'multer';
 import { prisma } from './prisma.js';
-import { parseFile, detectTemplates } from './parser.js';
-import { Prisma } from '../generated/prisma/client.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
@@ -10,46 +7,21 @@ import { suggestCategoryPattern, categorizeGroups, PRESET_MODELS, FREE_MODEL, ha
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
-import { createJob, getJob, processImportInBackground, createPreview, getPreview, deletePreview } from './importManager.js';
+import { computeDedupKey } from './importManager.js';
+import { importRouter } from './importRoutes.js';
+import { transactionRouter } from './transactionRoutes.js';
+import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
 
 const router = Router();
 
 // All API routes require authentication
 router.use(requireAuth);
 router.use(chatRouter);
+router.use(importRouter);
+router.use(transactionRouter);
 
 function getUserId(req: Request): string {
   return (req as any).userId;
-}
-
-// Convert BigInt values from Prisma $queryRaw to plain numbers
-function serialize<T>(data: T): T {
-  if (data === null || data === undefined) return data;
-  if (typeof data === 'bigint') return Number(data) as unknown as T;
-  if (Array.isArray(data)) return data.map(serialize) as unknown as T;
-  if (typeof data === 'object') {
-    const result: any = {};
-    for (const [key, value] of Object.entries(data)) {
-      result[key] = serialize(value);
-    }
-    return result;
-  }
-  return data;
-}
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
-
-// ── Cross-format deduplication ─────────────────────────────────────
-function computeDedupKey(tx: {
-  iban: string | null;
-  account_number: string;
-  bu_date: string | null;
-  amount: number;
-  direction: string;
-}): string {
-  const rawAccount = (tx.iban || tx.account_number || '').replace(/\s/g, '');
-  const normalizedAccount = rawAccount.slice(-10).replace(/^0+/, '');
-  const amountCents = Math.round(tx.amount * 100);
-  return computeHash([normalizedAccount, tx.bu_date || '', String(amountCents), tx.direction]);
 }
 
 // Backfill dedup_key for transactions imported before the column existed.
@@ -73,508 +45,6 @@ async function backfillDedupKeys(): Promise<void> {
   console.log(`  Backfill complete.`);
 }
 backfillDedupKeys().catch(e => console.error('Dedup backfill error:', e));
-
-// Auto-create category in table if it doesn't exist (user-scoped)
-async function ensureCategoryExists(name: string, userId: string) {
-  const existing = await prisma.category.findFirst({ where: { name, userId } });
-  if (!existing) {
-    await prisma.category.create({
-      data: { name, is_default: false, userId, created_at: new Date().toISOString() },
-    });
-  }
-}
-
-// Helper: upsert a setting for a user
-async function upsertSetting(key: string, value: string, userId: string) {
-  const existing = await prisma.setting.findFirst({ where: { key, userId } });
-  if (existing) {
-    return prisma.setting.update({ where: { id: existing.id }, data: { value } });
-  }
-  return prisma.setting.create({ data: { key, value, userId } });
-}
-
-// Find or create bank account from parsed transaction data (user-scoped)
-async function findOrCreateAccount(tx: { iban: string | null; account_number: string; bank_name: string }, userId: string): Promise<number> {
-  const hasIban = !!tx.iban;
-  const hasAccNum = tx.account_number !== '' && tx.account_number !== 'unknown';
-
-  // 1. Exact match by IBAN
-  if (hasIban) {
-    const existing = await prisma.bankAccount.findFirst({ where: { iban: tx.iban!, userId } });
-    if (existing) {
-      if (!existing.account_number && hasAccNum) {
-        await prisma.bankAccount.update({ where: { id: existing.id }, data: { account_number: tx.account_number } });
-      }
-      return existing.id;
-    }
-  }
-
-  // 2. Exact match by account_number
-  if (hasAccNum) {
-    const existing = await prisma.bankAccount.findFirst({ where: { account_number: tx.account_number, userId } });
-    if (existing) {
-      if (!existing.iban && hasIban) {
-        await prisma.bankAccount.update({ where: { id: existing.id }, data: { iban: tx.iban } });
-      }
-      return existing.id;
-    }
-  }
-
-  // 3. Cross-match: account_number embedded in an existing account's IBAN
-  if (hasAccNum) {
-    const withIban = await prisma.bankAccount.findMany({ where: { iban: { not: null }, userId } });
-    const match = withIban.find(a => a.iban!.includes(tx.account_number));
-    if (match) {
-      if (!match.account_number) {
-        await prisma.bankAccount.update({ where: { id: match.id }, data: { account_number: tx.account_number } });
-      }
-      return match.id;
-    }
-  }
-
-  // 4. Cross-match: existing account_number embedded in the incoming IBAN
-  if (hasIban) {
-    const withAccNum = await prisma.bankAccount.findMany({ where: { account_number: { not: null }, userId } });
-    const match = withAccNum.find(a => tx.iban!.includes(a.account_number!));
-    if (match) {
-      if (!match.iban) {
-        await prisma.bankAccount.update({ where: { id: match.id }, data: { iban: tx.iban } });
-      }
-      return match.id;
-    }
-  }
-
-  // 5. Auto-create
-  const name = tx.bank_name === 'C24' ? 'C24 Smartkonto' : `${tx.bank_name} Girokonto`;
-  const account = await prisma.bankAccount.create({
-    data: {
-      name,
-      iban: tx.iban || null,
-      account_number: hasAccNum ? tx.account_number : null,
-      bank: tx.bank_name,
-      account_type: 'checking',
-      created_at: new Date().toISOString(),
-      userId,
-    },
-  });
-  return account.id;
-}
-
-// Import — non-blocking with progress tracking
-// PDF files should use /import/preview first, then /import/confirm
-router.post('/import', upload.array('files'), async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const files = req.files as Express.Multer.File[];
-    const templateId = req.body?.templateId as string | undefined;
-    const results = [];
-
-    // Fetch DB rules for this user
-    const dbRules = await prisma.categoryRule.findMany({ where: { userId } }) as unknown as DbCategoryRule[];
-
-    for (const file of files) {
-      const ext = file.originalname.toLowerCase().split('.').pop() || '';
-
-      // PDF files must go through preview flow
-      if (ext === 'pdf') {
-        results.push({ filename: file.originalname, error: 'PDF-Dateien müssen über die Vorschau importiert werden.' });
-        continue;
-      }
-
-      // If no explicit templateId, check for conflicts
-      if (!templateId) {
-        const matchingTemplates = await detectTemplates(file.buffer, file.originalname);
-        if (matchingTemplates.length > 1) {
-          results.push({ filename: file.originalname, conflict: true, matchingTemplates });
-          continue;
-        }
-      }
-
-      const { transactions, detectedBank } = await parseFile(file.buffer, file.originalname, templateId, userId);
-
-      // Pre-compute dedup keys and batch-check for existing duplicates (user-scoped)
-      const dedupKeys = transactions.map(tx => computeDedupKey(tx));
-      const uniqueDedupKeys = [...new Set(dedupKeys.filter(Boolean))];
-      const existingDedupKeys = new Set<string>();
-      for (let i = 0; i < uniqueDedupKeys.length; i += 500) {
-        const batch = uniqueDedupKeys.slice(i, i + 500);
-        const rows = await prisma.transaction.findMany({
-          where: {
-            dedup_key: { in: batch },
-            account: { userId },
-          },
-          select: { dedup_key: true },
-        });
-        for (const r of rows) {
-          if (r.dedup_key) existingDedupKeys.add(r.dedup_key);
-        }
-      }
-
-      // Create background job and respond immediately
-      const importId = createJob(file.originalname, transactions.length, detectedBank);
-      processImportInBackground(importId, transactions, existingDedupKeys, dedupKeys, dbRules, userId);
-
-      results.push({ filename: file.originalname, importId, total: transactions.length, bank: detectedBank });
-    }
-
-    res.json({ success: true, results });
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// PDF preview — parse and return transactions for review before committing
-router.post('/import/preview', upload.single('file'), async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const file = req.file as Express.Multer.File;
-    if (!file) {
-      res.status(400).json({ error: 'Keine Datei hochgeladen' });
-      return;
-    }
-
-    const templateId = (req.body?.templateId as string) || undefined;
-    const ext = file.originalname.toLowerCase().split('.').pop() || '';
-
-    // If no explicit templateId, check for template conflicts (same logic as POST /import)
-    if (!templateId) {
-      if (ext !== 'pdf') {
-        const matchingTemplates = await detectTemplates(file.buffer, file.originalname);
-        if (matchingTemplates.length > 1) {
-          res.json({ conflict: true, matchingTemplates });
-          return;
-        }
-        // If no templates match a CSV, AI will be needed as fallback
-        if (ext === 'csv' && matchingTemplates.length === 0) {
-          const aiSetting = await prisma.setting.findFirst({ where: { key: 'ai_import_allowed', userId } });
-          if (aiSetting?.value !== 'true') {
-            res.json({ requiresAiConsent: true, reason: 'csv' });
-            return;
-          }
-        }
-      }
-    }
-
-    // PDFs always need AI
-    if (ext === 'pdf') {
-      const aiSetting = await prisma.setting.findFirst({ where: { key: 'ai_import_allowed', userId } });
-      if (aiSetting?.value !== 'true') {
-        res.json({ requiresAiConsent: true, reason: 'pdf' });
-        return;
-      }
-    }
-
-    const { transactions, detectedBank, saldoWarning, accountInfo, generatedConfig } = await parseFile(file.buffer, file.originalname, templateId, userId);
-
-    if (transactions.length === 0) {
-      res.status(400).json({ error: 'Keine Transaktionen in der Datei erkannt.' });
-      return;
-    }
-
-    // Compute dedup info for preview
-    const dedupKeys = transactions.map(tx => computeDedupKey(tx));
-    const uniqueDedupKeys = [...new Set(dedupKeys.filter(Boolean))];
-    const existingDedupKeys = new Set<string>();
-    for (let i = 0; i < uniqueDedupKeys.length; i += 500) {
-      const batch = uniqueDedupKeys.slice(i, i + 500);
-      const rows = await prisma.transaction.findMany({
-        where: {
-          dedup_key: { in: batch },
-          account: { userId },
-        },
-        select: { dedup_key: true },
-      });
-      for (const r of rows) {
-        if (r.dedup_key) existingDedupKeys.add(r.dedup_key);
-      }
-    }
-
-    const duplicateCount = dedupKeys.filter(k => k && existingDedupKeys.has(k)).length;
-    const newCount = transactions.length - duplicateCount;
-
-    // Cache the preview for later confirmation
-    const isPdf = file.originalname.toLowerCase().endsWith('.pdf');
-    const previewId = createPreview(file.originalname, transactions, detectedBank, saldoWarning, undefined, undefined, isPdf ? file.buffer : undefined, generatedConfig);
-
-    // Build simplified transaction list for client display
-    const previewTransactions = transactions.map((tx, i) => ({
-      bu_date: tx.bu_date,
-      counterparty: tx.counterparty,
-      description: tx.description,
-      amount: tx.amount,
-      direction: tx.direction,
-      type: tx.type,
-      purpose: tx.purpose,
-      currency: tx.currency,
-      balance_after: tx.balance_after,
-      counterparty_iban: tx.counterparty_iban,
-      isDuplicate: !!(dedupKeys[i] && existingDedupKeys.has(dedupKeys[i])),
-    }));
-
-    res.json({
-      previewId,
-      filename: file.originalname,
-      bank: detectedBank,
-      total: transactions.length,
-      newCount,
-      duplicateCount,
-      saldoWarning,
-      transactions: previewTransactions,
-      accountInfo,
-      aiGenerated: !!generatedConfig,
-    });
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Confirm a previewed import
-router.post('/import/confirm', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { previewId, bankName: overrideBankName } = req.body;
-    if (!previewId) {
-      res.status(400).json({ error: 'Keine Vorschau-ID angegeben' });
-      return;
-    }
-
-    const preview = getPreview(previewId);
-    if (!preview) {
-      res.status(404).json({ error: 'Vorschau abgelaufen oder nicht gefunden. Bitte erneut hochladen.' });
-      return;
-    }
-
-    // Apply bank name override if provided (user edited it in the preview)
-    const effectiveBankName = overrideBankName?.trim() || preview.bank;
-    if (overrideBankName?.trim()) {
-      // Update bank_name on all transactions so the correct account is created/matched
-      for (const tx of preview.transactions) {
-        tx.bank_name = overrideBankName.trim();
-      }
-      preview.bank = overrideBankName.trim();
-    }
-
-    // Run the normal import pipeline
-    const dbRules = await prisma.categoryRule.findMany({ where: { userId } }) as unknown as DbCategoryRule[];
-
-    const dedupKeys = preview.transactions.map(tx => computeDedupKey(tx));
-    const uniqueDedupKeys = [...new Set(dedupKeys.filter(Boolean))];
-    const existingDedupKeys = new Set<string>();
-    for (let i = 0; i < uniqueDedupKeys.length; i += 500) {
-      const batch = uniqueDedupKeys.slice(i, i + 500);
-      const rows = await prisma.transaction.findMany({
-        where: {
-          dedup_key: { in: batch },
-          account: { userId },
-        },
-        select: { dedup_key: true },
-      });
-      for (const r of rows) {
-        if (r.dedup_key) existingDedupKeys.add(r.dedup_key);
-      }
-    }
-
-    const importId = createJob(preview.filename, preview.transactions.length, preview.bank);
-    processImportInBackground(importId, preview.transactions, existingDedupKeys, dedupKeys, dbRules, userId);
-
-    // Auto-save AI-generated template so future uploads of same format are recognized
-    if (preview.generatedConfig) {
-      const { config } = preview.generatedConfig;
-      const templateBankName = overrideBankName?.trim() || preview.generatedConfig.bankName;
-      try {
-        // Check for existing template with same full header (dedup)
-        const headerToMatch = config.detection.headerStartsWith?.trim();
-        const existingTemplates = await prisma.bankTemplate.findMany({ where: { userId, is_builtin: false } });
-        const duplicate = headerToMatch && existingTemplates.find(t => {
-          const parsed = JSON.parse(t.config);
-          return parsed.detection?.headerStartsWith?.trim() === headerToMatch;
-        });
-
-        if (!duplicate) {
-          const templateId = `ai-${config.detection.headerStartsWith.replace(/[^a-zA-Z0-9]/g, '-').toLowerCase().slice(0, 40)}-${Date.now()}`;
-          await prisma.bankTemplate.create({
-            data: {
-              id: templateId,
-              name: `${templateBankName} (KI-generiert)`,
-              config: JSON.stringify(config),
-              is_builtin: false,
-              is_ai_generated: true,
-              enabled: true,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-              userId,
-            },
-          });
-          invalidateTemplateCache();
-        }
-      } catch {
-        // Template save is best-effort — don't fail the import
-      }
-    }
-
-    // Clean up preview cache
-    deletePreview(previewId);
-
-    res.json({
-      success: true,
-      importId,
-      total: preview.transactions.length,
-      bank: preview.bank,
-      filename: preview.filename,
-    });
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Discard a preview
-router.delete('/import/preview/:id', (req: Request, res: Response) => {
-  const id = req.params.id as string;
-  deletePreview(id);
-  res.json({ success: true });
-});
-
-// Serve the original PDF from a preview (for the side-by-side viewer)
-router.get('/import/preview/:id/pdf', (req: Request, res: Response) => {
-  const id = req.params.id as string;
-  const preview = getPreview(id);
-  if (!preview?.pdfBuffer) {
-    res.status(404).json({ error: 'PDF nicht gefunden' });
-    return;
-  }
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${preview.filename}"`);
-  res.send(preview.pdfBuffer);
-});
-
-// Import progress polling
-router.get('/import/:id/status', (req: Request, res: Response) => {
-  const id = req.params.id as string;
-  const job = getJob(id);
-  if (!job) {
-    res.status(404).json({ error: 'Import not found' });
-    return;
-  }
-  res.json(job);
-});
-
-// Import detail — transactions belonging to a specific import
-router.get('/imports/:id/transactions', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const importId = parseInt(req.params.id as string);
-    if (isNaN(importId)) {
-      res.status(400).json({ error: 'Ungültige Import-ID' });
-      return;
-    }
-
-    // Get the import log entry
-    const importEntry = await prisma.importLog.findFirst({
-      where: { id: importId, userId },
-    });
-    if (!importEntry) {
-      res.status(404).json({ error: 'Import nicht gefunden' });
-      return;
-    }
-
-    // Find transactions matching this import's filename (user-scoped)
-    const sql = `
-      SELECT t.*, a.bank as bank_name, a.name as account_name
-      FROM transactions t
-      INNER JOIN bank_accounts a ON t.account_id = a.id AND a.userId = ?
-      WHERE t.source_file = ?
-      ORDER BY t.bu_date DESC
-    `;
-    const transactions = await prisma.$queryRawUnsafe(sql, userId, importEntry.filename);
-
-    res.json({
-      import: importEntry,
-      transactions: serialize(transactions),
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Delete an import and its associated transactions
-router.delete('/imports/:id', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const id = parseInt(req.params.id as string);
-
-    const importEntry = await prisma.importLog.findFirst({
-      where: { id, userId },
-    });
-    if (!importEntry) {
-      res.status(404).json({ error: 'Import nicht gefunden' });
-      return;
-    }
-
-    // Delete transactions matching this import's filename (user-scoped)
-    const deleted = await prisma.transaction.deleteMany({
-      where: {
-        source_file: importEntry.filename,
-        account: { userId },
-      },
-    });
-
-    // Delete the import log entry
-    await prisma.importLog.delete({ where: { id } });
-
-    res.json({
-      success: true,
-      deleted_transactions: deleted.count,
-      filename: importEntry.filename,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Helper: exclude transfer categories (Umbuchungen) from analysis queries
-function excludeTransfersSql(params: any[], userId: string): string {
-  params.push(userId);
-  return ` AND COALESCE(t.category, '') NOT IN (SELECT name FROM categories WHERE category_type = 'transfer' AND userId = ?)`;
-}
-
-// Helper: build account filter SQL clause (user-scoped)
-// Requires the main query to use INNER JOIN bank_accounts a ON t.account_id = a.id
-// Resolve group_id to array of account IDs belonging to that group (user-scoped)
-async function resolveAccountIds(query: Record<string, string>, userId: string): Promise<string | undefined> {
-  const { group_id } = query;
-  if (!group_id) return undefined;
-  const accounts = await prisma.bankAccount.findMany({
-    where: { group_id: parseInt(group_id), userId },
-    select: { id: true },
-  });
-  if (accounts.length === 0) return undefined;
-  return accounts.map(a => a.id).join(',');
-}
-
-function accountFilterSql(params: any[], query: Record<string, string | undefined>, userId: string): string {
-  let sql = ' AND a.userId = ?';
-  params.push(userId);
-
-  const { account_id, account_ids, include_savings } = query;
-  if (account_ids) {
-    // Multiple account IDs (from group resolution) — use IN clause
-    const ids = account_ids.split(',').map(id => parseInt(id));
-    sql += ` AND t.account_id IN (${ids.map(() => '?').join(',')})`;
-    params.push(...ids);
-  } else if (account_id) {
-    sql += ' AND t.account_id = ?';
-    params.push(parseInt(account_id));
-  } else {
-    sql += ' AND a.is_active = 1';
-    if (include_savings !== 'true') {
-      sql += " AND a.account_type != 'savings'";
-    }
-  }
-  return sql;
-}
 
 // Get transactions with optional filters
 router.get('/transactions', async (req: Request, res: Response) => {
@@ -708,7 +178,7 @@ router.patch('/transactions/:id/category', async (req: Request, res: Response) =
     // Verify ownership
     const tx = await prisma.transaction.findFirst({ where: { id: txId, account: { userId } } });
     if (!tx) return res.status(404).json({ error: 'Transaktion nicht gefunden' });
-    await prisma.transaction.update({ where: { id: txId }, data: { category } });
+    await prisma.transaction.update({ where: { id: txId }, data: { category, category_source: 'user', category_locked: true } });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1260,18 +730,18 @@ router.post('/transactions/recategorize', async (req: Request, res: Response) =>
     let updated = 0;
 
     if (mode === 'single') {
-      await prisma.transaction.update({ where: { id: transaction_id }, data: { category } });
+      await prisma.transaction.update({ where: { id: transaction_id }, data: { category, category_source: 'user', category_locked: true } });
       updated = 1;
     } else if (mode === 'counterparty') {
       const result = await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ? WHERE counterparty = ? ${userAccountFilter}`,
+        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? ${userAccountFilter}`,
         category, tx.counterparty || '', userId
       );
       updated = result;
     } else if (mode === 'pattern') {
       const amt = Math.abs(tx.amount || 0);
       const result = await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ? WHERE counterparty = ? AND amount BETWEEN ? AND ? ${userAccountFilter}`,
+        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND amount BETWEEN ? AND ? ${userAccountFilter}`,
         category, tx.counterparty || '', amt * 0.8, amt * 1.2, userId
       );
       updated = result;

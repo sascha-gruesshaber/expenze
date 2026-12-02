@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Trash2 } from 'lucide-react';
-import type { ImportLogEntry } from '../../api/hooks';
-import { useImportTransactions, useDeleteImport, type ImportTransaction } from '../../api/hooks';
+import { useImportTransactions, useImportActions, type ImportJob, type ImportTransaction } from '../../api/hooks';
+import { BankLogo } from '../BankLogo';
 
 interface ImportLogProps {
-  imports: ImportLogEntry[];
+  imports: ImportJob[];
 }
 
 export function ImportLog({ imports }: ImportLogProps) {
@@ -33,12 +33,12 @@ function ImportLogRow({
   isExpanded,
   onToggle,
 }: {
-  entry: ImportLogEntry;
+  entry: ImportJob;
   isExpanded: boolean;
   onToggle: () => void;
 }) {
   const { data, isLoading } = useImportTransactions(isExpanded ? entry.id : null);
-  const deleteImport = useDeleteImport();
+  const deleteImport = useImportActions().remove;
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
@@ -46,7 +46,7 @@ function ImportLogRow({
       {confirmDelete ? (
         <div className="flex items-center gap-3 px-4 py-3 text-[13px] bg-exp-red/6">
           <span className="text-exp-red font-medium flex-1">
-            Import und {entry.records_imported} Transaktionen löschen?
+            Import rückgängig machen und {entry.records_imported} Buchungen löschen?
           </span>
           <button
             onClick={() => setConfirmDelete(false)}
@@ -74,15 +74,18 @@ function ImportLogRow({
             <div className="shrink-0 text-text-3">
               {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </div>
-            <div className="text-text font-medium truncate">{entry.filename}</div>
+            <div className="flex items-center gap-2 min-w-0">
+              {entry.bank && <BankLogo bank={entry.bank} size={18} />}
+              <span className="text-text font-medium truncate">{entry.filename}</span>
+            </div>
             <div className="text-text-3 text-[12px] shrink-0">
-              {new Date(entry.imported_at).toLocaleString('de-DE')}
+              {entry.imported_at ? new Date(entry.imported_at).toLocaleString('de-DE') : '–'}
             </div>
             <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent shrink-0">
               +{entry.records_imported}
             </span>
             <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-exp-blue/8 text-exp-blue shrink-0">
-              ~{entry.records_skipped} skip
+              {entry.records_skipped ?? 0} übersprungen
             </span>
           </button>
           <button
@@ -91,7 +94,7 @@ function ImportLogRow({
               setConfirmDelete(true);
             }}
             className="shrink-0 p-2.5 mr-2 text-text-3 hover:text-exp-red transition-colors rounded-lg hover:bg-exp-red/8"
-            title="Import löschen"
+            title="Import rückgängig machen"
           >
             <Trash2 size={14} />
           </button>
