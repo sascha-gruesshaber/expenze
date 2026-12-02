@@ -41,8 +41,11 @@ function ChatPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  // Eine Unterhaltung pro Seitenaufruf; Verlauf wird nicht gespeichert
+  const [threadId] = useState(() => crypto.randomUUID());
   const { messages, sendMessage, isLoading, stop, error } = useChat({
     connection: fetchServerSentEvents('/api/chat'),
+    threadId,
   });
 
   useEffect(() => {

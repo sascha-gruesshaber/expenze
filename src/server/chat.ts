@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { chat, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
+import { chat, chatParamsFromRequestBody, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
 import { createOpenaiChat } from '@tanstack/ai-openai';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
@@ -452,11 +452,15 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
   }
 
   try {
-    const { messages } = req.body;
-    if (!Array.isArray(messages)) {
-      res.status(400).json({ error: 'messages array required' });
+    // Client (useChat ab @tanstack/ai 1.x) sendet ein AG-UI RunAgentInput
+    let params: Awaited<ReturnType<typeof chatParamsFromRequestBody>>;
+    try {
+      params = await chatParamsFromRequestBody(req.body);
+    } catch (err: any) {
+      res.status(400).json({ error: 'Ungültige Chat-Anfrage: ' + (err.message || err) });
       return;
     }
+    const { messages, threadId } = params;
 
     const model = await getModelForUser(userId);
 
@@ -472,11 +476,13 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
     const stream = chat({
       adapter,
       messages,
+      threadId,
       tools,
       systemPrompts: [buildSystemPrompt()],
+      abortController,
     });
 
-    const sseResponse = toServerSentEventsResponse(stream);
+    const sseResponse = toServerSentEventsResponse(stream, { abortController });
 
     // Bridge Web Response headers to Express
     sseResponse.headers.forEach((v: string, k: string) => res.setHeader(k, v));
