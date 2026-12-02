@@ -193,6 +193,7 @@ src/
 | `SMTP_USER`                   | No       | SMTP username                            |
 | `SMTP_PASS`                   | No       | SMTP password                            |
 | `SMTP_FROM`                   | No       | Sender email address                     |
+| `SMTP_TLS_SERVERNAME`         | No       | TLS server name (SNI) if the mail server certificate does not match `SMTP_HOST` |
 
 ## License
 
