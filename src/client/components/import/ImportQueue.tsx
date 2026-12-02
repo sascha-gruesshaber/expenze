@@ -175,7 +175,7 @@ function FileCard({
     >
       <div className="flex items-center gap-3">
         {/* Status icon */}
-        <div className="flex-shrink-0 w-5 h-5 flex items-center justify-center">
+        <div className="shrink-0 w-5 h-5 flex items-center justify-center">
           {file.status === 'queued' && (
             <div className="w-3 h-3 rounded-full border-2 border-border-2" />
           )}
@@ -241,7 +241,7 @@ function FileCard({
         </div>
 
         {/* File size */}
-        <div className="flex-shrink-0 text-[11px] text-text-3">
+        <div className="shrink-0 text-[11px] text-text-3">
           {formatFileSize(file.file.size)}
         </div>
       </div>
@@ -249,7 +249,7 @@ function FileCard({
       {/* Saldo warning for completed PDF imports */}
       {file.status === 'done' && file.result?.saldoWarning && (
         <div className="ml-8 mt-2 flex items-start gap-2 text-[12px] text-exp-amber bg-exp-amber/8 rounded-lg px-3 py-2">
-          <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
           <span>{file.result.saldoWarning}</span>
         </div>
       )}
@@ -314,7 +314,7 @@ function AiConsentPanel({
   return (
     <div className="ml-8 mt-2 border border-exp-amber/30 rounded-xl bg-exp-amber/5 p-4">
       <div className="flex items-start gap-3 mb-3">
-        <Brain size={18} className="text-exp-amber flex-shrink-0 mt-0.5" />
+        <Brain size={18} className="text-exp-amber shrink-0 mt-0.5" />
         <div className="text-[12px] text-text-2 leading-relaxed">
           {isPdf ? (
             <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Transaktionen zu extrahieren.</>
@@ -328,7 +328,7 @@ function AiConsentPanel({
           type="checkbox"
           checked={remember}
           onChange={(e) => setRemember(e.target.checked)}
-          className="rounded border-border-2 text-accent focus:ring-accent/30"
+          className="rounded-sm border-border-2 text-accent focus:ring-accent/30"
         />
         <span className="text-[12px] text-text-3">Nicht erneut fragen</span>
       </label>
@@ -416,7 +416,7 @@ function PreviewPanel({
           )}
 
           {/* Summary stats */}
-          <div className="px-4 py-3 bg-surface-2/50 border-b border-border flex-shrink-0">
+          <div className="px-4 py-3 bg-surface-2/50 border-b border-border shrink-0">
             {/* Bank name — always shown, editable */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2.5 text-[11px] text-text-3">
               {editingBank ? (
@@ -424,7 +424,7 @@ function PreviewPanel({
                   <input
                     type="text" value={bankName} onChange={(e) => setBankName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') setEditingBank(false); if (e.key === 'Escape') { setBankName(preview.bank); setEditingBank(false); } }}
-                    className="text-[12px] font-medium bg-surface border border-border rounded px-2 py-0.5 outline-none focus:border-accent text-text w-48"
+                    className="text-[12px] font-medium bg-surface border border-border rounded-sm px-2 py-0.5 outline-hidden focus:border-accent text-text w-48"
                     autoFocus
                   />
                   <button onClick={() => setEditingBank(false)} className="p-0.5 text-accent hover:text-accent/80"><Check size={13} /></button>
@@ -436,7 +436,7 @@ function PreviewPanel({
                   <button onClick={() => setEditingBank(true)} className="p-0.5 text-text-3 hover:text-accent transition-colors" title="Bank umbenennen">
                     <Pencil size={11} />
                   </button>
-                  {preview.aiGenerated && <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 font-medium">KI</span>}
+                  {preview.aiGenerated && <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-purple-500/10 text-purple-400 font-medium">KI</span>}
                 </span>
               )}
               {preview.accountInfo?.iban && <span>IBAN: {preview.accountInfo.iban}</span>}
@@ -473,8 +473,8 @@ function PreviewPanel({
 
           {/* Saldo warning */}
           {preview.saldoWarning && (
-            <div className="px-4 py-2.5 flex items-start gap-2 text-[12px] text-exp-amber bg-exp-amber/6 border-b border-border flex-shrink-0">
-              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+            <div className="px-4 py-2.5 flex items-start gap-2 text-[12px] text-exp-amber bg-exp-amber/6 border-b border-border shrink-0">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
               <div>
                 <div className="font-medium">Saldo-Prüfung fehlgeschlagen</div>
                 <div className="mt-0.5 text-exp-amber/80">{preview.saldoWarning}</div>
@@ -522,7 +522,7 @@ function PreviewPanel({
           </div>
 
           {/* Action buttons */}
-          <div className="px-4 py-3 border-t border-border flex items-center justify-between bg-surface-2/30 flex-shrink-0">
+          <div className="px-4 py-3 border-t border-border flex items-center justify-between bg-surface-2/30 shrink-0">
             <button
               onClick={onDiscard}
               className="text-[12px] font-medium px-4 py-2 rounded-lg border border-border-2 text-text-3 hover:text-text-2 hover:bg-surface-2 transition-colors"

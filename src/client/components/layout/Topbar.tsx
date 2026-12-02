@@ -262,7 +262,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
                   className={`
                     shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all cursor-pointer
                     ${!filters.year && !filters.dateFrom
-                      ? 'bg-accent text-white shadow-sm'
+                      ? 'bg-accent text-white shadow-xs'
                       : 'text-text-3 hover:text-text hover:bg-surface-2'
                     }
                   `}
@@ -276,7 +276,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
                     className={`
                       shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-all cursor-pointer
                       ${browseYear === y && filters.year
-                        ? 'bg-accent text-white shadow-sm'
+                        ? 'bg-accent text-white shadow-xs'
                         : 'text-text-3 hover:text-text hover:bg-surface-2'
                       }
                     `}
@@ -302,7 +302,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
                         className={`
                           py-2 rounded-lg text-[12px] font-medium transition-all cursor-pointer
                           ${isActive
-                            ? 'bg-accent text-white shadow-sm font-semibold'
+                            ? 'bg-accent text-white shadow-xs font-semibold'
                             : isAvailable
                               ? 'text-text-2 hover:bg-accent/8 hover:text-accent'
                               : 'text-text-3/30 cursor-not-allowed'
@@ -341,7 +341,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
                     type="date"
                     value={rangeFrom}
                     onChange={(e) => setRangeFrom(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg bg-surface-2 border border-border text-[12px] text-text outline-none focus:border-accent transition-colors"
+                    className="w-full px-2.5 py-2 rounded-lg bg-surface-2 border border-border text-[12px] text-text outline-hidden focus:border-accent transition-colors"
                   />
                 </div>
                 <ArrowRight size={14} className="text-text-3 mt-4 shrink-0" />
@@ -351,7 +351,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
                     type="date"
                     value={rangeTo}
                     onChange={(e) => setRangeTo(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg bg-surface-2 border border-border text-[12px] text-text outline-none focus:border-accent transition-colors"
+                    className="w-full px-2.5 py-2 rounded-lg bg-surface-2 border border-border text-[12px] text-text outline-hidden focus:border-accent transition-colors"
                   />
                 </div>
               </div>

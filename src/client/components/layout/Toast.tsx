@@ -28,7 +28,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext.Provider value={{ toast }}>
       {children}
       <div
-        className={`fixed bottom-6 right-6 px-5 py-3.5 bg-surface border border-border shadow-card-hover rounded-xl text-[13px] font-medium z-[100] transition-all pointer-events-none ${
+        className={`fixed bottom-6 right-6 px-5 py-3.5 bg-surface border border-border shadow-card-hover rounded-xl text-[13px] font-medium z-100 transition-all pointer-events-none ${
           state.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
         } ${state.type === 'success' ? 'border-l-[3px] border-l-accent text-accent' : 'border-l-[3px] border-l-exp-red text-exp-red'}`}
       >

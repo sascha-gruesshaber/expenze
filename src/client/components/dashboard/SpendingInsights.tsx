@@ -112,7 +112,7 @@ export function SpendingInsights({ monthly, categories, income, expenses }: Spen
           key={i}
           className={`flex items-start gap-3 p-3.5 rounded-xl ${colorClasses[insight.color]} transition-all`}
         >
-          <div className="mt-0.5 flex-shrink-0">{insight.icon}</div>
+          <div className="mt-0.5 shrink-0">{insight.icon}</div>
           <div>
             <div className="text-[12px] font-semibold font-heading">{insight.title}</div>
             <div className="text-[11px] opacity-70 mt-0.5 leading-relaxed">{insight.description}</div>

@@ -79,14 +79,14 @@ export default function AdvancedStep({ typeMap, fallbacks, onUpdate }: Props) {
                   value={key}
                   onChange={(e) => updateTypeEntry(key, e.target.value, value)}
                   placeholder="CSV-Wert"
-                  className="flex-1 text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+                  className="flex-1 text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
                 />
                 <span className="text-[12px] text-text-3">→</span>
                 <input
                   value={value}
                   onChange={(e) => updateTypeEntry(key, key, e.target.value)}
                   placeholder="Interner Typ"
-                  className="flex-1 text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+                  className="flex-1 text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
                 />
                 <button
                   onClick={() => removeTypeEntry(key)}
@@ -127,7 +127,7 @@ export default function AdvancedStep({ typeMap, fallbacks, onUpdate }: Props) {
                 <select
                   value={fb.field}
                   onChange={(e) => updateFallback(i, { field: e.target.value })}
-                  className="text-[12px] px-2 py-1.5 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent cursor-pointer"
+                  className="text-[12px] px-2 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent cursor-pointer"
                 >
                   {FIELD_OPTIONS.map((f) => (
                     <option key={f} value={f}>{f}</option>
@@ -137,7 +137,7 @@ export default function AdvancedStep({ typeMap, fallbacks, onUpdate }: Props) {
                 <select
                   value={fb.copyFrom}
                   onChange={(e) => updateFallback(i, { copyFrom: e.target.value })}
-                  className="text-[12px] px-2 py-1.5 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent cursor-pointer"
+                  className="text-[12px] px-2 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent cursor-pointer"
                 >
                   {FIELD_OPTIONS.map((f) => (
                     <option key={f} value={f}>{f}</option>

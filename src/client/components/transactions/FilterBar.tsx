@@ -40,13 +40,13 @@ export function FilterBar({
           defaultValue={search}
           placeholder="Suchen..."
           onChange={(e) => handleSearchInput(e.target.value)}
-          className="bg-surface border border-border text-text font-body text-[13px] pl-9 pr-3 py-2 rounded-xl outline-none w-full md:min-w-[220px] focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft transition-colors"
+          className="bg-surface border border-border text-text font-body text-[13px] pl-9 pr-3 py-2 rounded-xl outline-hidden w-full md:min-w-[220px] focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft transition-colors"
         />
       </div>
       <select
         value={direction}
         onChange={(e) => onDirectionChange(e.target.value)}
-        className="bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft cursor-pointer transition-colors flex-1 md:flex-none"
+        className="bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft cursor-pointer transition-colors flex-1 md:flex-none"
       >
         <option value="">Alle Typen</option>
         <option value="credit">Einnahmen</option>
@@ -55,7 +55,7 @@ export function FilterBar({
       <select
         value={category}
         onChange={(e) => onCategoryChange(e.target.value)}
-        className="bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-none focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft cursor-pointer transition-colors flex-1 md:flex-none"
+        className="bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft cursor-pointer transition-colors flex-1 md:flex-none"
       >
         <option value="">Alle Kategorien</option>
         {categories.map((c) => (

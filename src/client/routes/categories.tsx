@@ -54,7 +54,7 @@ function CategoriesPage() {
           <Sparkles size={14} />
           KI-Kategorisierung
           {sonstigesCount > 0 && (
-            <span className="bg-white/20 px-1.5 py-0.5 rounded text-[11px]">{sonstigesCount}</span>
+            <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount}</span>
           )}
         </button>
       </div>
@@ -68,7 +68,7 @@ function CategoriesPage() {
             onKeyDown={(e) => { if (e.key === 'Enter') handleCreate(); if (e.key === 'Escape') { setShowCreate(false); setNewName(''); } }}
             placeholder="Kategoriename..."
             autoFocus
-            className="flex-1 text-[13px] bg-transparent border-none outline-none text-text placeholder:text-text-3"
+            className="flex-1 text-[13px] bg-transparent border-none outline-hidden text-text placeholder:text-text-3"
           />
           <button
             onClick={handleCreate}

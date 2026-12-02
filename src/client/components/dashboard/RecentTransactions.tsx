@@ -21,7 +21,7 @@ export function RecentTransactions({ transactions }: RecentTransactionsProps) {
             className="flex items-center gap-3 py-3 border-b border-border/60 last:border-0"
           >
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 isCredit ? 'bg-accent/8 text-accent' : 'bg-exp-red/8 text-exp-red'
               }`}
             >

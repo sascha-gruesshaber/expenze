@@ -1,11 +1,76 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
+@theme {
+  --color-bg: #f7f6f3;
+  --color-surface: #ffffff;
+  --color-surface-2: #f0efeb;
+  --color-border: #e5e3dc;
+  --color-border-2: #d4d2cb;
+  --color-text: #1c1917;
+  --color-text-2: #78716c;
+  --color-text-3: #a8a29e;
+  --color-accent: #0d9373;
+  --color-accent-2: #0a7d62;
+  --color-exp-red: #dc5944;
+  --color-exp-blue: #4a7ae5;
+  --color-exp-amber: #d4930d;
+  --color-exp-purple: #7c5cdb;
+
+  --font-body: 'DM Sans', system-ui, sans-serif;
+  --font-heading: 'Bricolage Grotesque', system-ui, sans-serif;
+
+  --animate-confirm-slide-in: confirm-slide-in 0.3s ease-out;
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+  --shadow-card-hover:
+    0 4px 12px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.03);
+
+  @keyframes confirm-slide-in {
+    0% {
+      opacity: 0;
+      transform: translateY(-8px) scale(0.97);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+}
+
+/*
+  The default border color has changed to `currentcolor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentcolor);
+  }
+
+  /* Platzhalterfarbe wie in v3 (v4: aktuelle Textfarbe mit 50 %) */
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-gray-400);
+  }
+}
+
+/* In @layer base: ohne Layer würde dieser Reset in v4 alle Padding- und
+   Margin-Utilities überschreiben (Styles ohne Layer schlagen jede Layer,
+   unabhängig von der Spezifität) */
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
 }
 
 body {

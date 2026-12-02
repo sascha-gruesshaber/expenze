@@ -71,17 +71,17 @@ function ImportLogRow({
             onClick={onToggle}
             className="flex-1 grid grid-cols-[auto_1fr_auto_auto_auto] gap-4 items-center px-4 py-3 text-[13px] hover:bg-surface-3/50 transition-colors text-left cursor-pointer"
           >
-            <div className="flex-shrink-0 text-text-3">
+            <div className="shrink-0 text-text-3">
               {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </div>
             <div className="text-text font-medium truncate">{entry.filename}</div>
-            <div className="text-text-3 text-[12px] flex-shrink-0">
+            <div className="text-text-3 text-[12px] shrink-0">
               {new Date(entry.imported_at).toLocaleString('de-DE')}
             </div>
-            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent flex-shrink-0">
+            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent shrink-0">
               +{entry.records_imported}
             </span>
-            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-exp-blue/8 text-exp-blue flex-shrink-0">
+            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-exp-blue/8 text-exp-blue shrink-0">
               ~{entry.records_skipped} skip
             </span>
           </button>
@@ -90,7 +90,7 @@ function ImportLogRow({
               e.stopPropagation();
               setConfirmDelete(true);
             }}
-            className="flex-shrink-0 p-2.5 mr-2 text-text-3 hover:text-exp-red transition-colors rounded-lg hover:bg-exp-red/8"
+            className="shrink-0 p-2.5 mr-2 text-text-3 hover:text-exp-red transition-colors rounded-lg hover:bg-exp-red/8"
             title="Import löschen"
           >
             <Trash2 size={14} />

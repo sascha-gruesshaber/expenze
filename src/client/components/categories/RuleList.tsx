@@ -58,7 +58,7 @@ export function RuleList({ rules, category }: RuleListProps) {
                   </span>
                   <span className="text-[10px] text-text-3">P{rule.priority}</span>
                   {rule.is_default && (
-                    <span className="text-[10px] px-1.5 py-0.5 bg-accent/8 text-accent rounded">Standard</span>
+                    <span className="text-[10px] px-1.5 py-0.5 bg-accent/8 text-accent rounded-sm">Standard</span>
                   )}
                 </div>
               </div>
