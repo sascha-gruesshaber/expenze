@@ -3,13 +3,14 @@ import { prisma } from './prisma.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, categorizeGroups, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, type CounterpartyGroup } from './ai.js';
+import { suggestCategoryPattern, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
 import { computeDedupKey } from './importManager.js';
 import { importRouter } from './importRoutes.js';
 import { transactionRouter } from './transactionRoutes.js';
+import { suggestionRouter } from './categorySuggestions.js';
 import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
 
 const router = Router();
@@ -19,6 +20,7 @@ router.use(requireAuth);
 router.use(chatRouter);
 router.use(importRouter);
 router.use(transactionRouter);
+router.use(suggestionRouter);
 
 function getUserId(req: Request): string {
   return (req as any).userId;
@@ -796,7 +798,7 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
     res.json(result);
   } catch (err: any) {
     console.error('AI suggest-pattern error:', err.message || err);
-    const tx = await prisma.transaction.findUnique({ where: { id: req.body.transaction_id } });
+    const tx = await prisma.transaction.findFirst({ where: { id: req.body.transaction_id, account: { userId: getUserId(req) } } });
     const escaped = (tx?.counterparty || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     let explanation = 'KI-Vorschlag fehlgeschlagen – Fallback auf einfaches Stichwort.';
@@ -817,163 +819,6 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
     });
   }
 });
-
-// ── Batch AI Categorization ─────────────────────────────────────────
-
-// Step 1: Return grouped "Sonstiges" transactions (no AI, instant)
-router.post('/ai/batch-groups', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { limit = 50, year, month, account_id, include_savings, group_id } = req.body || {};
-    const account_ids = await resolveAccountIds({ group_id }, userId);
-
-    const catRows = await prisma.category.findMany({
-      where: { NOT: { name: 'Sonstiges' }, userId },
-      orderBy: { name: 'asc' },
-    });
-    const existingCategories = catRows.map(r => r.name);
-
-    let sql = `SELECT t.id, t.counterparty, t.description, t.amount, t.direction
-       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id
-       WHERE t.category = 'Sonstiges'`;
-    const params: any[] = [];
-    sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    if (year) { sql += ` AND strftime('%Y', t.bu_date) = ?`; params.push(year); }
-    if (month) { sql += ` AND strftime('%m', t.bu_date) = ?`; params.push(String(month).padStart(2, '0')); }
-    sql += ' ORDER BY t.bu_date DESC';
-
-    const sonstige: any[] = await prisma.$queryRawUnsafe(sql, ...params);
-
-    if (sonstige.length === 0) {
-      return res.json({ groups: [], existing_categories: existingCategories, total_transactions: 0 });
-    }
-
-    const groupMap = new Map<string, { ids: number[]; descriptions: string[]; amounts: number[]; directions: string[] }>();
-    for (const tx of sonstige) {
-      const key = (tx.counterparty && tx.counterparty.trim() !== '')
-        ? tx.counterparty
-        : (tx.description || '').substring(0, 30).trim() || 'unbekannt';
-      const group = groupMap.get(key) || { ids: [], descriptions: [], amounts: [], directions: [] };
-      group.ids.push(Number(tx.id));
-      if (group.descriptions.length < 5) group.descriptions.push(tx.description || '');
-      if (group.amounts.length < 5) group.amounts.push(Number(tx.amount) || 0);
-      group.directions.push(tx.direction || 'debit');
-      groupMap.set(key, group);
-    }
-
-    const sortedEntries = [...groupMap.entries()].sort((a, b) => b[1].ids.length - a[1].ids.length);
-    const cappedEntries = sortedEntries.slice(0, limit);
-
-    const groups: CounterpartyGroup[] = cappedEntries.map(([key, g]) => {
-      const debitCount = g.directions.filter(d => d === 'debit').length;
-      const direction = debitCount >= g.directions.length / 2 ? 'debit' : 'credit';
-      return {
-        counterparty: key,
-        transaction_ids: g.ids,
-        sample_descriptions: g.descriptions,
-        sample_amounts: g.amounts,
-        direction,
-        count: g.ids.length,
-      };
-    });
-
-    res.json({ groups, existing_categories: existingCategories, total_transactions: sonstige.length });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Step 2: Categorize multiple groups in one AI call (true batching)
-router.post('/ai/batch-categorize', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { groups, existing_categories } = req.body as {
-      groups: CounterpartyGroup[];
-      existing_categories: string[];
-    };
-    const suggestions = await categorizeGroups(groups, existing_categories, userId);
-    res.json(suggestions);
-  } catch (err: any) {
-    console.error('Batch categorize error:', err.message || err);
-    const status = err.message?.includes('nicht konfiguriert') ? 400 : 500;
-    res.status(status).json({ error: err.message });
-  }
-});
-
-// Batch apply categorization changes
-router.post('/ai/batch-apply', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { actions } = req.body as {
-      actions: Array<{
-        counterparty: string;
-        transaction_ids: number[];
-        category: string;
-        create_rule: boolean;
-        rule?: { pattern: string; match_type: string; match_field: string };
-      }>;
-    };
-
-    const userAccountFilter = `AND account_id IN (SELECT id FROM bank_accounts WHERE userId = ?)`;
-    let updatedTransactions = 0;
-    let rulesCreated = 0;
-
-    for (const action of actions) {
-      await ensureCategoryExists(action.category, userId);
-      if (action.transaction_ids.length > 0) {
-        const placeholders = action.transaction_ids.map(() => '?').join(',');
-        const result = await prisma.$executeRawUnsafe(
-          `UPDATE transactions SET category = ? WHERE id IN (${placeholders}) ${userAccountFilter}`,
-          action.category,
-          ...action.transaction_ids,
-          userId,
-        );
-        updatedTransactions += result;
-      }
-
-      if (action.create_rule) {
-        const rule = action.rule || {
-          pattern: action.counterparty || '',
-          match_type: 'keyword',
-          match_field: 'counterparty',
-        };
-        if (!rule.pattern) continue;
-        const existing = await prisma.categoryRule.findFirst({
-          where: {
-            pattern: rule.pattern,
-            match_field: rule.match_field,
-            category: action.category,
-            userId,
-          },
-        });
-        if (!existing) {
-          if (rule.match_type === 'regex') {
-            try { new RegExp(rule.pattern); } catch { continue; }
-          }
-          await prisma.categoryRule.create({
-            data: {
-              category: action.category,
-              pattern: rule.pattern,
-              match_field: rule.match_field || 'counterparty',
-              match_type: rule.match_type || 'keyword',
-              priority: 100,
-              is_default: false,
-              created_at: new Date().toISOString(),
-              userId,
-            },
-          });
-          rulesCreated++;
-        }
-      }
-    }
-
-    res.json({ success: true, updated_transactions: updatedTransactions, rules_created: rulesCreated });
-  } catch (err: any) {
-    console.error('Batch apply error:', err.message || err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
 
 // ── OpenRouter API Key (user-scoped) ─────────────────────────────────
 

@@ -34,6 +34,7 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
     location.pathname === '/import' ? 'Import' :
     location.pathname === '/accounts' ? 'Konten' :
     location.pathname === '/categories' ? 'Kategorien' :
+    location.pathname === '/review' ? 'KI-Vorschläge prüfen' :
     location.pathname === '/templates' ? 'Bank-Templates' :
     location.pathname === '/settings' ? 'Einstellungen' : 'Dashboard';
 

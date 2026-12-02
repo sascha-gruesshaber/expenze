@@ -4,8 +4,6 @@ import { useUrlState } from '../lib/urlState';
 import { Sidebar } from '../components/layout/Sidebar';
 import { Topbar } from '../components/layout/Topbar';
 import { FilterContext, type FilterState } from '../lib/filterContext';
-import { BatchCategorizationDialog } from '../components/categories/BatchCategorizationDialog';
-import { BatchFloatingIndicator } from '../components/layout/BatchFloatingIndicator';
 import { useSession } from '../lib/auth';
 import { SidebarProvider } from '../lib/sidebarContext';
 
@@ -64,8 +62,6 @@ function RootLayout() {
             </div>
           </main>
         </div>
-        <BatchCategorizationDialog />
-        <BatchFloatingIndicator />
       </FilterContext.Provider>
     </SidebarProvider>
   );

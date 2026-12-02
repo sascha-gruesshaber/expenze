@@ -889,47 +889,104 @@ export function useTestBankTemplate() {
   });
 }
 
-// ── Batch AI Categorization ─────────────────────────────────────────
+// ── KI-Kategorievorschläge (Inbox) ─────────────────────────────────
 
-export interface BatchSuggestion {
+export interface CategorySuggestion {
+  id: number;
+  group_key: string;
   counterparty: string;
-  transaction_ids: number[];
+  direction: 'debit' | 'credit';
   suggested_category: string;
   is_new_category: boolean;
   confidence: 'high' | 'medium' | 'low';
-  count: number;
+  reason: string | null;
+  tx_count: number;
+  total: number;
+  rhythm: string | null;
+  rule: { match_field: string; match_type: string; pattern: string; label: string };
+  samples: { id: number; bu_date: string | null; amount: number | null; direction: string | null; text: string | null }[];
 }
 
-export interface CounterpartyGroup {
-  counterparty: string;
-  transaction_ids: number[];
-  sample_descriptions: string[];
-  sample_amounts: number[];
-  direction: string;
-  count: number;
+export interface SuggestionList {
+  items: CategorySuggestion[];
+  unsuggested: number;
+  open_groups: number;
+  run: { running: boolean; done: number; total: number; error?: string } | null;
 }
 
-export interface BatchApplyAction {
-  counterparty: string;
-  transaction_ids: number[];
-  category: string;
-  create_rule: boolean;
+export function useSuggestions() {
+  const qc = useQueryClient();
+  return useQuery<SuggestionList>({
+    queryKey: ['suggestions'],
+    queryFn: async () => {
+      const prev = qc.getQueryData<SuggestionList>(['suggestions']);
+      const data = await apiFetch<SuggestionList>('/suggestions');
+      if (prev?.run?.running && !data.run?.running) qc.invalidateQueries({ queryKey: ['categoryList'] });
+      return data;
+    },
+    refetchInterval: (q) => (q.state.data?.run?.running ? 1500 : false),
+  });
 }
 
-export interface BatchApplyResponse {
-  success: boolean;
-  updated_transactions: number;
-  rules_created: number;
+export function useRefreshSuggestions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiPost<{ started: boolean }>('/suggestions/refresh', {}),
+    onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ['suggestions'] }), 300),
+  });
 }
 
-export interface BatchProgress {
-  status: 'idle' | 'loading' | 'done' | 'error' | 'stopped';
-  suggestions: BatchSuggestion[];
-  completed: number;
-  totalGroups: number;
-  totalTransactions: number;
-  currentGroup: string;
-  error?: string;
+export function useDecideSuggestion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: number; action: 'accept' | 'reject' | 'keep'; category?: string; create_rule?: boolean }) =>
+      apiPost<{ updated: number; rule_created: boolean }>(`/suggestions/${id}/decide`, body),
+    // Optimistisch aus der Liste nehmen, damit die Inbox flüssig bleibt
+    onMutate: async ({ id }) => {
+      await qc.cancelQueries({ queryKey: ['suggestions'] });
+      const prev = qc.getQueryData<SuggestionList>(['suggestions']);
+      if (prev) qc.setQueryData<SuggestionList>(['suggestions'], { ...prev, items: prev.items.filter(i => i.id !== id) });
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => { if (ctx?.prev) qc.setQueryData(['suggestions'], ctx.prev); },
+    onSettled: () => {
+      invalidateTransactionData(qc);
+      qc.invalidateQueries({ queryKey: ['categoryRules'] });
+    },
+  });
+}
+
+export function useSuggestionTransactions(id: number | null) {
+  return useQuery<{ id: number; bu_date: string | null; amount: number | null; direction: string | null; purpose: string | null; description: string | null; counterparty: string | null }[]>({
+    queryKey: ['suggestionTx', id],
+    queryFn: () => apiFetch(`/suggestions/${id}/transactions`),
+    enabled: id !== null,
+  });
+}
+
+export interface RulePreview {
+  matches: number;
+  differing: number;
+  locked: number;
+  samples: { id: number; bu_date: string | null; counterparty: string | null; description: string | null; category: string | null }[];
+}
+
+export function useRulePreview(rule: { pattern: string; match_field: string; match_type: string; category?: string }) {
+  return useQuery<RulePreview>({
+    queryKey: ['rulePreview', rule],
+    queryFn: () => apiPost('/category-rules/preview', rule),
+    enabled: rule.pattern.length > 0,
+    staleTime: 10_000,
+  });
+}
+
+export function useApplyRules() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (dryRun: boolean) =>
+      apiPost<{ changed: number; applied: boolean; summary: { change: string; count: number }[] }>('/category-rules/apply', { dry_run: dryRun }),
+    onSuccess: (r) => { if (r.applied) invalidateTransactionData(qc); },
+  });
 }
 
 // ── Analytics ────────────────────────────────────────────────────────
@@ -992,19 +1049,3 @@ export function useCategoryMonthly(filters: { year?: string; account?: string; d
   });
 }
 
-export function useBatchApply() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (data: { actions: BatchApplyAction[] }) =>
-      apiPost<BatchApplyResponse>('/ai/batch-apply', data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      qc.invalidateQueries({ queryKey: ['categoryList'] });
-      qc.invalidateQueries({ queryKey: ['categoryOverview'] });
-      qc.invalidateQueries({ queryKey: ['categoryRules'] });
-      qc.invalidateQueries({ queryKey: ['summary'] });
-      qc.invalidateQueries({ queryKey: ['monthly'] });
-    },
-  });
-}

@@ -173,26 +173,6 @@ interface SuggestResult {
   explanation: string;
 }
 
-// ── Batch AI Categorization ─────────────────────────────────────────
-
-export interface CounterpartyGroup {
-  counterparty: string;
-  transaction_ids: number[];
-  sample_descriptions: string[];
-  sample_amounts: number[];
-  direction: string;
-  count: number;
-}
-
-export interface BatchSuggestion {
-  counterparty: string;
-  transaction_ids: number[];
-  suggested_category: string;
-  is_new_category: boolean;
-  confidence: 'high' | 'medium' | 'low';
-  count: number;
-}
-
 async function callWithRetry(apiKey: string, model: string, prompt: string, zdr: boolean, retries = 3): Promise<any> {
   for (let attempt = 0; attempt < retries; attempt++) {
     const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
@@ -205,6 +185,8 @@ async function callWithRetry(apiKey: string, model: string, prompt: string, zdr:
         model,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.3,
+        // Von den meisten Modellen unterstützt; OpenRouter ignoriert es sonst
+        response_format: { type: 'json_object' },
         ...(zdr ? { provider: { zdr: true } } : {}),
       }),
     });
@@ -288,90 +270,15 @@ export async function callAiForText(prompt: string, userId: string): Promise<str
   throw new Error('KI-Analyse fehlgeschlagen: Maximale Wiederholungen überschritten.');
 }
 
-function buildMultiGroupPrompt(groups: CounterpartyGroup[], existingCategories: string[]): string {
-  const groupEntries = groups.map((g, i) => {
-    const direction = g.direction === 'credit' ? 'Einnahme' : 'Ausgabe';
-    const label = (!g.counterparty || g.counterparty.trim() === '')
-      ? g.sample_descriptions[0]?.substring(0, 60) || 'unbekannt'
-      : g.counterparty;
-    return {
-      index: i,
-      name: label,
-      direction,
-      descriptions: g.sample_descriptions.slice(0, 3),
-      amounts: g.sample_amounts.slice(0, 3).map(a => a.toFixed(2) + ' €'),
-    };
-  });
-
-  return `Du bist ein Experte für Banktransaktions-Kategorisierung.
-
-Vorhandene Kategorien (bevorzuge diese wenn passend):
-${existingCategories.join(', ')}
-
-Hier sind ${groups.length} Empfängergruppen. Kategorisiere jede einzeln:
-
-${JSON.stringify(groupEntries, null, 1)}
-
-Antworte NUR mit JSON:
-{"results": [{"index": 0, "category": "...", "confidence": "high|medium|low"}, ...]}
-
-Regeln:
-- Verwende vorhandene Kategorien wenn möglich
-- "confidence" ist "high" bei eindeutigen Zuordnungen, "medium" bei wahrscheinlichen, "low" bei unsicheren
-- Antworte mit einem Ergebnis pro Gruppe, sortiert nach index`;
-}
-
-function makeFallback(group: CounterpartyGroup): BatchSuggestion {
-  return {
-    counterparty: group.counterparty,
-    transaction_ids: group.transaction_ids,
-    suggested_category: 'Sonstiges',
-    is_new_category: false,
-    confidence: 'low',
-    count: group.count,
-  };
-}
-
-export async function categorizeGroups(
-  groups: CounterpartyGroup[],
-  existingCategories: string[],
-  userId: string,
-): Promise<BatchSuggestion[]> {
+/** KI-Aufruf mit JSON-Antwort für den Nutzer (eigener Key und Modell). */
+export async function callAiJson(prompt: string, userId: string): Promise<any> {
   const apiKey = await getApiKeyForUser(userId);
   if (!apiKey) {
     throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
   }
-
   const model = await getModelForUser(userId);
   const zdr = await isZdrSupported(model);
-
-  try {
-    const prompt = buildMultiGroupPrompt(groups, existingCategories);
-    const parsed = await callWithRetry(apiKey, model, prompt, zdr);
-
-    const results: BatchSuggestion[] = groups.map(g => makeFallback(g));
-
-    const aiResults = Array.isArray(parsed.results) ? parsed.results : [];
-    for (const r of aiResults) {
-      const idx = typeof r.index === 'number' ? r.index : -1;
-      if (idx < 0 || idx >= groups.length) continue;
-      const group = groups[idx];
-      const confidence = (['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'low') as 'high' | 'medium' | 'low';
-      results[idx] = {
-        counterparty: group.counterparty,
-        transaction_ids: group.transaction_ids,
-        suggested_category: r.category || 'Sonstiges',
-        is_new_category: !existingCategories.includes(r.category),
-        confidence,
-        count: group.count,
-      };
-    }
-
-    return results;
-  } catch (err: any) {
-    console.error(`[AI] categorizeGroups failed:`, err.message || err);
-    return groups.map(g => makeFallback(g));
-  }
+  return callWithRetry(apiKey, model, prompt, zdr);
 }
 
 // ── AI Template Generation ──────────────────────────────────────────

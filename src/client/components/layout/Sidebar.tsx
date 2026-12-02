@@ -1,6 +1,6 @@
 import { Link, useLocation } from '@tanstack/react-router';
-import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, LogOut, MessageCircle, Settings, PanelLeftClose, PanelLeft, X } from 'lucide-react';
-import { useSummary, useImportJobs } from '../../api/hooks';
+import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, LogOut, MessageCircle, Settings, PanelLeftClose, PanelLeft, X, Sparkles } from 'lucide-react';
+import { useSummary, useImportJobs, useSuggestions } from '../../api/hooks';
 import { fmtDate } from '../../lib/format';
 import { useSession, authClient } from '../../lib/auth';
 import { useSidebar } from '../../lib/sidebarContext';
@@ -22,6 +22,7 @@ const navSections = [
       { to: '/transactions' as const, icon: ArrowLeftRight, label: 'Transaktionen' },
       { to: '/accounts' as const, icon: Landmark, label: 'Konten' },
       { to: '/categories' as const, icon: Tag, label: 'Kategorien' },
+      { to: '/review' as const, icon: Sparkles, label: 'KI-Vorschläge' },
       { to: '/import' as const, icon: Upload, label: 'Import' },
       { to: '/settings' as const, icon: Settings, label: 'Einstellungen' },
     ],
@@ -35,9 +36,11 @@ export function Sidebar() {
   const { data: session } = useSession();
   const { collapsed, mobileOpen, toggle, setMobileOpen } = useSidebar();
   const { data: importJobs } = useImportJobs();
+  const { data: suggestions } = useSuggestions();
   // Zähler für Dinge, die auf den Nutzer warten
   const badges: Record<string, { count: number; busy?: boolean }> = {
     '/import': { count: importJobs?.attention ?? 0, busy: (importJobs?.active ?? 0) > 0 },
+    '/review': { count: suggestions?.items.length ?? 0, busy: !!suggestions?.run?.running },
   };
 
   // Close mobile sidebar on route change
