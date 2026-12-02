@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
-import { apiFetch, apiPost, apiPatch, apiDelete } from './client';
+import { apiFetch, apiPost, apiPatch, apiPut, apiDelete } from './client';
 
 // ── OpenRouter API Key ───────────────────────────────────────────────
 
@@ -1049,3 +1049,194 @@ export function useCategoryMonthly(filters: { year?: string; account?: string; d
   });
 }
 
+
+// ── Insights & Budgets ──────────────────────────────────────────────
+
+function scopeQs(account?: string, extra: Record<string, string | undefined> = {}) {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(extra)) if (v) params.set(k, v);
+  if (account) accountParams(params, account);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export interface CategoryMonthStat {
+  category: string;
+  spent: number;
+  avg: number;
+  delta: number;
+  budget: number | null;
+  projected: number;
+}
+
+export interface MonthOverview {
+  month: string;
+  latest_date: string | null;
+  is_current: boolean;
+  progress: number;
+  income: number;
+  expenses: number;
+  categories: CategoryMonthStat[];
+}
+
+export function useMonthOverview(account?: string, month?: string) {
+  const qs = scopeQs(account, { month });
+  return useQuery<MonthOverview>({
+    queryKey: ['insights', 'overview', qs],
+    queryFn: () => apiFetch(`/insights/overview${qs}`),
+  });
+}
+
+export interface RecurringPayment {
+  key: string;
+  counterparty: string;
+  direction: 'debit' | 'credit';
+  category: string | null;
+  rhythm: string;
+  interval_days: number;
+  amount: number;
+  monthly_cost: number;
+  count: number;
+  first_date: string;
+  last_date: string;
+  next_date: string;
+  active: boolean;
+  price_change: { from: number; to: number; since: string } | null;
+}
+
+export function useRecurring(account?: string) {
+  const qs = scopeQs(account);
+  return useQuery<{ items: RecurringPayment[]; monthly_total: number }>({
+    queryKey: ['insights', 'recurring', qs],
+    queryFn: () => apiFetch(`/insights/recurring${qs}`),
+  });
+}
+
+export interface Anomaly {
+  kind: 'unusual_amount' | 'category_spike' | 'new_recurring' | 'price_change';
+  title: string;
+  detail: string;
+  amount: number;
+  date?: string;
+  link: Record<string, string>;
+}
+
+export function useAnomalies(account?: string) {
+  const qs = scopeQs(account);
+  return useQuery<{ items: Anomaly[] }>({
+    queryKey: ['insights', 'anomalies', qs],
+    queryFn: () => apiFetch(`/insights/anomalies${qs}`),
+  });
+}
+
+export interface BalanceHistory {
+  accounts: string[];
+  series: { month: string; total: number; accounts: Record<string, number> }[];
+}
+
+export function useBalanceHistory(account?: string) {
+  const qs = scopeQs(account);
+  return useQuery<BalanceHistory>({
+    queryKey: ['insights', 'balance', qs],
+    queryFn: () => apiFetch(`/insights/balance${qs}`),
+  });
+}
+
+export interface MonthlyReview {
+  month: string;
+  headline: string;
+  summary: string;
+  highlights: string[];
+  tips: string[];
+  generated_at: string;
+  preliminary: boolean;
+}
+
+export function useMonthlyReview(month?: string) {
+  return useQuery<MonthlyReview | null>({
+    queryKey: ['insights', 'review', month],
+    queryFn: () => apiFetch(`/insights/review?month=${month}`),
+    enabled: !!month,
+  });
+}
+
+export function useGenerateReview() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (month: string) => apiPost<MonthlyReview>('/insights/review', { month }),
+    onSuccess: (data) => qc.setQueryData(['insights', 'review', data.month], data),
+  });
+}
+
+export interface Budget { id: number; category: string; amount: number }
+
+export function useBudgets() {
+  return useQuery<Budget[]>({ queryKey: ['budgets'], queryFn: () => apiFetch('/budgets') });
+}
+
+export function useSetBudget() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ category, amount }: { category: string; amount: number | null }) =>
+      amount && amount > 0
+        ? apiPut<Budget>('/budgets', { category, amount })
+        : apiDelete(`/budgets/${encodeURIComponent(category)}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['budgets'] });
+      qc.invalidateQueries({ queryKey: ['insights'] });
+    },
+  });
+}
+
+// ── Chat-Verlauf ────────────────────────────────────────────────────
+
+export interface ChatThreadSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export function useChatThreads() {
+  return useQuery<ChatThreadSummary[]>({ queryKey: ['chatThreads'], queryFn: () => apiFetch('/chat/threads') });
+}
+
+export function useChatThread(id: string | null) {
+  return useQuery<{ id: string; title: string; messages: any[] } | null>({
+    queryKey: ['chatThread', id],
+    queryFn: () => apiFetch(`/chat/threads/${id}`),
+    enabled: !!id,
+    staleTime: Infinity,
+  });
+}
+
+export function useSaveChatThread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, messages }: { id: string; messages: any[] }) => apiPut(`/chat/threads/${id}`, { messages }),
+    onSuccess: (_d, v) => {
+      qc.setQueryData(['chatThread', v.id], (old: any) => ({ ...(old || { id: v.id, title: '' }), messages: v.messages }));
+      qc.invalidateQueries({ queryKey: ['chatThreads'] });
+    },
+  });
+}
+
+export function useRenameChatThread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, title }: { id: string; title: string }) => apiPatch(`/chat/threads/${id}`, { title }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['chatThreads'] }),
+  });
+}
+
+export function useDeleteChatThread() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiDelete(`/chat/threads/${id}`),
+    onSuccess: (_d, id) => {
+      qc.removeQueries({ queryKey: ['chatThread', id] });
+      qc.invalidateQueries({ queryKey: ['chatThreads'] });
+    },
+  });
+}

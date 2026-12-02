@@ -32,6 +32,14 @@ export async function apiPost<T>(path: string, body: FormData | object): Promise
   });
 }
 
+export async function apiPut<T>(path: string, body: object): Promise<T> {
+  return apiFetch<T>(path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 export async function apiPatch<T>(path: string, body: object): Promise<T> {
   return apiFetch<T>(path, {
     method: 'PATCH',

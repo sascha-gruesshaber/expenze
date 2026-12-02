@@ -15,24 +15,27 @@ ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, 
 
 interface AreaChartProps {
   data: Array<{ month: string; income: number; expenses: number }>;
+  /** Klick auf einen Monat (YYYY-MM) */
+  onMonthClick?: (month: string) => void;
 }
 
-function formatMonth(m: string) {
-  const [, month] = m.split('-');
+function formatMonth(m: string, withYear = false) {
+  const [year, month] = m.split('-');
   const names = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
-  return names[parseInt(month) - 1] || m;
+  const name = names[parseInt(month) - 1] || m;
+  return withYear ? `${name} ${year.slice(2)}` : name;
 }
 
-export function AreaChart({ data }: AreaChartProps) {
+export function AreaChart({ data, onMonthClick }: AreaChartProps) {
   if (!data.length) {
     return <div className="text-text-3 text-sm text-center py-16">Keine Daten vorhanden</div>;
   }
 
   return (
-    <div className="h-[280px]">
+    <div className="h-[280px] xl:h-auto xl:flex-1 xl:min-h-[280px] relative">
       <Line
         data={{
-          labels: data.map((r) => formatMonth(r.month)),
+          labels: data.map((r) => formatMonth(r.month, new Set(data.map(d => d.month.slice(0, 4))).size > 1)),
           datasets: [
             {
               label: 'Einnahmen',
@@ -77,6 +80,14 @@ export function AreaChart({ data }: AreaChartProps) {
         options={{
           responsive: true,
           maintainAspectRatio: false,
+          onClick: (_e, els) => {
+            const row = data[els[0]?.index ?? -1];
+            if (row && onMonthClick) onMonthClick(row.month);
+          },
+          onHover: (e, els) => {
+            const t = e.native?.target as HTMLElement | undefined;
+            if (t && onMonthClick) t.style.cursor = els.length ? 'pointer' : 'default';
+          },
           interaction: {
             mode: 'index',
             intersect: false,

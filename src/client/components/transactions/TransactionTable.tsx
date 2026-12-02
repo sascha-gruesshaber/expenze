@@ -93,7 +93,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                     {tx.note && <span title={tx.note}><StickyNote size={12} className="text-exp-amber" /></span>}
                   </div>
                   <div className="text-[12px] text-text-3 max-w-[460px] overflow-hidden text-ellipsis whitespace-nowrap">
-                    {tx.type && <span className="text-text-3/80">{tx.type} · </span>}
+                    {tx.type && !(tx.description || '').startsWith(tx.type) && <span className="text-text-3/80">{tx.type} · </span>}
                     {tx.description || tx.purpose || ''}
                   </div>
                 </td>

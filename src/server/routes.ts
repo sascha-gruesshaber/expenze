@@ -11,6 +11,8 @@ import { computeDedupKey } from './importManager.js';
 import { importRouter } from './importRoutes.js';
 import { transactionRouter } from './transactionRoutes.js';
 import { suggestionRouter } from './categorySuggestions.js';
+import { insightRouter } from './insightRoutes.js';
+import { chatThreadRouter } from './chatThreads.js';
 import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
 
 const router = Router();
@@ -21,6 +23,8 @@ router.use(chatRouter);
 router.use(importRouter);
 router.use(transactionRouter);
 router.use(suggestionRouter);
+router.use(insightRouter);
+router.use(chatThreadRouter);
 
 function getUserId(req: Request): string {
   return (req as any).userId;
@@ -637,7 +641,10 @@ router.patch('/categories/:id', async (req: Request, res: Response) => {
       await prisma.$executeRawUnsafe(
         `UPDATE category_rules SET category = ? WHERE category = ? AND userId = ?`,
         data.name, cat.name, userId
-      );
+      );      // Budget mitnehmen, sofern unter dem neuen Namen noch keins existiert
+      const clash = await prisma.budget.findFirst({ where: { userId, category: data.name } });
+      if (clash) await prisma.budget.deleteMany({ where: { userId, category: cat.name } });
+      else await prisma.budget.updateMany({ where: { userId, category: cat.name }, data: { category: data.name } });
     }
 
     res.json(updated);
@@ -668,6 +675,7 @@ router.post('/categories/:id/delete', async (req: Request, res: Response) => {
       replacement, cat.name, userId
     );
     await prisma.category.delete({ where: { id } });
+    await prisma.budget.deleteMany({ where: { userId, category: cat.name } });
 
     res.json({ success: true, reassigned_transactions: txUpdated });
   } catch (err: any) {

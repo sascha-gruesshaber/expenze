@@ -1,24 +1,17 @@
-import { createFileRoute } from '@tanstack/react-router';
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  BarChart3,
-  Wallet,
-  Receipt,
-} from 'lucide-react';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { ArrowDownLeft, ArrowUpRight, BarChart3, Repeat, Wallet, Upload } from 'lucide-react';
 import {
   useMonthlyAnalysis,
-  useCategories,
   useSummary,
   useTransactions,
+  useMonthOverview,
+  useRecurring,
 } from '../api/hooks';
 import { TrendStatCard } from '../components/dashboard/TrendStatCard';
 import { AreaChart } from '../components/dashboard/AreaChart';
-import { SavingsRing } from '../components/dashboard/SavingsRing';
-import { CategoryBreakdown } from '../components/dashboard/CategoryBreakdown';
 import { RecentTransactions } from '../components/dashboard/RecentTransactions';
-import { SpendingInsights } from '../components/dashboard/SpendingInsights';
 import { CashFlowChart } from '../components/dashboard/CashFlowChart';
+import { BalanceCard, BudgetCard, Card, RecurringCard, ReviewCard } from '../components/dashboard/InsightCards';
 import { useFilters } from '../lib/filterContext';
 
 export const Route = createFileRoute('/dashboard')({
@@ -27,171 +20,101 @@ export const Route = createFileRoute('/dashboard')({
 
 function DashboardPage() {
   const { filters } = useFilters();
-  const { data: summary } = useSummary(filters.account);
+  const navigate = useNavigate();
+  const { data: summary, isLoading: summaryLoading } = useSummary(filters.account);
   const { data: monthly = [] } = useMonthlyAnalysis(filters.account);
-  const { data: categories = [] } = useCategories(filters);
   const { data: recentTx = [] } = useTransactions({ ...filters, limit: '10' });
+  // Monatsbezogene Auswertungen: gewählter Monat oder neuester Monat mit Daten
+  const focusMonth = filters.year && filters.month ? `${filters.year}-${filters.month.padStart(2, '0')}` : undefined;
+  const { data: overview } = useMonthOverview(filters.account, focusMonth);
+  const { data: recurring } = useRecurring(filters.account);
 
   let filtered = monthly;
   if (filters.dateFrom && filters.dateTo) {
-    filtered = filtered.filter((r) => {
-      if (!r.month) return false;
-      return r.month >= filters.dateFrom!.slice(0, 7) && r.month <= filters.dateTo!.slice(0, 7);
-    });
+    filtered = filtered.filter((r) => r.month && r.month >= filters.dateFrom!.slice(0, 7) && r.month <= filters.dateTo!.slice(0, 7));
   } else {
-    if (filters.year)
-      filtered = filtered.filter((r) => r.month?.startsWith(filters.year));
-    if (filters.month)
-      filtered = filtered.filter((r) =>
-        r.month?.endsWith(filters.month.padStart(2, '0')),
-      );
+    if (filters.year) filtered = filtered.filter((r) => r.month?.startsWith(filters.year));
+    if (filters.month) filtered = filtered.filter((r) => r.month?.endsWith(filters.month.padStart(2, '0')));
   }
 
   const income = filtered.reduce((s, r) => s + (Number(r.income) || 0), 0);
   const expenses = filtered.reduce((s, r) => s + (Number(r.expenses) || 0), 0);
-  const count = filtered.reduce((s, r) => s + (Number(r.count) || 0), 0);
   const balance = income - expenses;
-
-  // Calculate actual savings: debits going to savings-type categories
-  const savingsTotal = categories
-    .filter(c => c.category_type === 'savings')
-    .reduce((s, c) => s + (Number(c.total) || 0), 0);
+  const months = Math.max(filtered.length, 1);
 
   let prevIncome = 0;
   let prevExpenses = 0;
-  let prevCount = 0;
   if (filters.year && filters.month) {
     const m = parseInt(filters.month);
     const y = parseInt(filters.year);
-    const prevMonth = m === 1 ? 12 : m - 1;
-    const prevYear = m === 1 ? y - 1 : y;
-    const prevFiltered = monthly.filter(
-      (r) => r.month === `${prevYear}-${String(prevMonth).padStart(2, '0')}`,
-    );
-    prevIncome = prevFiltered.reduce((s, r) => s + (Number(r.income) || 0), 0);
-    prevExpenses = prevFiltered.reduce((s, r) => s + (Number(r.expenses) || 0), 0);
-    prevCount = prevFiltered.reduce((s, r) => s + (Number(r.count) || 0), 0);
+    const key = `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}`;
+    const prev = monthly.filter((r) => r.month === key);
+    prevIncome = prev.reduce((s, r) => s + (Number(r.income) || 0), 0);
+    prevExpenses = prev.reduce((s, r) => s + (Number(r.expenses) || 0), 0);
   } else if (filters.year && !filters.month) {
-    const prevYear = String(parseInt(filters.year) - 1);
-    const prevFiltered = monthly.filter((r) => r.month?.startsWith(prevYear));
-    prevIncome = prevFiltered.reduce((s, r) => s + (Number(r.income) || 0), 0);
-    prevExpenses = prevFiltered.reduce((s, r) => s + (Number(r.expenses) || 0), 0);
-    prevCount = prevFiltered.reduce((s, r) => s + (Number(r.count) || 0), 0);
+    const prev = monthly.filter((r) => r.month?.startsWith(String(parseInt(filters.year) - 1)));
+    prevIncome = prev.reduce((s, r) => s + (Number(r.income) || 0), 0);
+    prevExpenses = prev.reduce((s, r) => s + (Number(r.expenses) || 0), 0);
   }
 
   const chartData = filters.dateFrom && filters.dateTo
     ? filtered
-    : filters.year
-      ? monthly.filter((r) => r.month?.startsWith(filters.year))
-      : monthly;
+    : filters.year ? monthly.filter((r) => r.month?.startsWith(filters.year)) : monthly.slice(-24);
+
+  const openMonth = (month: string) => navigate({
+    to: '/transactions',
+    search: { year: month.slice(0, 4), month: String(parseInt(month.slice(5))), ...(filters.account ? { account: filters.account } : {}) } as any,
+  });
+
+  const periodLabel = filters.year && filters.month ? 'im Monat' : filters.year ? `in ${filters.year}` : filters.dateFrom ? 'im Zeitraum' : 'gesamt';
+
+  if (!filters.account && !summaryLoading && Number(summary?.stats?.total_transactions || 0) === 0) {
+    return (
+      <div className="max-w-lg mx-auto text-center py-20">
+        <div className="w-14 h-14 rounded-2xl bg-accent/10 text-accent flex items-center justify-center mx-auto mb-4"><Upload size={24} /></div>
+        <h2 className="font-heading font-bold text-xl text-text mb-2">Willkommen bei expenze</h2>
+        <p className="text-[14px] text-text-3 mb-6">Lade einen Kontoauszug hoch (CSV, MT940, CAMT oder PDF). Danach siehst du hier Fixkosten, Budgets und alles, was auffällt.</p>
+        <Link to="/import" search={{} as any} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent text-white text-[14px] font-medium hover:bg-accent/90">
+          <Upload size={16} /> Kontoauszug importieren
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
-      {/* Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <TrendStatCard
-          label="Transaktionen"
-          value={count || Number(summary?.stats?.total_transactions) || 0}
-          previousValue={prevCount || undefined}
-          color="blue"
-          icon={<Receipt size={20} />}
-          isCurrency={false}
-        />
-        <TrendStatCard
-          label="Einnahmen"
-          value={income || Number(summary?.stats?.total_income) || 0}
-          previousValue={prevIncome || undefined}
-          color="green"
-          icon={<ArrowDownLeft size={20} />}
-        />
-        <TrendStatCard
-          label="Ausgaben"
-          value={expenses || Number(summary?.stats?.total_expenses) || 0}
-          previousValue={prevExpenses || undefined}
-          color="red"
-          icon={<ArrowUpRight size={20} />}
-        />
-        <TrendStatCard
-          label="Bilanz"
-          value={balance}
-          color={balance >= 0 ? 'green' : 'red'}
-          icon={<Wallet size={20} />}
-        />
+        <TrendStatCard label={`Einnahmen ${periodLabel}`} value={income} previousValue={prevIncome || undefined} color="green" icon={<ArrowDownLeft size={20} />} />
+        <TrendStatCard label={`Ausgaben ${periodLabel}`} value={expenses} previousValue={prevExpenses || undefined} color="red" icon={<ArrowUpRight size={20} />} />
+        <TrendStatCard label={months > 1 ? `Überschuss (Ø ${Math.round(balance / months).toLocaleString('de-DE')} € / Monat)` : 'Überschuss'} value={balance} color={balance >= 0 ? 'green' : 'red'} icon={<Wallet size={20} />} />
+        <TrendStatCard label="Fixkosten pro Monat" value={recurring?.monthly_total ?? 0} color="blue" icon={<Repeat size={20} />} />
       </div>
 
-      {/* Main Chart + Savings Ring */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-4">
-        <div className="bg-surface rounded-2xl shadow-card p-6">
-          <div className="flex items-center justify-between mb-5">
-            <div className="flex items-center gap-2.5">
-              <BarChart3 size={16} className="text-text-3" />
-              <span className="font-heading font-semibold text-[15px] text-text">
-                Einnahmen vs. Ausgaben
-              </span>
-            </div>
-            <span className="text-[12px] text-text-3">
-              {chartData.length} Monate
-            </span>
-          </div>
-          <AreaChart data={chartData} />
-        </div>
-
-        <div className="bg-surface rounded-2xl shadow-card p-6">
-          <div className="font-heading font-semibold text-[15px] text-text mb-4">
-            Sparquote
-          </div>
-          <SavingsRing income={income} expenses={expenses} savingsTotal={savingsTotal} />
-        </div>
+      <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-4">
+        <Card
+          title={<span className="flex items-center gap-2.5"><BarChart3 size={16} className="text-text-3" /> Einnahmen vs. Ausgaben</span>}
+          right={`${chartData.length} Monate · Klick öffnet die Buchungen`}
+        >
+          <AreaChart data={chartData} onMonthClick={openMonth} />
+        </Card>
+        <ReviewCard month={overview?.month} account={filters.account} />
       </div>
 
-      {/* Categories + Insights + Recent */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        <div className="bg-surface rounded-2xl shadow-card p-6">
-          <div className="flex items-center justify-between mb-5">
-            <span className="font-heading font-semibold text-[15px] text-text">
-              Top Kategorien
-            </span>
-            <span className="text-[11px] text-text-3 font-medium">Ausgaben</span>
-          </div>
-          <CategoryBreakdown categories={categories} />
-        </div>
-
-        <div className="bg-surface rounded-2xl shadow-card p-6">
-          <div className="font-heading font-semibold text-[15px] text-text mb-5">
-            Insights
-          </div>
-          <SpendingInsights
-            monthly={monthly}
-            categories={categories}
-            income={income}
-            expenses={expenses}
-          />
-        </div>
-
-        <div className="bg-surface rounded-2xl shadow-card p-6">
-          <div className="flex items-center justify-between mb-4">
-            <span className="font-heading font-semibold text-[15px] text-text">
-              Letzte Buchungen
-            </span>
-            <span className="text-[11px] text-text-3 font-medium">{recentTx.length}</span>
-          </div>
-          <div className="max-h-[380px] overflow-y-auto -mx-1 px-1">
+        <BudgetCard overview={overview} account={filters.account} />
+        <RecurringCard account={filters.account} />
+        <Card title="Letzte Buchungen" right={<Link to="/transactions" search={(filters.account ? { account: filters.account } : {}) as any} className="hover:text-text">alle</Link>}>
+          <div className="max-h-[420px] overflow-y-auto -mx-1 px-1">
             <RecentTransactions transactions={recentTx} />
           </div>
-        </div>
+        </Card>
       </div>
 
-      {/* Cash Flow */}
-      <div className="bg-surface rounded-2xl shadow-card p-6">
-        <div className="flex items-center justify-between mb-5">
-          <span className="font-heading font-semibold text-[15px] text-text">
-            Netto-Cashflow
-          </span>
-          <span className="text-[12px] text-text-3">
-            Monatlich + kumuliert
-          </span>
-        </div>
-        <CashFlowChart data={chartData} />
+      <div className="grid grid-cols-1 xl:grid-cols-[repeat(auto-fit,minmax(440px,1fr))] gap-4">
+        <Card title="Netto-Cashflow" right="Monatlich + kumuliert">
+          <CashFlowChart data={chartData} />
+        </Card>
+        <BalanceCard account={filters.account} />
       </div>
     </div>
   );

@@ -1,0 +1,134 @@
+import { Router, Request, Response } from 'express';
+import { z } from 'zod';
+import { prisma } from './prisma.js';
+import { upsertSetting } from './sqlHelpers.js';
+import { callAiJson } from './ai.js';
+import { findRecurring, findAnomalies, monthOverview, balanceHistory, type Scope } from './insights.js';
+
+const router = Router();
+const getUserId = (req: Request) => (req as any).userId as string;
+const MONTH = /^\d{4}-\d{2}$/;
+
+/** Kontofilter aus der Query (account_id, group_id, include_savings), wie bei den übrigen Auswertungen. */
+async function scopeOf(req: Request): Promise<Scope> {
+  const q = req.query as Record<string, string>;
+  const userId = getUserId(req);
+  if (q.group_id) {
+    const accounts = await prisma.bankAccount.findMany({ where: { userId, group_id: parseInt(q.group_id) }, select: { id: true } });
+    return { accountIds: accounts.length ? accounts.map(a => a.id) : [-1] };
+  }
+  if (q.account_id) return { accountIds: [parseInt(q.account_id)] };
+  return { includeSavings: q.include_savings === 'true' };
+}
+
+function handle(fn: (req: Request, res: Response) => Promise<void>) {
+  return async (req: Request, res: Response) => {
+    try { await fn(req, res); } catch (err: any) {
+      res.status(err instanceof z.ZodError ? 400 : 500).json({ error: err.message });
+    }
+  };
+}
+
+router.get('/insights/overview', handle(async (req, res) => {
+  const month = String(req.query.month || '');
+  res.json(await monthOverview(getUserId(req), MONTH.test(month) ? month : undefined, await scopeOf(req)));
+}));
+
+router.get('/insights/recurring', handle(async (req, res) => {
+  const items = await findRecurring(getUserId(req), await scopeOf(req));
+  const active = items.filter(r => r.active && r.direction === 'debit');
+  res.json({
+    items,
+    monthly_total: Math.round(active.reduce((s, r) => s + r.monthly_cost, 0) * 100) / 100,
+  });
+}));
+
+router.get('/insights/anomalies', handle(async (req, res) => {
+  res.json({ items: await findAnomalies(getUserId(req), await scopeOf(req)) });
+}));
+
+router.get('/insights/balance', handle(async (req, res) => {
+  res.json(await balanceHistory(getUserId(req), await scopeOf(req)));
+}));
+
+// ── Budgets ─────────────────────────────────────────────────────────
+
+router.get('/budgets', handle(async (req, res) => {
+  res.json(await prisma.budget.findMany({ where: { userId: getUserId(req) }, orderBy: { category: 'asc' } }));
+}));
+
+const BudgetInput = z.object({ category: z.string().min(1), amount: z.coerce.number().positive() });
+
+router.put('/budgets', handle(async (req, res) => {
+  const userId = getUserId(req);
+  const { category, amount } = BudgetInput.parse(req.body);
+  const budget = await prisma.budget.upsert({
+    where: { userId_category: { userId, category } },
+    update: { amount },
+    create: { userId, category, amount, created_at: new Date().toISOString() },
+  });
+  res.json(budget);
+}));
+
+router.delete('/budgets/:category', handle(async (req, res) => {
+  const r = await prisma.budget.deleteMany({ where: { userId: getUserId(req), category: req.params.category as string } });
+  res.json({ deleted: r.count });
+}));
+
+// ── KI-Monatsrückblick (zwischengespeichert je Monat) ───────────────
+
+const Review = z.object({
+  headline: z.string(),
+  summary: z.string(),
+  highlights: z.array(z.string()).max(6).default([]),
+  tips: z.array(z.string()).max(4).default([]),
+});
+
+const reviewKey = (month: string) => `monthly_review_${month}`;
+
+router.get('/insights/review', handle(async (req, res) => {
+  const userId = getUserId(req);
+  const month = String(req.query.month || '');
+  if (!MONTH.test(month)) { res.status(400).json({ error: 'month=YYYY-MM fehlt' }); return; }
+  const s = await prisma.setting.findFirst({ where: { userId, key: reviewKey(month) } });
+  res.json(s ? JSON.parse(s.value) : null);
+}));
+
+router.post('/insights/review', handle(async (req, res) => {
+  const userId = getUserId(req);
+  const ov = await monthOverview(userId, MONTH.test(String(req.body?.month)) ? req.body.month : undefined);
+  const [recurring, anomalies] = await Promise.all([findRecurring(userId), findAnomalies(userId)]);
+  const fixed = recurring.filter(r => r.active && r.direction === 'debit');
+
+  const facts = {
+    monat: ov.month,
+    monat_abgeschlossen: !ov.is_current || ov.progress >= 1,
+    fortschritt_des_monats: ov.progress,
+    einnahmen: ov.income,
+    ausgaben: ov.expenses,
+    kategorien: ov.categories.filter(c => c.spent > 0 || c.budget).slice(0, 15)
+      .map(c => ({ kategorie: c.category, ausgegeben: c.spent, schnitt_6_monate: c.avg, budget: c.budget, hochrechnung: c.projected })),
+    fixkosten_pro_monat: Math.round(fixed.reduce((s, r) => s + r.monthly_cost, 0)),
+    fixkosten_top: fixed.slice(0, 8).map(r => ({ empfaenger: r.counterparty, betrag: r.amount, rhythmus: r.rhythm })),
+    auffaelligkeiten: anomalies.slice(0, 8).map(a => `${a.title} – ${a.detail}`),
+  };
+
+  const prompt = `Du schreibst einen kurzen, persönlichen Monatsrückblick für eine Finanz-App. Sprich den Nutzer mit „du“ an, Deutsch, sachlich und freundlich, keine Floskeln, keine Anlageberatung.
+Nutze ausschließlich diese Fakten (Beträge in EUR):
+${JSON.stringify(facts, null, 1)}
+
+Ist der Monat nicht abgeschlossen, formuliere vorläufig („bisher“, „voraussichtlich“) und beziehe dich auf die Hochrechnung.
+Antworte als JSON:
+{"headline": "ein Satz mit der wichtigsten Erkenntnis, max. 90 Zeichen",
+ "summary": "2–3 Sätze Gesamtbild: Saldo, Vergleich zum Schnitt",
+ "highlights": ["2–4 konkrete Beobachtungen mit Zahlen (z. B. Kategorie deutlich über Schnitt, neues Abo)"],
+ "tips": ["0–2 konkrete, datenbasierte Vorschläge (z. B. Budget für X, Abo Y prüfen)"]}
+Beträge im Text im Format 1.234 € (ohne Nachkommastellen, außer unter 10 €).`;
+
+  const raw = await callAiJson(prompt, userId);
+  const review = { ...Review.parse(raw), month: ov.month, generated_at: new Date().toISOString(), preliminary: ov.is_current && ov.progress < 1 };
+  await upsertSetting(reviewKey(ov.month), JSON.stringify(review), userId);
+  res.json(review);
+}));
+
+export { router as insightRouter };
