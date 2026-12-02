@@ -1,6 +1,7 @@
 import express from 'express';
 import request from 'supertest';
 import { execSync } from 'child_process';
+import { rmSync } from 'fs';
 import { prisma } from '../prisma.js';
 import type { Express } from 'express';
 
@@ -9,8 +10,11 @@ let app: Express | null = null;
 export async function createTestApp(): Promise<Express> {
   if (app) return app;
 
-  // Push schema to test DB (creates tables)
-  execSync('npx prisma db push --accept-data-loss', {
+  // Fresh test DB on every run, then push schema (creates tables).
+  // No --accept-data-loss: on an empty DB nothing can be lost, and Prisma 7.10+
+  // refuses that flag when run from an AI agent.
+  rmSync('prisma/test.db', { force: true });
+  execSync('npx prisma db push', {
     stdio: 'ignore',
     env: { ...process.env, DATABASE_URL: 'file:./prisma/test.db' },
   });
