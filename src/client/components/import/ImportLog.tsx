@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, Trash2 } from 'lucide-react';
 import { useImportTransactions, useImportActions, type ImportJob, type ImportTransaction } from '../../api/hooks';
@@ -69,25 +70,38 @@ function ImportLogRow({
         <div className="flex items-center">
           <button
             onClick={onToggle}
-            className="flex-1 grid grid-cols-[auto_1fr_auto_auto_auto] gap-4 items-center px-4 py-3 text-[13px] hover:bg-surface-3/50 transition-colors text-left cursor-pointer"
+            className="flex-1 min-w-0 flex flex-wrap md:grid md:grid-cols-[auto_1fr_auto_auto_auto] gap-x-4 gap-y-1.5 items-center px-4 py-3 text-[13px] hover:bg-surface-3/50 transition-colors text-left cursor-pointer"
           >
             <div className="shrink-0 text-text-3">
               {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </div>
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-none">
               {entry.bank && <BankLogo bank={entry.bank} size={18} />}
               <span className="text-text font-medium truncate">{entry.filename}</span>
             </div>
-            <div className="text-text-3 text-[12px] shrink-0">
-              {entry.imported_at ? new Date(entry.imported_at).toLocaleString('de-DE') : '–'}
+            <div className="text-text-3 text-[12px] shrink-0 basis-full md:basis-auto pl-[30px] md:pl-0 whitespace-nowrap">
+              {entry.imported_at ? new Date(entry.imported_at).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–'}
             </div>
-            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent shrink-0">
-              +{entry.records_imported}
+            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent shrink-0 ml-[30px] md:ml-0">
+              +{entry.records_imported} neu
             </span>
-            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-exp-blue/8 text-exp-blue shrink-0">
-              {entry.records_skipped ?? 0} übersprungen
-            </span>
+            {(entry.records_skipped ?? 0) > 0 ? (
+              <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-surface-2 text-text-2 shrink-0" title="Bereits vorhandene Buchungen (Duplikate)">
+                {entry.records_skipped} schon vorhanden
+              </span>
+            ) : <span className="hidden md:block" />}
           </button>
+          {(entry.records_imported ?? 0) > 0 && (
+            <Link
+              to="/transactions"
+              search={{ import_id: String(entry.id) } as any}
+              onClick={(e) => e.stopPropagation()}
+              className="shrink-0 text-[12px] text-accent hover:underline px-2 whitespace-nowrap"
+              title="Die Buchungen aus diesem Import anzeigen"
+            >
+              Buchungen
+            </Link>
+          )}
           <button
             onClick={(e) => {
               e.stopPropagation();

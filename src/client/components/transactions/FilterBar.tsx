@@ -10,12 +10,14 @@ export type TxFilterState = {
   max: string;
   source: string;
   transfer: string;
+  /** Nur Buchungen aus einem bestimmten Import (Link aus dem Import-Verlauf) */
+  import_id: string;
   sort: string;
   order: string;
 };
 
 export const TX_FILTER_DEFAULTS: TxFilterState = {
-  search: '', direction: '', category: '', counterparty: '', min: '', max: '', source: '', transfer: '', sort: 'date', order: 'desc',
+  search: '', direction: '', category: '', counterparty: '', min: '', max: '', source: '', transfer: '', import_id: '', sort: 'date', order: 'desc',
 };
 
 interface FilterBarProps {

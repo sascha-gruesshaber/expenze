@@ -16,7 +16,7 @@ const SORTS: Record<string, string> = {
  * Gemeinsamer Filter für Liste, Summen und Export.
  * Query-Parameter: year, month, dateFrom, dateTo, account_id, group_id, include_savings,
  * direction, category, search (Empfänger, Beschreibung, Zweck, IBAN), min, max (Beträge),
- * source (rule|ai|user|none), transfer (only|exclude), import_id
+ * source (rule|ai|user|none), transfer (only|exclude), import_id, locked (0|1), not_category
  */
 export async function buildTransactionFilter(q: Record<string, string | undefined>, userId: string) {
   const params: any[] = [];
@@ -32,8 +32,12 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
   if (q.counterparty) { where += ' AND t.counterparty = ?'; params.push(q.counterparty); }
   if (q.search) {
     const like = `%${q.search}%`;
-    where += ` AND (t.description LIKE ? OR t.counterparty LIKE ? OR t.purpose LIKE ? OR REPLACE(COALESCE(t.counterparty_iban, ''), ' ', '') LIKE ? OR t.note LIKE ?)`;
+    // Betrag als Suchbegriff („63,27“, „-63.27“, „63,27 €“) findet auch die Buchung mit diesem Betrag
+    const amountMatch = q.search.trim().match(/^[-−+]?\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*€?$/);
+    const amount = amountMatch ? parseFloat(amountMatch[1].includes(',') ? amountMatch[1].replace(/\./g, '').replace(',', '.') : amountMatch[1]) : NaN;
+    where += ` AND (t.description LIKE ? OR t.counterparty LIKE ? OR t.purpose LIKE ? OR REPLACE(COALESCE(t.counterparty_iban, ''), ' ', '') LIKE ? OR t.note LIKE ?${isNaN(amount) ? '' : ' OR ABS(t.amount - ?) < 0.005'})`;
     params.push(like, like, like, `%${q.search.replace(/\s/g, '')}%`, like);
+    if (!isNaN(amount)) params.push(amount);
   }
   const min = parseFloat(String(q.min ?? '').replace(',', '.'));
   const max = parseFloat(String(q.max ?? '').replace(',', '.'));
@@ -44,6 +48,8 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
   if (q.transfer === 'only') where += ' AND t.is_transfer = 1';
   if (q.transfer === 'exclude') where += ' AND t.is_transfer = 0';
   if (q.import_id) { where += ' AND t.import_id = ?'; params.push(parseInt(q.import_id)); }
+  if (q.locked === '0' || q.locked === '1') { where += ' AND t.category_locked = ?'; params.push(parseInt(q.locked)); }
+  if (q.not_category) { where += " AND COALESCE(t.category, '') != ?"; params.push(q.not_category); }
   return { where, params };
 }
 
@@ -64,17 +70,21 @@ router.get('/transactions/page', async (req: Request, res: Response) => {
       `SELECT t.*, a.bank as bank_name, a.name as account_name${FROM}${where} ORDER BY ${sortCol} ${dir}, t.id ${dir} LIMIT ? OFFSET ?`,
       ...params, limit, offset,
     );
+    // Summen ohne Umbuchungen zwischen eigenen Konten (wie Dashboard und Analyse); Anzahl der Umbuchungen separat
+    const isTransfer = `(t.is_transfer = 1 OR COALESCE(t.category, '') IN (SELECT name FROM categories WHERE category_type = 'transfer' AND userId = ?))`;
     const totals: any[] = await prisma.$queryRawUnsafe(
       `SELECT COUNT(*) as total,
-        COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount ELSE 0 END), 0) as income,
-        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses
+        COALESCE(SUM(CASE WHEN ${isTransfer} THEN 1 ELSE 0 END), 0) as transfers,
+        COALESCE(SUM(CASE WHEN t.direction = 'credit' AND NOT ${isTransfer} THEN t.amount ELSE 0 END), 0) as income,
+        COALESCE(SUM(CASE WHEN t.direction = 'debit' AND NOT ${isTransfer} THEN t.amount ELSE 0 END), 0) as expenses
        ${FROM}${where}`,
-      ...params,
+      userId, userId, userId, ...params,
     );
     const t = serialize(totals[0]);
     res.json(serialize({
       items,
       total: Number(t.total),
+      transfers: Number(t.transfers),
       income: Number(t.income),
       expenses: Number(t.expenses),
       next_offset: offset + limit < Number(t.total) ? offset + limit : null,
@@ -135,13 +145,27 @@ router.patch('/transactions/:id', async (req: Request, res: Response) => {
   }
 });
 
-// Sammelaktion für mehrere Buchungen
+const SNAPSHOT = { id: true, category: true, category_source: true, category_locked: true, is_transfer: true } as const;
+
+/**
+ * Sammelaktion für mehrere Buchungen: entweder ids oder filter (gleiche Parameter wie die Liste,
+ * z. B. für „alle Treffer auswählen“). Liefert den vorherigen Zustand für „Rückgängig“.
+ */
 router.post('/transactions/bulk', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { ids, category, is_transfer } = req.body as { ids: number[]; category?: string; is_transfer?: boolean };
-    if (!Array.isArray(ids) || ids.length === 0) { res.status(400).json({ error: 'Keine Buchungen ausgewählt' }); return; }
-    const own = await prisma.transaction.findMany({ where: { id: { in: ids.map(Number) }, account: { userId } }, select: { id: true } });
+    const { ids, filter, category, is_transfer } = req.body as { ids?: number[]; filter?: Record<string, string>; category?: string; is_transfer?: boolean };
+    let candidateIds: number[];
+    if (filter && typeof filter === 'object') {
+      const { where, params } = await buildTransactionFilter(filter, userId);
+      const rows: any[] = await prisma.$queryRawUnsafe(`SELECT t.id${FROM}${where} LIMIT 20000`, ...params);
+      candidateIds = rows.map(r => Number(r.id));
+    } else if (Array.isArray(ids) && ids.length > 0) {
+      candidateIds = ids.map(Number);
+    } else {
+      res.status(400).json({ error: 'Keine Buchungen ausgewählt' }); return;
+    }
+    const own = await prisma.transaction.findMany({ where: { id: { in: candidateIds }, account: { userId } }, select: SNAPSHOT });
     const ownIds = own.map(t => t.id);
     const data: any = {};
     if (category) {
@@ -151,7 +175,25 @@ router.post('/transactions/bulk', async (req: Request, res: Response) => {
     if (typeof is_transfer === 'boolean') data.is_transfer = is_transfer;
     if (Object.keys(data).length === 0) { res.status(400).json({ error: 'Keine Änderung angegeben' }); return; }
     const result = await prisma.transaction.updateMany({ where: { id: { in: ownIds } }, data });
-    res.json({ success: true, updated: result.count });
+    res.json({ success: true, updated: result.count, previous: own });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Rückgängig: vorherigen Zustand (aus /transactions/bulk) wiederherstellen
+router.post('/transactions/restore', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const items = (req.body?.items || []) as { id: number; category: string | null; category_source: string | null; category_locked: boolean; is_transfer: boolean }[];
+    if (!Array.isArray(items) || items.length === 0) { res.status(400).json({ error: 'Nichts wiederherzustellen' }); return; }
+    const own = new Set((await prisma.transaction.findMany({ where: { id: { in: items.map(i => Number(i.id)) }, account: { userId } }, select: { id: true } })).map(t => t.id));
+    const valid = items.filter(i => own.has(Number(i.id)));
+    await prisma.$transaction(valid.map(i => prisma.transaction.update({
+      where: { id: Number(i.id) },
+      data: { category: i.category, category_source: i.category_source, category_locked: !!i.category_locked, is_transfer: !!i.is_transfer },
+    })));
+    res.json({ restored: valid.length });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

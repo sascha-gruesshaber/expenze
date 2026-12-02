@@ -81,3 +81,69 @@ describe('Bearbeiten', () => {
     expect(res.text).toContain('-12,50');
   });
 });
+
+describe('Sammelaktionen mit Rückgängig', () => {
+  it('ändert per Filter alle Treffer und stellt den vorherigen Zustand wieder her', async () => {
+    const acc = await seedAccount();
+    for (let i = 0; i < 3; i++) await seedTransaction(acc.id, { counterparty: 'Cafe', category: 'Sonstiges' });
+    await seedTransaction(acc.id, { counterparty: 'Bäcker', category: 'Sonstiges' });
+
+    const res = await api().post('/api/transactions/bulk').send({ filter: { counterparty: 'Cafe' }, category: 'Restaurant' });
+    expect(res.body.updated).toBe(3);
+    expect(res.body.previous).toHaveLength(3);
+    expect((await api().get('/api/transactions/page?category=Restaurant')).body.total).toBe(3);
+
+    await api().post('/api/transactions/restore').send({ items: res.body.previous });
+    const page = (await api().get('/api/transactions/page?category=Sonstiges')).body;
+    expect(page.total).toBe(4);
+    expect(page.items.every((t: any) => !t.category_locked && t.category_source === null)).toBe(true);
+  });
+
+  it('filtert nach festgeschrieben und „nicht Kategorie“', async () => {
+    const acc = await seedAccount();
+    const a = await seedTransaction(acc.id, { counterparty: 'Cafe', category: 'Sonstiges' });
+    await seedTransaction(acc.id, { counterparty: 'Cafe', category: 'Sonstiges' });
+    await seedTransaction(acc.id, { counterparty: 'Cafe', category: 'Restaurant' });
+    await api().post('/api/transactions/bulk').send({ ids: [a.id], category: 'Haushalt' });
+    const res = await api().get('/api/transactions/page?counterparty=Cafe&locked=0&not_category=Restaurant');
+    expect(res.body.total).toBe(1);
+  });
+
+  it('findet Buchungen über den Betrag in der Suche', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { amount: 63.27, counterparty: 'Cafe' });
+    await seedTransaction(acc.id, { amount: 12, counterparty: 'Bäcker' });
+    expect((await api().get('/api/transactions/page?search=' + encodeURIComponent('63,27'))).body.total).toBe(1);
+    expect((await api().get('/api/transactions/page?search=63.27')).body.total).toBe(1);
+  });
+
+  it('„alle von diesem Empfänger“ lässt festgeschriebene Buchungen in Ruhe', async () => {
+    const acc = await seedAccount();
+    const locked = await seedTransaction(acc.id, { counterparty: 'Cafe' });
+    const free = await seedTransaction(acc.id, { counterparty: 'Cafe' });
+    const clicked = await seedTransaction(acc.id, { counterparty: 'Cafe' });
+    await api().post('/api/transactions/bulk').send({ ids: [locked.id], category: 'Haushalt' });
+    await api().post('/api/transactions/recategorize').send({ transaction_id: clicked.id, category: 'Restaurant', mode: 'counterparty' });
+    const items = (await api().get('/api/transactions/page?counterparty=Cafe')).body.items;
+    const byId = Object.fromEntries(items.map((t: any) => [t.id, t.category]));
+    expect(byId[locked.id]).toBe('Haushalt');
+    expect(byId[free.id]).toBe('Restaurant');
+    expect(byId[clicked.id]).toBe('Restaurant');
+  });
+});
+
+describe('Summen der Buchungsliste', () => {
+  it('zählt Umbuchungen nicht als Einnahmen oder Ausgaben, nennt aber ihre Anzahl', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { amount: 1000, direction: 'credit', counterparty: 'Arbeitgeber' });
+    await seedTransaction(acc.id, { amount: 50, counterparty: 'Cafe' });
+    const t = await seedTransaction(acc.id, { amount: 300, counterparty: 'Sparkonto' });
+    await api().post('/api/transactions/bulk').send({ ids: [t.id], is_transfer: true });
+
+    const res = await api().get('/api/transactions/page');
+    expect(res.body.total).toBe(3);
+    expect(res.body.transfers).toBe(1);
+    expect(res.body.income).toBe(1000);
+    expect(res.body.expenses).toBe(50);
+  });
+});

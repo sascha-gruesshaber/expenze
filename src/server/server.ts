@@ -41,6 +41,12 @@ if (!isDev) {
 // ── Data migration: assign orphaned records + seed new users ────────
 async function migrateOrphanedData() {
   try {
+    // Standardregel „ETF“ traf auch NETFLIX: Wortgrenzen ergänzen (nur unveränderte Standardregeln)
+    await prisma.categoryRule.updateMany({
+      where: { is_default: true, pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|Depot|ETF' },
+      data: { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|\\bDepot\\b|\\bETF\\b' },
+    });
+
     const users = await prisma.user.findMany();
     if (users.length === 0) return;
 

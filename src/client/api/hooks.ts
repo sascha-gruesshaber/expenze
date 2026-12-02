@@ -171,6 +171,8 @@ export interface Transaction {
 export interface TransactionPage {
   items: Transaction[];
   total: number;
+  /** Anzahl Umbuchungen im Filter (nicht in income/expenses enthalten) */
+  transfers?: number;
   income: number;
   expenses: number;
   next_offset: number | null;
@@ -212,13 +214,35 @@ export function useUpdateTransaction() {
   });
 }
 
+/** Zustand einer Buchung vor einer Sammelaktion (für „Rückgängig“). */
+export interface TxSnapshot {
+  id: number;
+  category: string | null;
+  category_source: string | null;
+  category_locked: boolean;
+  is_transfer: boolean;
+}
+
 export function useBulkUpdateTransactions() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { ids: number[]; category?: string; is_transfer?: boolean }) =>
-      apiPost<{ success: boolean; updated: number }>('/transactions/bulk', data),
+    mutationFn: (data: { ids?: number[]; filter?: Record<string, string>; category?: string; is_transfer?: boolean }) =>
+      apiPost<{ success: boolean; updated: number; previous: TxSnapshot[] }>('/transactions/bulk', data),
     onSuccess: () => invalidateTransactionData(qc),
   });
+}
+
+export function useRestoreTransactions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (items: TxSnapshot[]) => apiPost<{ restored: number }>('/transactions/restore', { items }),
+    onSuccess: () => invalidateTransactionData(qc),
+  });
+}
+
+/** Filter-Objekt (ohne Sortierung, Kontoauswahl aufgelöst) für Sammelaktionen „alle Treffer“. */
+export function transactionFilterObject(q: TransactionQuery): Record<string, string> {
+  return Object.fromEntries(new URLSearchParams(transactionQueryString(q)).entries());
 }
 
 export interface MonthlyData {
@@ -1150,6 +1174,8 @@ export interface MonthlyReview {
   tips: string[];
   generated_at: string;
   preliminary: boolean;
+  /** Neueste Buchung zum Zeitpunkt der Erstellung */
+  data_until?: string | null;
 }
 
 export function useMonthlyReview(month?: string) {
@@ -1238,5 +1264,19 @@ export function useDeleteChatThread() {
       qc.removeQueries({ queryKey: ['chatThread', id] });
       qc.invalidateQueries({ queryKey: ['chatThreads'] });
     },
+  });
+}
+
+export interface CategoryTrend {
+  months: string[];
+  rows: { category: string; values: number[]; total: number; avg: number; last: number; delta_pct: number | null }[];
+  totals: { month: string; income: number; expenses: number; savings: number; surplus: number; savings_rate: number | null }[];
+}
+
+export function useCategoryTrend(account?: string, months = 12, until?: string) {
+  const qs = scopeQs(account, { months: String(months), until });
+  return useQuery<CategoryTrend>({
+    queryKey: ['insights', 'trend', qs],
+    queryFn: () => apiFetch(`/insights/trend${qs}`),
   });
 }

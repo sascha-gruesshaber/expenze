@@ -51,9 +51,10 @@ export async function detectTransfers(userId: string): Promise<number> {
     const cents = Math.round((debit.amount || 0) * 100);
     if (cents < 100) continue; // Kleinstbeträge sind zu mehrdeutig
     const t = Date.parse(debit.bu_date);
-    const match = (credits.get(cents) || []).find(c =>
-      !usedCredits.has(c.id) && c.account_id !== debit.account_id &&
-      Math.abs(Date.parse(c.bu_date!) - t) <= 3 * DAY);
+    // nächstgelegene passende Gutschrift auf einem anderen eigenen Konto
+    const match = (credits.get(cents) || [])
+      .filter(c => !usedCredits.has(c.id) && c.account_id !== debit.account_id && Math.abs(Date.parse(c.bu_date!) - t) <= 3 * DAY)
+      .sort((a, b) => Math.abs(Date.parse(a.bu_date!) - t) - Math.abs(Date.parse(b.bu_date!) - t))[0];
     if (match) {
       usedCredits.add(match.id);
       toMark.add(debit.id);
@@ -166,6 +167,17 @@ function nextDue(last: string, rhythm: RecurringPayment['rhythm'], intervalDays:
   return iso(Date.UTC(y, m - 1 + months, Math.min(d, lastDay)));
 }
 
+/** Gruppierungsschlüssel für wiederkehrende Zahlungen: Gläubiger-ID oder Empfängername, plus Richtung. */
+function recurringKey(t: Pick<Tx, 'creditor_id' | 'counterparty' | 'direction'>): string | null {
+  const who = t.creditor_id ? `cred:${t.creditor_id.toUpperCase()}` : `cp:${(t.counterparty || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
+  return who === 'cp:' ? null : `${who}|${t.direction}`;
+}
+
+/** Monatskosten aus dem erkannten Rhythmus (nicht aus dem Median der Abstände). */
+function perMonth(amount: number, rhythm: RecurringPayment['rhythm']): number {
+  return rhythm === 'wöchentlich' ? (amount * 52) / 12 : amount / (RHYTHM_MONTHS[rhythm] ?? 1);
+}
+
 export async function findRecurring(userId: string, scope?: Scope): Promise<RecurringPayment[]> {
   const latest = await latestDataDate(userId, scope);
   if (!latest) return [];
@@ -174,9 +186,8 @@ export async function findRecurring(userId: string, scope?: Scope): Promise<Recu
 
   const groups = new Map<string, Tx[]>();
   for (const t of txs) {
-    const who = t.creditor_id ? `cred:${t.creditor_id.toUpperCase()}` : `cp:${(t.counterparty || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
-    if (who === 'cp:') continue;
-    const key = `${who}|${t.direction}`;
+    const key = recurringKey(t);
+    if (!key) continue;
     const list = groups.get(key) || [];
     list.push(t);
     groups.set(key, list);
@@ -208,8 +219,11 @@ export async function findRecurring(userId: string, scope?: Scope): Promise<Recu
     let price_change: RecurringPayment['price_change'] = null;
     for (let i = list.length - 2; i >= 0; i--) {
       if (Math.abs(list[i].amount! - last.amount!) > 0.009) {
-        const sinceTx = list.slice(i + 1).find(t => Math.abs(t.amount! - last.amount!) <= 0.009)!;
-        if (Math.abs(list[i].amount! - last.amount!) / list[i].amount! >= 0.02) {
+        const newer = list.slice(i + 1);
+        const sinceTx = newer.find(t => Math.abs(t.amount! - last.amount!) <= 0.009)!;
+        // Erst ab der zweiten Zahlung zum neuen Preis, sonst ist es eher eine Einmalgebühr
+        const confirmed = newer.filter(t => Math.abs(t.amount! - last.amount!) <= 0.009).length >= 2;
+        if (confirmed && Math.abs(list[i].amount! - last.amount!) / list[i].amount! >= 0.02) {
           price_change = { from: list[i].amount!, to: last.amount!, since: sinceTx.bu_date! };
         }
         break;
@@ -229,7 +243,7 @@ export async function findRecurring(userId: string, scope?: Scope): Promise<Recu
       rhythm: rhythm.name,
       interval_days: Math.round(med),
       amount: round2(last.amount!),
-      monthly_cost: round2(last.amount! * (30.44 / med)),
+      monthly_cost: round2(perMonth(last.amount!, rhythm.name)),
       count: list.length,
       first_date: days[0],
       last_date: days[days.length - 1],
@@ -247,6 +261,7 @@ export interface Anomaly {
   kind: 'unusual_amount' | 'category_spike' | 'new_recurring' | 'price_change';
   title: string;
   detail: string;
+  /** Auswirkung in Euro aufs Jahr gerechnet (Einmalbeträge einfach) */
   amount: number;
   date?: string;
   link: Record<string, string>;
@@ -309,14 +324,16 @@ export async function findAnomalies(userId: string, scope?: Scope, recurring?: R
     mm.set(mk, (mm.get(mk) || 0) + (t.amount || 0));
     byCatMonth.set(t.category, mm);
   }
-  for (const [cat, mm] of byCatMonth) {
+  // Schnitt nur über Monate, in denen überhaupt Daten vorliegen; mit weniger als 3 Monaten keine Aussage
+  const monthsWithData = prevMonths.filter(mk => txs.some(t => t.bu_date?.startsWith(mk)));
+  for (const [cat, mm] of monthsWithData.length >= 3 ? byCatMonth : new Map<string, Map<string, number>>()) {
     const cur = mm.get(curMonth) || 0;
-    const avg = prevMonths.reduce((s, mk) => s + (mm.get(mk) || 0), 0) / prevMonths.length;
+    const avg = monthsWithData.reduce((s, mk) => s + (mm.get(mk) || 0), 0) / monthsWithData.length;
     if (avg > 0 && cur > avg * 1.4 && cur - avg > 50) {
       out.push({
         kind: 'category_spike',
         title: `${cat}: ${deNum(cur)} € in diesem Monat`,
-        detail: `${Math.round(((cur - avg) / avg) * 100)} % über dem Schnitt der letzten 6 Monate (${deNum(avg)} €).`,
+        detail: `${Math.round(((cur - avg) / avg) * 100)} % über dem Schnitt der letzten ${monthsWithData.length} Monate (${deNum(avg)} €).`,
         amount: round2(cur - avg),
         link: { category: cat, year: String(cy), month: String(cm) },
       });
@@ -331,7 +348,7 @@ export async function findAnomalies(userId: string, scope?: Scope, recurring?: R
         kind: 'new_recurring',
         title: `Neue wiederkehrende Zahlung: ${r.counterparty}`,
         detail: `${deNum(r.amount)} € ${r.rhythm}, seit ${deDate(r.first_date)}.`,
-        amount: r.monthly_cost,
+        amount: round2(r.monthly_cost * 12),
         link: { counterparty: r.counterparty },
       });
     }
@@ -340,7 +357,7 @@ export async function findAnomalies(userId: string, scope?: Scope, recurring?: R
         kind: 'price_change',
         title: `${r.counterparty} ist teurer geworden`,
         detail: `${deNum(r.price_change.from)} € → ${deNum(r.price_change.to)} € (${r.rhythm}) seit ${deDate(r.price_change.since)}.`,
-        amount: round2((r.price_change.to - r.price_change.from) * (30.44 / r.interval_days) * 12),
+        amount: round2(perMonth(r.price_change.to - r.price_change.from, r.rhythm) * 12),
         link: { counterparty: r.counterparty },
       });
     }
@@ -356,39 +373,74 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
   const cur = month || latest?.slice(0, 7) || new Date().toISOString().slice(0, 7);
   const [y, m] = cur.split('-').map(Number);
   const start = new Date(Date.UTC(y, m - 7, 1)).toISOString().slice(0, 10);
-  const txs = await analysisTransactions(userId, start, scope);
+  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const txs = (await analysisTransactions(userId, start, scope)).filter(t => t.bu_date && t.bu_date <= end);
   const prev = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(y, m - 2 - i, 1)).toISOString().slice(0, 7));
 
-  const catCur = new Map<string, number>();
-  const catPrev = new Map<string, number>();
-  let income = 0, expenses = 0;
+  // Gutschriften in Ausgabenkategorien (Erstattungen, Rücklastschriften) mindern die Ausgaben,
+  // statt als Einnahme zu zählen. Ausgabenkategorie = mehr Lastschriften als Gutschriften im Zeitraum.
+  const debitSum = new Map<string, number>();
+  const creditSum = new Map<string, number>();
   for (const t of txs) {
-    if (!t.bu_date) continue;
-    const mk = t.bu_date.slice(0, 7);
+    const cat = t.category || 'Sonstiges';
+    const target = t.direction === 'credit' ? creditSum : debitSum;
+    target.set(cat, (target.get(cat) || 0) + (t.amount || 0));
+  }
+  const isExpenseCat = (cat: string) => (debitSum.get(cat) || 0) > 0 && (debitSum.get(cat) || 0) >= (creditSum.get(cat) || 0);
+
+  const isCurrent = latest?.slice(0, 7) === cur;
+  const recurring = isCurrent ? (await findRecurring(userId, scope)).filter(r => r.active && r.direction === 'debit') : [];
+  const recurringKeys = new Set(recurring.map(r => r.key));
+
+  const catCur = new Map<string, number>();
+  const fixedCur = new Map<string, number>();
+  const catPrev = new Map<string, number>();
+  let income = 0;
+  for (const t of txs) {
+    const mk = t.bu_date!.slice(0, 7);
     const amt = t.amount || 0;
     const cat = t.category || 'Sonstiges';
+    const signed = t.direction === 'credit' ? -amt : amt;
     if (mk === cur) {
-      if (t.direction === 'credit') income += amt; else { expenses += amt; catCur.set(cat, (catCur.get(cat) || 0) + amt); }
-    } else if (prev.includes(mk) && t.direction === 'debit') {
-      catPrev.set(cat, (catPrev.get(cat) || 0) + amt);
+      if (t.direction === 'credit' && !isExpenseCat(cat)) { income += amt; continue; }
+      catCur.set(cat, (catCur.get(cat) || 0) + signed);
+      const key = recurringKey(t);
+      if (t.direction === 'debit' && key && recurringKeys.has(key)) fixedCur.set(cat, (fixedCur.get(cat) || 0) + amt);
+    } else if (prev.includes(mk) && (t.direction === 'debit' || isExpenseCat(cat))) {
+      catPrev.set(cat, (catPrev.get(cat) || 0) + signed);
     }
   }
-  const monthsWithData = new Set(txs.filter(t => t.bu_date && prev.includes(t.bu_date.slice(0, 7))).map(t => t.bu_date!.slice(0, 7))).size || 1;
+  const monthsWithData = new Set(txs.filter(t => prev.includes(t.bu_date!.slice(0, 7))).map(t => t.bu_date!.slice(0, 7))).size || 1;
 
   // Monatsfortschritt für die Hochrechnung, gemessen am letzten Buchungstag
   const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const isCurrent = latest?.slice(0, 7) === cur;
   const elapsed = isCurrent ? Math.max(1, +latest!.slice(8, 10)) : daysInMonth;
   const progress = elapsed / daysInMonth;
 
+  // Bis Monatsende noch fällige Fixkosten je Kategorie
+  const dueRest = new Map<string, number>();
+  for (const r of recurring) {
+    if (r.next_date.slice(0, 7) === cur && r.next_date > latest!) {
+      const cat = r.category || 'Sonstiges';
+      dueRest.set(cat, (dueRest.get(cat) || 0) + r.amount);
+    }
+  }
+
   const budgets = await prisma.budget.findMany({ where: { userId } });
-  const categories = [...new Set([...catCur.keys(), ...catPrev.keys(), ...budgets.map(b => b.category)])].map(cat => {
-    const spent = round2(catCur.get(cat) || 0);
-    const avg = round2((catPrev.get(cat) || 0) / monthsWithData);
-    const budget = budgets.find(b => b.category === cat)?.amount ?? null;
-    const projected = isCurrent && progress < 1 ? round2(spent / progress) : spent;
-    return { category: cat, spent, avg, delta: round2(spent - avg), budget, projected };
-  }).sort((a, b) => b.spent - a.spent);
+  const categories = [...new Set([...catCur.keys(), ...catPrev.keys(), ...budgets.map(b => b.category)])]
+    .filter(cat => isExpenseCat(cat) || budgets.some(b => b.category === cat))
+    .map(cat => {
+      const spent = round2(Math.max(0, catCur.get(cat) || 0));
+      const avg = round2(Math.max(0, catPrev.get(cat) || 0) / monthsWithData);
+      const budget = budgets.find(b => b.category === cat)?.amount ?? null;
+      // Fixkosten fallen einmal an (gebucht oder noch fällig); nur der variable Teil wird hochgerechnet
+      const fixed = Math.min(spent, fixedCur.get(cat) || 0);
+      const projected = isCurrent && progress < 1
+        ? round2(spent + (dueRest.get(cat) || 0) + (spent - fixed) * (1 / progress - 1))
+        : spent;
+      return { category: cat, spent, avg, delta: round2(spent - avg), budget, projected };
+    })
+    .sort((a, b) => b.spent - a.spent);
 
   return {
     month: cur,
@@ -396,7 +448,7 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
     is_current: isCurrent,
     progress: round2(progress),
     income: round2(income),
-    expenses: round2(expenses),
+    expenses: round2(categories.reduce((sum, c) => sum + c.spent, 0)),
     categories,
   };
 }
@@ -406,17 +458,24 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
 export async function balanceHistory(userId: string, scope?: Scope) {
   const rows = await prisma.transaction.findMany({
     where: { account: scope?.accountIds?.length ? accountWhere(userId, scope) : { userId, is_active: true }, balance_after: { not: null }, bu_date: { not: null } },
-    select: { account_id: true, bu_date: true, balance_after: true, id: true, account: { select: { name: true } } },
+    select: { account_id: true, bu_date: true, balance_after: true, amount: true, direction: true, id: true, account: { select: { name: true } } },
     orderBy: [{ bu_date: 'asc' }, { id: 'asc' }],
   });
   const names = new Map<number, string>();
-  // letzter Saldo je Konto und Monat
-  const months = new Map<string, Map<number, number>>();
+  // Je Konto und Tag den Endsaldo bestimmen: das Ende der Saldokette, unabhängig von der Importreihenfolge
+  const byDay = new Map<string, typeof rows>();
   for (const r of rows) {
     names.set(r.account_id!, r.account?.name || `Konto ${r.account_id}`);
-    const mk = r.bu_date!.slice(0, 7);
+    const k = `${r.account_id}|${r.bu_date}`;
+    byDay.set(k, [...(byDay.get(k) || []), r]);
+  }
+  const months = new Map<string, Map<number, number>>();
+  for (const dayRows of byDay.values()) {
+    const starts = new Set(dayRows.map(r => Math.round((r.balance_after! - (r.direction === 'credit' ? 1 : -1) * (r.amount || 0)) * 100)));
+    const endRow = dayRows.length === 1 ? dayRows[0] : (dayRows.find(r => !starts.has(Math.round(r.balance_after! * 100))) ?? dayRows[dayRows.length - 1]);
+    const mk = endRow.bu_date!.slice(0, 7);
     const mm = months.get(mk) || new Map<number, number>();
-    mm.set(r.account_id!, r.balance_after!);
+    mm.set(endRow.account_id!, endRow.balance_after!); // Tage kommen sortiert, der spätere gewinnt
     months.set(mk, mm);
   }
   const last = new Map<number, number>();
@@ -428,4 +487,69 @@ export async function balanceHistory(userId: string, scope?: Scope) {
     return { month, total: round2(total), accounts: per };
   });
   return { accounts: [...names.values()], series };
+}
+// ── Kategorie-Verlauf und Sparquote je Monat ────────────────────────
+
+/**
+ * Netto-Ausgaben je Kategorie und Monat (Erstattungen abgezogen) sowie Einnahmen,
+ * Ausgaben, Sparen und Sparquote je Monat. Endet beim Monat der neuesten Buchung.
+ */
+export async function categoryTrend(userId: string, monthCount = 12, scope?: Scope, until?: string) {
+  const latest = until || (await latestDataDate(userId, scope))?.slice(0, 7);
+  if (!latest) return { months: [], rows: [], totals: [] };
+  const [y, m] = latest.split('-').map(Number);
+  const months = Array.from({ length: monthCount }, (_, i) => new Date(Date.UTC(y, m - monthCount + i, 1)).toISOString().slice(0, 7));
+  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const txs = (await analysisTransactions(userId, `${months[0]}-01`, scope)).filter(t => t.bu_date && t.bu_date <= end);
+  const savingsCats = new Set((await prisma.category.findMany({ where: { userId, category_type: 'savings' }, select: { name: true } })).map(c => c.name));
+
+  const debitSum = new Map<string, number>();
+  const creditSum = new Map<string, number>();
+  for (const t of txs) {
+    const cat = t.category || 'Sonstiges';
+    const target = t.direction === 'credit' ? creditSum : debitSum;
+    target.set(cat, (target.get(cat) || 0) + (t.amount || 0));
+  }
+  const isExpenseCat = (cat: string) => (debitSum.get(cat) || 0) > 0 && (debitSum.get(cat) || 0) >= (creditSum.get(cat) || 0);
+
+  const idx = new Map(months.map((mk, i) => [mk, i]));
+  const perCat = new Map<string, number[]>();
+  const income = months.map(() => 0);
+  const savings = months.map(() => 0);
+  for (const t of txs) {
+    const i = idx.get(t.bu_date!.slice(0, 7));
+    if (i === undefined) continue;
+    const cat = t.category || 'Sonstiges';
+    const amt = t.amount || 0;
+    if (t.direction === 'credit' && !isExpenseCat(cat)) { income[i] += amt; continue; }
+    const signed = t.direction === 'credit' ? -amt : amt;
+    if (savingsCats.has(cat)) { savings[i] += signed; continue; }
+    const row = perCat.get(cat) || months.map(() => 0);
+    row[i] += signed;
+    perCat.set(cat, row);
+  }
+
+  const rows = [...perCat.entries()].map(([category, vals]) => {
+    const values = vals.map(v => round2(Math.max(0, v)));
+    const prev = values.slice(0, -1).filter((_, i) => txs.some(t => t.bu_date!.startsWith(months[i])));
+    const avg = prev.length ? round2(prev.reduce((a, b) => a + b, 0) / prev.length) : 0;
+    const last = values[values.length - 1];
+    return { category, values, total: round2(values.reduce((a, b) => a + b, 0)), avg, last, delta_pct: avg > 0 ? Math.round(((last - avg) / avg) * 100) : null };
+  }).filter(r => r.total > 0).sort((a, b) => b.total - a.total);
+
+  const totals = months.map((month, i) => {
+    const expenses = rows.reduce((s, r) => s + r.values[i], 0);
+    const saved = Math.max(0, savings[i]);
+    const surplus = income[i] - expenses - saved;
+    return {
+      month,
+      income: round2(income[i]),
+      expenses: round2(expenses),
+      savings: round2(saved),
+      surplus: round2(surplus),
+      // Sparquote: was nicht konsumiert wurde (explizit gespart + Überschuss), bezogen auf die Einnahmen
+      savings_rate: income[i] > 0 ? Math.round(((income[i] - expenses) / income[i]) * 100) : null,
+    };
+  });
+  return { months, rows, totals };
 }

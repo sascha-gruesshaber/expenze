@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { upsertSetting } from './sqlHelpers.js';
 import { callAiJson } from './ai.js';
-import { findRecurring, findAnomalies, monthOverview, balanceHistory, type Scope } from './insights.js';
+import { findRecurring, findAnomalies, monthOverview, balanceHistory, categoryTrend, type Scope } from './insights.js';
 
 const router = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -45,6 +45,12 @@ router.get('/insights/recurring', handle(async (req, res) => {
 
 router.get('/insights/anomalies', handle(async (req, res) => {
   res.json({ items: await findAnomalies(getUserId(req), await scopeOf(req)) });
+}));
+
+router.get('/insights/trend', handle(async (req, res) => {
+  const months = Math.min(Math.max(parseInt(String(req.query.months)) || 12, 3), 36);
+  const until = MONTH.test(String(req.query.until || '')) ? String(req.query.until) : undefined;
+  res.json(await categoryTrend(getUserId(req), months, await scopeOf(req), until));
 }));
 
 router.get('/insights/balance', handle(async (req, res) => {
@@ -97,36 +103,67 @@ router.get('/insights/review', handle(async (req, res) => {
 router.post('/insights/review', handle(async (req, res) => {
   const userId = getUserId(req);
   const ov = await monthOverview(userId, MONTH.test(String(req.body?.month)) ? req.body.month : undefined);
-  const [recurring, anomalies] = await Promise.all([findRecurring(userId), findAnomalies(userId)]);
+  const [y, m] = ov.month.split('-').map(Number);
+  const prevMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+  const prev = await monthOverview(userId, prevMonth);
+  const recurring = await findRecurring(userId);
+  // Auffälligkeiten beziehen sich auf die letzten Wochen: nur beim neuesten Monat mitgeben
+  const anomalies = ov.is_current ? await findAnomalies(userId, undefined, recurring) : [];
   const fixed = recurring.filter(r => r.active && r.direction === 'debit');
+
+  // Alles vorrechnen, damit das Modell nicht selbst rechnen muss
+  const r0 = (n: number) => Math.round(n);
+  const saldo = ov.income - ov.expenses;
+  const avgExpenses = ov.categories.reduce((s, c) => s + c.avg, 0);
+  const projectedExpenses = ov.categories.reduce((s, c) => s + c.projected, 0);
+  const significant = ov.categories.filter(c => c.spent > 0 || c.budget)
+    .filter(c => c.category !== 'Sonstiges' || c.spent > ov.expenses * 0.15)
+    .slice(0, 12);
 
   const facts = {
     monat: ov.month,
     monat_abgeschlossen: !ov.is_current || ov.progress >= 1,
-    fortschritt_des_monats: ov.progress,
-    einnahmen: ov.income,
-    ausgaben: ov.expenses,
-    kategorien: ov.categories.filter(c => c.spent > 0 || c.budget).slice(0, 15)
-      .map(c => ({ kategorie: c.category, ausgegeben: c.spent, schnitt_6_monate: c.avg, budget: c.budget, hochrechnung: c.projected })),
-    fixkosten_pro_monat: Math.round(fixed.reduce((s, r) => s + r.monthly_cost, 0)),
-    fixkosten_top: fixed.slice(0, 8).map(r => ({ empfaenger: r.counterparty, betrag: r.amount, rhythmus: r.rhythm })),
-    auffaelligkeiten: anomalies.slice(0, 8).map(a => `${a.title} – ${a.detail}`),
+    fortschritt_des_monats_prozent: r0(ov.progress * 100),
+    einnahmen: r0(ov.income),
+    ausgaben: r0(ov.expenses),
+    saldo: r0(saldo),
+    sparquote_prozent: ov.income > 0 ? r0((saldo / ov.income) * 100) : null,
+    ausgaben_hochrechnung_monatsende: ov.is_current && ov.progress < 1 ? r0(projectedExpenses) : null,
+    ausgaben_schnitt_6_monate: r0(avgExpenses),
+    vormonat: { einnahmen: r0(prev.income), ausgaben: r0(prev.expenses), saldo: r0(prev.income - prev.expenses) },
+    kategorien: significant.map(c => ({
+      kategorie: c.category,
+      ausgegeben: r0(c.spent),
+      schnitt_6_monate: r0(c.avg),
+      abweichung_prozent: c.avg > 0 ? r0(((c.spent - c.avg) / c.avg) * 100) : null,
+      budget: c.budget,
+      hochrechnung: ov.is_current && ov.progress < 1 ? r0(c.projected) : undefined,
+    })),
+    fixkosten_pro_monat: r0(fixed.reduce((s, r) => s + r.monthly_cost, 0)),
+    fixkosten_top: fixed.slice(0, 6).map(r => ({ empfaenger: r.counterparty, betrag: r.amount, rhythmus: r.rhythm })),
+    auffaelligkeiten: anomalies.slice(0, 6).map(a => `${a.title} – ${a.detail}`),
   };
 
   const prompt = `Du schreibst einen kurzen, persönlichen Monatsrückblick für eine Finanz-App. Sprich den Nutzer mit „du“ an, Deutsch, sachlich und freundlich, keine Floskeln, keine Anlageberatung.
-Nutze ausschließlich diese Fakten (Beträge in EUR):
+Nutze ausschließlich diese Fakten (Beträge in EUR, bereits gerechnet — rechne nicht selbst nach):
 ${JSON.stringify(facts, null, 1)}
 
 Ist der Monat nicht abgeschlossen, formuliere vorläufig („bisher“, „voraussichtlich“) und beziehe dich auf die Hochrechnung.
 Antworte als JSON:
 {"headline": "ein Satz mit der wichtigsten Erkenntnis, max. 90 Zeichen",
- "summary": "2–3 Sätze Gesamtbild: Saldo, Vergleich zum Schnitt",
+ "summary": "2–3 Sätze Gesamtbild: Saldo bzw. Sparquote, Vergleich zu Vormonat und Schnitt",
  "highlights": ["2–4 konkrete Beobachtungen mit Zahlen (z. B. Kategorie deutlich über Schnitt, neues Abo)"],
  "tips": ["0–2 konkrete, datenbasierte Vorschläge (z. B. Budget für X, Abo Y prüfen)"]}
 Beträge im Text im Format 1.234 € (ohne Nachkommastellen, außer unter 10 €).`;
 
   const raw = await callAiJson(prompt, userId);
-  const review = { ...Review.parse(raw), month: ov.month, generated_at: new Date().toISOString(), preliminary: ov.is_current && ov.progress < 1 };
+  const review = {
+    ...Review.parse(raw),
+    month: ov.month,
+    generated_at: new Date().toISOString(),
+    preliminary: ov.is_current && ov.progress < 1,
+    data_until: ov.latest_date,
+  };
   await upsertSetting(reviewKey(ov.month), JSON.stringify(review), userId);
   res.json(review);
 }));

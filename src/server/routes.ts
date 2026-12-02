@@ -744,15 +744,15 @@ router.post('/transactions/recategorize', async (req: Request, res: Response) =>
       updated = 1;
     } else if (mode === 'counterparty') {
       const result = await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? ${userAccountFilter}`,
-        category, tx.counterparty || '', userId
+        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND (category_locked = 0 OR id = ?) ${userAccountFilter}`,
+        category, tx.counterparty || '', tx.id, userId
       );
       updated = result;
     } else if (mode === 'pattern') {
       const amt = Math.abs(tx.amount || 0);
       const result = await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND amount BETWEEN ? AND ? ${userAccountFilter}`,
-        category, tx.counterparty || '', amt * 0.8, amt * 1.2, userId
+        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND amount BETWEEN ? AND ? AND (category_locked = 0 OR id = ?) ${userAccountFilter}`,
+        category, tx.counterparty || '', amt * 0.8, amt * 1.2, tx.id, userId
       );
       updated = result;
     }

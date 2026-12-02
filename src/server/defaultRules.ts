@@ -59,7 +59,7 @@ export const DEFAULT_RULES = [
   { pattern: 'BAHN|DB Vertrieb|FLIXBUS|MVV|ÖPNV|Nahverkehr', category: 'ÖPNV & Nahverkehr' },
   { pattern: 'FLUG|LUFTHANSA|TAXI|UBER|BOOKING|AIRBNB|Hotel', category: 'Reisen & Urlaub' },
   { pattern: 'Kontoführung|Abschluss', category: 'Bankgebühren' },
-  { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|Depot|ETF', category: 'Sparen & Anlage' },
+  { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|\\bDepot\\b|\\bETF\\b', category: 'Sparen & Anlage' },
   { pattern: 'LIEFERANDO|PIZZA|MCDONALDS|BURGER KING|SUBWAY|STARBUCKS|RESTAURANT|IMBISS', category: 'Restaurant & Lieferdienst' },
   { pattern: 'SPOTIFY|NETFLIX|DISNEY|APPLE\\.COM|GOOGLE \\*|DAZN|YOUTUBE', category: 'Abonnements & Streaming' },
   { pattern: 'PAYPAL', category: 'Online Shopping' },

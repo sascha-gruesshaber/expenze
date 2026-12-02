@@ -135,6 +135,7 @@ export function Sidebar() {
           {stats ? (
             <div className="text-[12px] text-text-3 leading-relaxed">
               <span className="text-text font-medium">{Number(stats.total_transactions)}</span> Buchungen
+              <span className="text-text-3"> ohne Umbuchungen</span>
               <br />
               <span className="text-text-2">{fmtDate(stats.earliest)} – {fmtDate(stats.latest)}</span>
             </div>

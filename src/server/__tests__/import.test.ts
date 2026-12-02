@@ -108,12 +108,22 @@ describe('Import-Jobs', () => {
     expect(job.status).toBe('done');
   });
 
-  it('erkennt einen erneuten Import derselben Datei als Duplikat', async () => {
+  it('schließt einen erneuten Import derselben Datei (nur Duplikate) ohne Prüfung ab', async () => {
     await importAndConfirm(TEST_CSV);
     const id = await upload(TEST_CSV, 'nochmal.csv');
+    const job = await waitFor(id, ['done', 'error', 'needs_review']);
+    expect(job.status).toBe('done');
+    expect(job.duplicates).toBe(1);
+    expect(job.records_imported).toBe(0);
+  });
+
+  it('zeigt Duplikate in der Vorschau, wenn auch neue Buchungen dabei sind', async () => {
+    await importAndConfirm(TEST_CSV);
+    const extra = TEST_CSV.split('\n')[1].replace(/\d+,\d{2}/, '99,99');
+    const id = await upload([TEST_CSV.trimEnd(), extra].join('\n'), 'mehr.csv');
     const job = await waitFor(id, ['needs_review']);
     expect(job.duplicates).toBe(1);
-    expect(job.preview.transactions[0].isDuplicate).toBe(true);
+    expect(job.preview.transactions.filter((t: any) => t.isDuplicate)).toHaveLength(1);
   });
 
   it('behält gleiche Buchungen (gleicher Tag, gleicher Betrag) in einer Datei', async () => {

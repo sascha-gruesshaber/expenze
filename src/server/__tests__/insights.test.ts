@@ -38,8 +38,15 @@ describe('Wiederkehrende Zahlungen', () => {
 describe('Monatsübersicht und Budgets', () => {
   it('vergleicht mit dem Schnitt und zeigt Budgets mit Hochrechnung', async () => {
     const acc = await seedAccount();
-    for (const m of months(5)) await seedTransaction(acc.id, { category: 'Lebensmittel', bu_date: `${m}-10`, amount: 300 });
-    await seedTransaction(acc.id, { category: 'Lebensmittel', bu_date: '2025-06-01', amount: 100 });
+    for (const m of months(5)) {
+      await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: `${m}-10`, amount: 140 });
+      await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: `${m}-11`, amount: 160 });
+    }
+    await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'Wochenmarkt', bu_date: '2025-06-01', amount: 100 });
+    // Miete am 3. (wiederkehrend) wird nicht hochgerechnet
+    for (const m of months(6)) await seedTransaction(acc.id, { category: 'Wohnen', counterparty: 'Vermieter', bu_date: `${m}-03`, amount: 950 });
+    // Erstattung in einer Ausgabenkategorie ist keine Einnahme
+    await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: '2025-06-12', amount: 20, direction: 'credit' });
     await seedTransaction(acc.id, { category: 'Gehalt', bu_date: '2025-06-15', amount: 3000, direction: 'credit' });
     await api().put('/api/budgets').send({ category: 'Lebensmittel', amount: 250 });
 
@@ -47,11 +54,13 @@ describe('Monatsübersicht und Budgets', () => {
     expect(res.body.month).toBe('2025-06');
     expect(res.body.income).toBe(3000);
     const food = res.body.categories.find((c: any) => c.category === 'Lebensmittel');
-    expect(food.spent).toBe(100);
+    expect(food.spent).toBe(80);
     expect(food.avg).toBe(300);
     expect(food.budget).toBe(250);
-    // Halber Monat vorbei (15. von 30 Tagen) → Hochrechnung 200
-    expect(food.projected).toBe(200);
+    // Halber Monat vorbei (15. von 30 Tagen) → variable Ausgaben verdoppeln sich
+    expect(food.projected).toBe(160);
+    const rent = res.body.categories.find((c: any) => c.category === 'Wohnen');
+    expect(rent.projected).toBe(950);
   });
 
   it('löscht und benennt Budgets mit der Kategorie', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { X, ArrowLeftRight, Filter, Lock, Unlock } from 'lucide-react';
 import { useUpdateTransaction, type Transaction } from '../../api/hooks';
 import { fmt, fmtDate } from '../../lib/format';
@@ -23,13 +23,50 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const { toast } = useToast();
   const [note, setNote] = useState('');
 
-  useEffect(() => { setNote(tx?.note || ''); }, [tx?.id, tx?.note]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const noteRef = useRef({ id: 0, saved: '', value: '' });
+
   useEffect(() => {
-    if (!tx) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    setNote(tx?.note || '');
+    noteRef.current = { id: tx?.id ?? 0, saved: tx?.note || '', value: tx?.note || '' };
+  }, [tx?.id, tx?.note]);
+
+  // Notiz beim Schließen (Esc, Klick daneben, X) sichern, nicht nur beim Verlassen des Feldes
+  const flushNote = useCallback(() => {
+    const n = noteRef.current;
+    if (n.id && n.value !== n.saved) {
+      update.mutate({ id: n.id, note: n.value || null }, {
+        onSuccess: () => toast('Notiz gespeichert'),
+        onError: (e) => toast((e as Error).message, 'error'),
+      });
+      n.saved = n.value;
+    }
+  }, [update, toast]);
+  const close = useCallback(() => { flushNote(); onClose(); }, [flushNote, onClose]);
+  // Aktuelle close-Funktion für den Tastatur-Effekt (der nur beim Öffnen/Schließen neu laufen soll)
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  const open = !!tx;
+  useEffect(() => {
+    if (!open) return;
+    // Fokus ins Panel, beim Schließen zurück zur Zeile; Tab bleibt im Panel
+    const previous = document.activeElement as HTMLElement | null;
+    panelRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusables = panelRef.current.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])');
+        if (!focusables.length) return;
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        else if (!panelRef.current.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [tx, onClose]);
+    return () => { window.removeEventListener('keydown', onKey); previous?.focus?.(); };
+  }, [open]);
 
   if (!tx) return null;
   const isTransfer = !!Number(tx.is_transfer);
@@ -51,8 +88,8 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Buchungsdetails">
-      <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <div className="relative w-full max-w-md h-full bg-surface shadow-card-hover overflow-y-auto animate-fade-slide-up">
+      <div className="absolute inset-0 bg-black/30" onClick={close} />
+      <div ref={panelRef} tabIndex={-1} className="relative w-full max-w-md h-full bg-surface shadow-card-hover overflow-y-auto animate-fade-slide-up outline-hidden">
         <div className="px-6 py-5 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="font-heading font-semibold text-[16px] text-text break-words">{tx.counterparty || '—'}</div>
@@ -60,7 +97,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
               {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
             </div>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-text-3 hover:text-text hover:bg-surface-2" aria-label="Schließen"><X size={18} /></button>
+          <button onClick={close} className="p-1.5 rounded-lg text-text-3 hover:text-text hover:bg-surface-2" aria-label="Schließen"><X size={18} /></button>
         </div>
 
         <div className="px-6 py-4 space-y-5">
@@ -118,8 +155,8 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
             <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1.5">Notiz</div>
             <textarea
               value={note}
-              onChange={(e) => setNote(e.target.value)}
-              onBlur={() => { if ((tx.note || '') !== note) save({ id: tx.id, note: note || null }, 'Notiz gespeichert'); }}
+              onChange={(e) => { setNote(e.target.value); noteRef.current.value = e.target.value; }}
+              onBlur={flushNote}
               rows={3}
               placeholder="z. B. „Geschenk für Oma“, „wird erstattet“…"
               className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-[13px] text-text outline-hidden focus:border-accent"
@@ -128,7 +165,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
 
           {tx.counterparty && onFilterCounterparty && (
             <button
-              onClick={() => { onFilterCounterparty(tx.counterparty!); onClose(); }}
+              onClick={() => { onFilterCounterparty(tx.counterparty!); close(); }}
               className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border text-[13px] text-text-2 hover:bg-surface-2"
             >
               <Filter size={14} /> Alle Buchungen von „{tx.counterparty}“

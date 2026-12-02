@@ -69,10 +69,8 @@ function SettingsPage() {
 
   return (
     <div>
-      <h1 className="text-xl font-heading font-bold text-text mb-6">Einstellungen</h1>
-
-      {/* Tab bar */}
-      <div className="flex gap-1 mb-8 p-1 bg-surface-2 rounded-xl w-fit">
+      {/* Tab bar (auf schmalen Bildschirmen horizontal scrollbar) */}
+      <div className="flex gap-1 mb-8 p-1 bg-surface-2 rounded-xl w-fit max-w-full overflow-x-auto">
           {TABS.map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -747,7 +745,7 @@ function TemplatesTab() {
         {builtins.length > 0 && (
           <div>
             <div className="text-[12px] font-semibold text-text-3 uppercase tracking-wide mb-3">Integrierte Parser</div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {builtins.map(t => <TemplateCard key={t.id} template={t} readOnly />)}
             </div>
           </div>
@@ -755,7 +753,7 @@ function TemplatesTab() {
         {aiGenerated.length > 0 && (
           <div>
             <div className="text-[12px] font-semibold text-text-3 uppercase tracking-wide mb-3">KI-generierte CSV Parser</div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {aiGenerated.map(t => <TemplateCard key={t.id} template={t} />)}
             </div>
           </div>
@@ -763,7 +761,7 @@ function TemplatesTab() {
         {manual.length > 0 && (
           <div>
             <div className="text-[12px] font-semibold text-text-3 uppercase tracking-wide mb-3">Manuelle CSV Vorlagen</div>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {manual.map(t => <TemplateCard key={t.id} template={t} />)}
             </div>
           </div>

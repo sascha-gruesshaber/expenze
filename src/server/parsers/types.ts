@@ -98,7 +98,7 @@ export const CATEGORY_RULES: [RegExp, string][] = [
   [/BAHN|DB Vertrieb|FLIXBUS|MVV|ÖPNV|Nahverkehr/i, 'ÖPNV & Nahverkehr'],
   [/FLUG|LUFTHANSA|TAXI|UBER|BOOKING|AIRBNB|Hotel/i, 'Reisen & Urlaub'],
   [/Kontoführung|Abschluss/i, 'Bankgebühren'],
-  [/Aufrundkonto|Aufrundung|Sparrate|Sparen\s|Depot|ETF/i, 'Sparen & Anlage'],
+  [/Aufrundkonto|Aufrundung|Sparrate|Sparen\s|\bDepot\b|\bETF\b/i, 'Sparen & Anlage'],
   [/LIEFERANDO|PIZZA|MCDONALDS|BURGER KING|SUBWAY|STARBUCKS|RESTAURANT|IMBISS/i, 'Restaurant & Lieferdienst'],
   [/SPOTIFY|NETFLIX|DISNEY|APPLE\.COM|GOOGLE \*|DAZN|YOUTUBE/i, 'Abonnements & Streaming'],
   [/PAYPAL/i, 'Online Shopping'],

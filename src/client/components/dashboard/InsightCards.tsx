@@ -43,7 +43,7 @@ const ANOMALY_ICON: Record<Anomaly['kind'], React.ReactNode> = {
   price_change: <ArrowUpRight size={14} className="text-exp-red" />,
 };
 
-export function ReviewCard({ month, account }: { month?: string; account?: string }) {
+export function ReviewCard({ month, account, latestDate, showAnomalies = true }: { month?: string; account?: string; latestDate?: string | null; showAnomalies?: boolean }) {
   const { data: review, isLoading } = useMonthlyReview(month);
   const generate = useGenerateReview();
   const { data: anomalies } = useAnomalies(account);
@@ -74,6 +74,9 @@ export function ReviewCard({ month, account }: { month?: string; account?: strin
             ))}
             <div className="flex items-center gap-2 text-[11px] text-text-3 pt-1">
               {review.preliminary && <span className="px-1.5 py-0.5 rounded bg-surface-2">vorläufig</span>}
+              {review.data_until && latestDate && latestDate > review.data_until && (
+                <span className="px-1.5 py-0.5 rounded bg-exp-amber/10 text-exp-amber">neue Buchungen seit {fmtDate(review.data_until)}</span>
+              )}
               <span>erstellt {new Date(review.generated_at).toLocaleDateString('de-DE')}</span>
               <button onClick={() => month && generate.mutate(month)} disabled={generate.isPending} className="ml-auto flex items-center gap-1 hover:text-text">
                 <RefreshCw size={11} className={generate.isPending ? 'animate-spin' : ''} /> aktualisieren
@@ -95,8 +98,8 @@ export function ReviewCard({ month, account }: { month?: string; account?: strin
           </div>
         )}
 
-        <div className="pt-2">
-          <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-2">Auffällig</div>
+        {showAnomalies && <div className="pt-2">
+          <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-2">Auffällig in den letzten Wochen</div>
           {items.length === 0 ? (
             <div className="text-[13px] text-text-3">Nichts Ungewöhnliches in den letzten Wochen.</div>
           ) : (
@@ -113,7 +116,7 @@ export function ReviewCard({ month, account }: { month?: string; account?: strin
               ))}
             </div>
           )}
-        </div>
+        </div>}
       </div>
     </Card>
   );
@@ -190,10 +193,15 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
           ) : (
             <>
               <span className="text-[13px] text-text font-semibold tabular-nums">{eur0(c.spent)}</span>
-              <span className="text-[11px] text-text-3 tabular-nums min-w-[70px] text-right">
+              <button
+                onClick={() => onEdit(true)}
+                title={c.budget ? 'Budget ändern' : 'Budget setzen'}
+                aria-label={`Budget für ${c.category} ${c.budget ? 'ändern' : 'setzen'}`}
+                className="inline-flex items-center justify-end gap-1 min-w-[84px] min-h-[24px] -my-1 px-1.5 rounded-md text-[11px] text-text-3 tabular-nums hover:bg-surface-2 hover:text-text-2"
+              >
                 {c.budget ? `von ${eur0(c.budget)}` : c.avg > 0 ? `Ø ${eur0(c.avg)}` : 'neu'}
-              </span>
-              <button onClick={() => onEdit(true)} aria-label="Budget bearbeiten" className="opacity-40 md:opacity-0 group-hover:opacity-100 text-text-3 hover:text-text"><Pencil size={11} /></button>
+                <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
+              </button>
             </>
           )}
         </div>

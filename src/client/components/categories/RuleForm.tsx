@@ -46,8 +46,8 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
   const [customCategory, setCustomCategory] = useState('');
   const [isCustom, setIsCustom] = useState(false);
   const [pattern, setPattern] = useState(initial?.pattern || '');
-  const [matchField, setMatchField] = useState(initial?.match_field || 'description');
-  const [matchType, setMatchType] = useState(initial?.match_type || 'regex');
+  const [matchField, setMatchField] = useState(initial?.match_field || 'both');
+  const [matchType, setMatchType] = useState(initial?.match_type || 'keyword');
   const [priority, setPriority] = useState(initial?.priority ?? 100);
   const [error, setError] = useState('');
   const { data: categories = [] } = useCategoryList();

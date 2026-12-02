@@ -48,7 +48,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
                 return gradient;
               },
               fill: true,
-              tension: 0.4,
+              tension: 0.15,
               borderWidth: 2.5,
               pointRadius: 0,
               pointHoverRadius: 5,
@@ -67,7 +67,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
                 return gradient;
               },
               fill: true,
-              tension: 0.4,
+              tension: 0.15,
               borderWidth: 2.5,
               pointRadius: 0,
               pointHoverRadius: 5,
@@ -132,8 +132,9 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               border: { display: false },
             },
             y: {
+              beginAtZero: true,
               ticks: {
-                color: '#A8A29E',
+                color: '#7F7872',
                 font: { family: 'DM Sans', size: 11 },
                 callback: (v) => fmt(v as number),
                 maxTicksLimit: 5,

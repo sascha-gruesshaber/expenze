@@ -2,7 +2,7 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Sparkles, Loader2, Check, X, Bot, ChevronDown, ChevronRight, Repeat, CheckCheck, CircleSlash, AlertCircle, PartyPopper } from 'lucide-react';
 import {
-  useSuggestions, useRefreshSuggestions, useDecideSuggestion, useSuggestionTransactions, useCategoryList,
+  useSuggestions, useRefreshSuggestions, useDecideSuggestion, useSuggestionTransactions, useCategoryList, useApiKey,
   type CategorySuggestion,
 } from '../api/hooks';
 import { fmtDate, formatEUR } from '../lib/format';
@@ -25,6 +25,8 @@ function ReviewPage() {
   const refresh = useRefreshSuggestions();
   const decide = useDecideSuggestion();
   const { data: categories = [] } = useCategoryList();
+  const { data: apiKey } = useApiKey();
+  const noKey = !!apiKey && !apiKey.hasKey;
   const { toast } = useToast();
   const items = data?.items ?? [];
   const run = data?.run;
@@ -110,7 +112,8 @@ function ReviewPage() {
             )}
             <button
               onClick={() => refresh.mutate()}
-              disabled={!!run?.running || refresh.isPending}
+              disabled={!!run?.running || refresh.isPending || noKey}
+              title={noKey ? 'Dafür wird ein API-Key benötigt' : undefined}
               className="px-3 py-2 text-[12px] font-medium text-white bg-accent rounded-xl hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
               {run?.running ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
@@ -118,6 +121,16 @@ function ReviewPage() {
             </button>
           </div>
         </div>
+        {noKey && (
+          <div className="mt-3 text-[13px] text-exp-amber bg-exp-amber/10 border border-exp-amber/20 rounded-xl px-4 py-2.5">
+            Für KI-Vorschläge brauchst du einen OpenRouter-Key in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link>.
+            {' '}Ohne KI geht es auch von Hand:{' '}
+            <Link to="/transactions" search={{ category: 'Sonstiges', sort: 'counterparty', order: 'asc' } as any} className="underline">
+              Buchungen in „Sonstiges“ nach Empfänger sortiert
+            </Link>{' '}
+            – Kategorie anklicken, ändern, und mit „Auch N weitere“ oder „+ Regel“ gleich alle gleichartigen erledigen.
+          </div>
+        )}
         {(data?.unsuggested ?? 0) > 0 && !run?.running && (
           <div className="mt-3 text-[12px] text-text-2">
             {data!.unsuggested} {data!.unsuggested === 1 ? 'Empfänger hat' : 'Empfänger haben'} noch keinen Vorschlag.

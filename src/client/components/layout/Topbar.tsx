@@ -100,6 +100,8 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
   }, [filters.account, accounts, groups]);
 
   const hasFilter = filters.year || filters.month || filters.dateFrom;
+  // Seiten, auf die Zeitraum und Konto keinen Einfluss haben
+  const showPickers = !['/import', '/accounts', '/settings', '/templates', '/chat', '/review'].includes(location.pathname);
 
   return (
     <div className="px-4 md:px-8 py-3 border-b border-border flex items-center justify-between gap-3 bg-surface sticky top-0 z-10">
@@ -113,7 +115,7 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
         </button>
         <h1 className="font-heading font-bold text-[15px] md:text-lg tracking-tight text-text truncate">{title}</h1>
       </div>
-      <div className="flex gap-1.5 items-center shrink-0">
+      {showPickers && <div className="flex gap-1.5 items-center shrink-0">
         <PeriodPicker
           filters={filters}
           setFilters={setFilters}
@@ -136,7 +138,7 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
             selectedBank={selectedBank}
           />
         )}
-      </div>
+      </div>}
     </div>
   );
 }

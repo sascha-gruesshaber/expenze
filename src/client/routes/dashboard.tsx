@@ -23,7 +23,7 @@ function DashboardPage() {
   const navigate = useNavigate();
   const { data: summary, isLoading: summaryLoading } = useSummary(filters.account);
   const { data: monthly = [] } = useMonthlyAnalysis(filters.account);
-  const { data: recentTx = [] } = useTransactions({ ...filters, limit: '10' });
+  const { data: recentTx = [] } = useTransactions({ ...filters, limit: '6' });
   // Monatsbezogene Auswertungen: gewählter Monat oder neuester Monat mit Daten
   const focusMonth = filters.year && filters.month ? `${filters.year}-${filters.month.padStart(2, '0')}` : undefined;
   const { data: overview } = useMonthOverview(filters.account, focusMonth);
@@ -97,16 +97,15 @@ function DashboardPage() {
         >
           <AreaChart data={chartData} onMonthClick={openMonth} />
         </Card>
-        <ReviewCard month={overview?.month} account={filters.account} />
+        {/* Auffälligkeiten beziehen sich auf die letzten Wochen, also nur beim neuesten Monat zeigen */}
+        <ReviewCard month={overview?.month} account={filters.account} latestDate={overview?.latest_date} showAnomalies={!focusMonth || !!overview?.is_current} />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         <BudgetCard overview={overview} account={filters.account} />
         <RecurringCard account={filters.account} />
         <Card title="Letzte Buchungen" right={<Link to="/transactions" search={(filters.account ? { account: filters.account } : {}) as any} className="hover:text-text">alle</Link>}>
-          <div className="max-h-[420px] overflow-y-auto -mx-1 px-1">
-            <RecentTransactions transactions={recentTx} />
-          </div>
+          <RecentTransactions transactions={recentTx} />
         </Card>
       </div>
 

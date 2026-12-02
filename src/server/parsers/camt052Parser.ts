@@ -214,6 +214,32 @@ function mapPrtryCode(code: string): string {
   return '';
 }
 
+/** Saldo (<Bal>) mit Typcode, z. B. OPBD/PRCD (Anfang) oder CLBD (Ende); Soll = negativ. */
+function balanceOf(rptXml: string, codes: string[]): number | null {
+  for (const bal of getAllBlocks(rptXml, 'Bal')) {
+    const code = getTag(getTag(bal, 'Tp'), 'Cd');
+    if (!codes.includes(code)) continue;
+    const value = parseFloat(getTag(bal, 'Amt'));
+    if (isNaN(value)) continue;
+    return getTag(bal, 'CdtDbtInd') === 'DBIT' ? -value : value;
+  }
+  return null;
+}
+
+/**
+ * Laufenden Saldo aus dem Anfangssaldo berechnen. Nur wenn das Ergebnis exakt
+ * zum Schlusssaldo passt (sonst fehlen Buchungen oder die Reihenfolge stimmt nicht).
+ */
+function applyRunningBalance(rptXml: string, txs: ParsedTransaction[]) {
+  const opening = balanceOf(rptXml, ['OPBD', 'PRCD']);
+  const closing = balanceOf(rptXml, ['CLBD']);
+  if (opening === null || closing === null || txs.length === 0) return;
+  let run = opening;
+  const balances = txs.map(t => (run = Math.round((run + (t.direction === 'credit' ? t.amount : -t.amount)) * 100) / 100));
+  if (Math.abs(run - closing) >= 0.005) return;
+  txs.forEach((t, i) => { if (t.balance_after === null) t.balance_after = balances[i]; });
+}
+
 export function parseCAMT052(text: string, filename: string): ParsedTransaction[] {
   const transactions: ParsedTransaction[] = [];
 
@@ -224,14 +250,17 @@ export function parseCAMT052(text: string, filename: string): ParsedTransaction[
   for (const rptXml of rptBlocks) {
     const account = parseAccount(rptXml);
     const entryBlocks = getAllBlocks(rptXml, 'Ntry');
+    const reportTxs: ParsedTransaction[] = [];
 
     for (const ntryXml of entryBlocks) {
       const tx = parseEntry(ntryXml, account);
       if (tx) {
         tx.source_file = filename;
-        transactions.push(tx);
+        reportTxs.push(tx);
       }
     }
+    applyRunningBalance(rptXml, reportTxs);
+    transactions.push(...reportTxs);
   }
 
   return transactions;

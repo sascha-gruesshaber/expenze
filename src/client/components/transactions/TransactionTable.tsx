@@ -75,11 +75,23 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
               <tr
                 key={tx.id}
                 onClick={() => onOpen?.(tx)}
-                className={`transition-colors ${onOpen ? 'cursor-pointer' : ''} ${isSel ? 'bg-accent/5' : 'hover:bg-surface-2/50'} ${isTransfer(tx) ? 'opacity-70' : ''}`}
+                tabIndex={onOpen ? 0 : undefined}
+                onKeyDown={(e) => { if (onOpen && e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); onOpen(tx); } }}
+                aria-label={onOpen ? `${tx.counterparty || 'Buchung'} öffnen` : undefined}
+                className={`transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${onOpen ? 'cursor-pointer' : ''} ${isSel ? 'bg-accent/5' : 'hover:bg-surface-2/50'} ${isTransfer(tx) ? 'opacity-70' : ''}`}
               >
                 {selectable && (
-                  <td className="px-4 py-3 border-b border-border/60" onClick={(e) => { e.stopPropagation(); onToggleSelect!(tx.id, e.shiftKey); }}>
-                    <input type="checkbox" checked={!!isSel} readOnly className="accent-accent pointer-events-none" aria-label="Auswählen" />
+                  <td
+                    className="px-4 py-3 border-b border-border/60 select-none"
+                    onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+                    onClick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) onToggleSelect!(tx.id, e.shiftKey); }}
+                  >
+                    <input
+                      type="checkbox" checked={!!isSel} readOnly
+                      onClick={(e) => { e.stopPropagation(); onToggleSelect!(tx.id, e.shiftKey); }}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      className="accent-accent cursor-pointer" aria-label="Auswählen"
+                    />
                   </td>
                 )}
                 <td className="px-4 py-3 border-b border-border/60 text-[13px] text-text-2 whitespace-nowrap align-top">

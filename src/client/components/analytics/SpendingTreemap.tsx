@@ -34,8 +34,9 @@ export function SpendingTreemap() {
         value="value"
         valueFormat=" >-.0f"
         margin={{ top: 0, right: 0, bottom: 0, left: 0 }}
-        labelSkipSize={40}
-        label={(node: any) => `${node.id}`}
+        labelSkipSize={56}
+        orientLabel={false}
+        label={(node: any) => (node.width > 90 ? `${node.id} · ${fmtEuro(node.value)}` : `${node.id}`)}
         labelTextColor={{ from: 'color', modifiers: [['darker', 2.5]] }}
         enableParentLabel={false}
         colors={(node: any) => node.data.color || '#A8A29E'}

@@ -6,7 +6,7 @@ import { prisma } from './prisma.js';
 import { getModelForUser, getApiKeyForUser, OPENROUTER_BASE } from './ai.js';
 import { serialize, excludeTransfersSql } from './sqlHelpers.js';
 import { buildTransactionFilter } from './transactionRoutes.js';
-import { findRecurring, findAnomalies, monthOverview, latestDataDate } from './insights.js';
+import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
 import { ruleMatches } from './parsers/types.js';
 
 const chatRouter = Router();
@@ -23,21 +23,54 @@ function str(v: unknown): string | undefined {
 const FROM = ' FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id';
 const r2 = (n: unknown) => Math.round(Number(n || 0) * 100) / 100;
 
+// Schemas: echte Typen, damit auch kleinere Modelle sehen, was erwartet wird.
+// Zahlen dürfen auch als String kommen (häufiger Modellfehler).
+const num = z.union([z.number(), z.string()]);
+const isoDate = z.string().describe('Datum YYYY-MM-DD');
+const direction = z.enum(['debit', 'credit']);
+
 /** Gemeinsame Filterfelder aller Auswertungs-Tools. */
 const filterFields = {
-  year: z.any().optional().describe('Jahr, z. B. "2025"'),
-  month: z.any().optional().describe('Monat 1–12 (nur zusammen mit year sinnvoll)'),
-  dateFrom: z.any().optional().describe('Startdatum YYYY-MM-DD (inklusive)'),
-  dateTo: z.any().optional().describe('Enddatum YYYY-MM-DD (inklusive)'),
-  category: z.any().optional().describe('Exakter Kategorie-Name'),
-  counterparty: z.any().optional().describe('Exakter Empfänger-/Auftraggebername (für Teilsuche: search)'),
-  search: z.any().optional().describe('Teilsuche in Empfänger, Beschreibung, Verwendungszweck, IBAN, Notiz'),
-  direction: z.any().optional().describe('debit = Ausgaben, credit = Einnahmen'),
-  min: z.any().optional().describe('Mindestbetrag in EUR'),
-  max: z.any().optional().describe('Höchstbetrag in EUR'),
-  account_id: z.any().optional().describe('Konto-ID'),
-  group_id: z.any().optional().describe('Kontogruppen-ID'),
+  year: num.optional().describe('Jahr, z. B. 2025'),
+  month: num.optional().describe('Monat 1–12 (nur zusammen mit year)'),
+  dateFrom: isoDate.optional().describe('Startdatum YYYY-MM-DD (inklusive)'),
+  dateTo: isoDate.optional().describe('Enddatum YYYY-MM-DD (inklusive)'),
+  category: z.string().optional().describe('Exakter Kategorie-Name aus der Liste im Systemprompt'),
+  counterparty: z.string().optional().describe('Exakter Empfänger-/Auftraggebername (für Teilsuche: search)'),
+  search: z.string().optional().describe('Teilsuche in Empfänger, Beschreibung, Verwendungszweck, IBAN, Notiz'),
+  direction: direction.optional().describe('debit = Ausgaben, credit = Einnahmen'),
+  min: num.optional().describe('Mindestbetrag in EUR (Beträge sind immer positiv)'),
+  max: num.optional().describe('Höchstbetrag in EUR'),
+  account_id: num.optional().describe('Konto-ID'),
+  group_id: num.optional().describe('Kontogruppen-ID'),
 };
+
+const scopeFields = {
+  account_id: num.optional().describe('Nur dieses Konto'),
+  group_id: num.optional().describe('Nur diese Kontogruppe'),
+};
+
+async function scopeFrom(raw: any, userId: string): Promise<Scope | undefined> {
+  if (raw?.group_id) {
+    const accounts = await prisma.bankAccount.findMany({ where: { userId, group_id: parseInt(String(raw.group_id)) }, select: { id: true } });
+    return { accountIds: accounts.length ? accounts.map(a => a.id) : [-1] };
+  }
+  if (raw?.account_id) return { accountIds: [parseInt(String(raw.account_id))] };
+  return undefined;
+}
+
+/** „6“, „2025-6“, „2025-06“ → „2025-06“ (Jahr ohne Angabe: Jahr der neuesten Daten). */
+function normMonth(v: unknown, latest: string | null): string | undefined {
+  const s = String(v ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}`;
+  m = s.match(/^(\d{1,2})$/);
+  if (m && latest) return `${latest.slice(0, 4)}-${m[1].padStart(2, '0')}`;
+  return undefined;
+}
+
+const dayCount = (from?: string, to?: string) =>
+  from && to ? Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1 : null;
 
 const FILTER_KEYS = ['year', 'month', 'dateFrom', 'dateTo', 'category', 'counterparty', 'search', 'direction', 'min', 'max', 'account_id', 'group_id'] as const;
 
@@ -122,8 +155,8 @@ export function buildTools(userId: string) {
     description: 'Einzelne Buchungen suchen. Liefert die passenden Buchungen (neueste zuerst oder nach Betrag), die Gesamtanzahl und Summen über ALLE Treffer sowie einen Link auf die gefilterte Liste.',
     inputSchema: z.object({
       ...filterFields,
-      sort: z.any().optional().describe('"date" (Standard) oder "amount" (größte zuerst)'),
-      limit: z.any().optional().describe('Anzahl Buchungen (Standard 15, max. 50)'),
+      sort: z.enum(['date', 'amount']).optional().describe('date (Standard, neueste zuerst) oder amount (größte zuerst)'),
+      limit: num.optional().describe('Anzahl Buchungen (Standard 15, max. 50)'),
     }),
   }).server(safe('queryTransactions', async (raw) => {
     const q = pickFilter(raw);
@@ -134,18 +167,23 @@ export function buildTools(userId: string) {
       `SELECT t.id, t.bu_date as date, t.amount, t.direction, t.counterparty, t.description, t.category, t.is_transfer, a.name as account${FROM}${where} ORDER BY ${order} LIMIT ?`,
       ...params, limit,
     );
+    // Summen ohne Umbuchungen (wie aggregate), Umbuchungen separat
+    const sumParams = [...params];
     const totals: any[] = await prisma.$queryRawUnsafe(
       `SELECT COUNT(*) as total,
         COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount ELSE 0 END), 0) as income,
-        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses${FROM}${where}`,
-      ...params,
+        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses${FROM}${where}${excludeTransfersSql(sumParams, userId)}`,
+      ...sumParams,
     );
+    const all: any[] = await prisma.$queryRawUnsafe(`SELECT COUNT(*) as total, COALESCE(SUM(t.amount), 0) as sum${FROM}${where}`, ...params);
     const t = serialize(totals[0]);
+    const a = serialize(all[0]);
     return serialize({
       transactions: items.map(i => ({ ...i, description: String(i.description || '').slice(0, 80), is_transfer: !!Number(i.is_transfer) })),
-      total_count: Number(t.total),
+      total_count: Number(a.total),
       income: r2(t.income),
       expenses: r2(t.expenses),
+      transfers: { count: Number(a.total) - Number(t.total), note: 'Umbuchungen zwischen eigenen Konten sind in income/expenses nicht enthalten' },
       shown: items.length,
       link: transactionsLink(q),
     });
@@ -156,8 +194,8 @@ export function buildTools(userId: string) {
     description: 'Summen gruppiert nach category, counterparty, month, year, weekday oder account. Umbuchungen zwischen eigenen Konten sind ausgeschlossen. Für „Wo gebe ich am meisten aus?“, „Top-Händler“, Monatsverläufe, Wochentagsmuster.',
     inputSchema: z.object({
       ...filterFields,
-      groupBy: z.any().describe('category | counterparty | month | year | weekday | account'),
-      limit: z.any().optional().describe('Anzahl Gruppen (Standard 15, max. 50); Zeitgruppen werden immer vollständig geliefert'),
+      groupBy: z.enum(['category', 'counterparty', 'month', 'year', 'weekday', 'account']),
+      limit: num.optional().describe('Anzahl Gruppen (Standard 15, max. 50); Zeitgruppen werden immer vollständig geliefert'),
     }),
   }).server(safe('aggregate', async (raw) => {
     const q = pickFilter(raw);
@@ -169,14 +207,13 @@ export function buildTools(userId: string) {
     name: 'comparePeriods',
     description: 'Vergleicht zwei Zeiträume (z. B. dieser vs. letzter Monat, 2024 vs. 2025), gruppiert nach Kategorie oder Empfänger. Liefert Summe A, Summe B und Differenz je Gruppe, größte Veränderungen zuerst.',
     inputSchema: z.object({
-      fromA: z.any().describe('Start Zeitraum A, YYYY-MM-DD'),
-      toA: z.any().describe('Ende Zeitraum A, YYYY-MM-DD'),
-      fromB: z.any().describe('Start Zeitraum B, YYYY-MM-DD'),
-      toB: z.any().describe('Ende Zeitraum B, YYYY-MM-DD'),
-      groupBy: z.any().optional().describe('category (Standard) oder counterparty'),
-      direction: z.any().optional().describe('debit (Standard) oder credit'),
-      account_id: z.any().optional(),
-      group_id: z.any().optional(),
+      fromA: isoDate.describe('Start Zeitraum A, YYYY-MM-DD'),
+      toA: isoDate.describe('Ende Zeitraum A, YYYY-MM-DD'),
+      fromB: isoDate.describe('Start Zeitraum B, YYYY-MM-DD'),
+      toB: isoDate.describe('Ende Zeitraum B, YYYY-MM-DD'),
+      groupBy: z.enum(['category', 'counterparty']).optional().describe('Standard: category'),
+      direction: direction.optional().describe('Standard: debit'),
+      ...scopeFields,
     }),
   }).server(safe('comparePeriods', async (raw) => {
     const groupBy = raw.groupBy === 'counterparty' ? 'counterparty' : 'category';
@@ -190,19 +227,27 @@ export function buildTools(userId: string) {
       const vb = b.rows.find(r => r.key === key)?.[metric] ?? 0;
       return { key, a: va, b: vb, delta: r2(vb - va), delta_pct: va ? Math.round(((vb - va) / va) * 100) : null };
     }).sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta));
-    return { groupBy, total_a: a.total, total_b: b.total, delta: r2(b.total - a.total), rows: rows.slice(0, 20) };
+    return {
+      groupBy,
+      days_a: dayCount(str(raw.fromA), str(raw.toA)),
+      days_b: dayCount(str(raw.fromB), str(raw.toB)),
+      total_a: a.total, total_b: b.total, delta: r2(b.total - a.total),
+      hint: 'Bei unterschiedlich langen Zeiträumen auf Tage/Monate normieren, bevor du vergleichst.',
+      rows: rows.slice(0, 20),
+    };
   }));
 
   const getRecurring = toolDefinition({
     name: 'findRecurring',
     description: 'Erkennt wiederkehrende Zahlungen (Abos, Verträge, Miete, Gehalt) mit Rhythmus, Betrag, Monatskosten, nächster Fälligkeit und Preisänderungen.',
     inputSchema: z.object({
-      direction: z.any().optional().describe('debit (Standard) = Fixkosten/Abos, credit = regelmäßige Einnahmen'),
-      include_inactive: z.any().optional().describe('true = auch beendete Zahlungen'),
+      direction: direction.optional().describe('debit (Standard) = Fixkosten/Abos, credit = regelmäßige Einnahmen'),
+      include_inactive: z.boolean().optional().describe('true = auch beendete Zahlungen'),
+      ...scopeFields,
     }),
   }).server(safe('findRecurring', async (raw) => {
     const dir = str(raw.direction) || 'debit';
-    const all = (await findRecurring(userId)).filter(r => r.direction === dir && (raw.include_inactive ? true : r.active));
+    const all = (await findRecurring(userId, await scopeFrom(raw, userId))).filter(r => r.direction === dir && (raw.include_inactive ? true : r.active));
     return {
       items: all.map(r => ({ counterparty: r.counterparty, category: r.category, rhythm: r.rhythm, amount: r.amount, monthly_cost: r.monthly_cost, next_date: r.next_date, last_date: r.last_date, active: r.active, price_change: r.price_change })),
       monthly_total: r2(all.filter(r => r.active).reduce((s, r) => s + r.monthly_cost, 0)),
@@ -212,15 +257,29 @@ export function buildTools(userId: string) {
 
   const getAnomalies = toolDefinition({
     name: 'findAnomalies',
-    description: 'Findet Auffälligkeiten: ungewöhnlich hohe Beträge, Kategorien deutlich über dem Schnitt, neue Abos, Preiserhöhungen.',
-    inputSchema: z.object({}).passthrough(),
-  }).server(safe('findAnomalies', async () => ({ items: await findAnomalies(userId) })));
+    description: 'Findet Auffälligkeiten der letzten Wochen (bezogen auf die neueste Buchung): ungewöhnlich hohe Beträge, Kategorien deutlich über dem Schnitt, neue Abos, Preiserhöhungen. amount = Auswirkung aufs Jahr in EUR.',
+    inputSchema: z.object({ ...scopeFields }),
+  }).server(safe('findAnomalies', async (raw) => ({ items: await findAnomalies(userId, await scopeFrom(raw, userId)) })));
 
   const getMonthOverview = toolDefinition({
     name: 'getMonthOverview',
     description: 'Monatsbilanz: Einnahmen, Ausgaben und je Kategorie Ausgaben, 6-Monats-Schnitt, Budget und Hochrechnung bis Monatsende.',
-    inputSchema: z.object({ month: z.any().optional().describe('YYYY-MM, Standard: neuester Monat mit Daten') }),
-  }).server(safe('getMonthOverview', async (raw) => monthOverview(userId, str(raw.month))));
+    inputSchema: z.object({ month: z.string().optional().describe('YYYY-MM, Standard: neuester Monat mit Daten'), ...scopeFields }),
+  }).server(safe('getMonthOverview', async (raw) => {
+    const scope = await scopeFrom(raw, userId);
+    const month = raw.month ? normMonth(raw.month, await latestDataDate(userId, scope)) : undefined;
+    if (raw.month && !month) return { error: 'month bitte als YYYY-MM angeben' };
+    return monthOverview(userId, month, scope);
+  }));
+
+  const getBalance = toolDefinition({
+    name: 'getBalanceHistory',
+    description: 'Kontostand je Monatsende (Summe und je Konto), soweit die Importe Salden enthalten.',
+    inputSchema: z.object({ ...scopeFields }),
+  }).server(safe('getBalanceHistory', async (raw) => {
+    const h = await balanceHistory(userId, await scopeFrom(raw, userId));
+    return h.series.length ? { ...h, series: h.series.slice(-24) } : { series: [], note: 'Keine Salden in den importierten Daten' };
+  }));
 
   const getAccounts = toolDefinition({
     name: 'getAccounts',
@@ -255,9 +314,9 @@ export function buildTools(userId: string) {
     description: 'Schlägt vor, Buchungen einer Kategorie zuzuordnen. Ändert NICHTS — der Nutzer sieht eine Karte mit Vorschau und bestätigt selbst. Entweder transaction_ids oder Filterfelder angeben.',
     inputSchema: z.object({
       ...filterFields,
-      transaction_ids: z.array(z.any()).optional().describe('Konkrete Buchungs-IDs (aus queryTransactions)'),
-      new_category: z.any().describe('Ziel-Kategorie'),
-      reason: z.any().optional().describe('Kurze Begründung für den Nutzer'),
+      transaction_ids: z.array(num).optional().describe('Konkrete Buchungs-IDs (aus queryTransactions)'),
+      new_category: z.string().describe('Ziel-Kategorie'),
+      reason: z.string().optional().describe('Kurze Begründung für den Nutzer'),
     }),
   }).server(safe('proposeCategoryChange', async (raw) => {
     const category = str(raw.new_category);
@@ -295,11 +354,11 @@ export function buildTools(userId: string) {
     name: 'proposeRule',
     description: 'Schlägt eine Kategorisierungsregel für künftige Importe vor (mit Vorschau der Treffer). Legt NICHTS an — der Nutzer bestätigt in einer Karte.',
     inputSchema: z.object({
-      pattern: z.any().describe('Suchmuster, z. B. "REWE" oder eine IBAN/Gläubiger-ID'),
-      match_field: z.any().optional().describe('counterparty (Standard) | description | counterparty_iban | creditor_id'),
-      match_type: z.any().optional().describe('keyword (Standard, Teiltext) | exact | regex'),
-      category: z.any().describe('Ziel-Kategorie'),
-      reason: z.any().optional(),
+      pattern: z.string().describe('Suchmuster, z. B. "REWE" oder eine IBAN/Gläubiger-ID'),
+      match_field: z.enum(['counterparty', 'description', 'counterparty_iban', 'creditor_id']).optional().describe('Standard: counterparty'),
+      match_type: z.enum(['keyword', 'exact', 'regex']).optional().describe('keyword (Standard, Teiltext) | exact | regex'),
+      category: z.string().describe('Ziel-Kategorie'),
+      reason: z.string().optional(),
     }),
   }).server(safe('proposeRule', async (raw) => {
     const rule = {
@@ -333,9 +392,9 @@ export function buildTools(userId: string) {
     name: 'proposeBudget',
     description: 'Schlägt ein Monatsbudget für eine Kategorie vor (z. B. auf Basis des Durchschnitts). Setzt NICHTS — der Nutzer bestätigt in einer Karte.',
     inputSchema: z.object({
-      category: z.any().describe('Kategorie'),
-      amount: z.any().describe('Monatsbetrag in EUR'),
-      reason: z.any().optional(),
+      category: z.string().describe('Kategorie'),
+      amount: num.describe('Monatsbetrag in EUR'),
+      reason: z.string().optional(),
     }),
   }).server(safe('proposeBudget', async (raw) => {
     const amount = Number(String(raw.amount).replace(',', '.'));
@@ -345,7 +404,7 @@ export function buildTools(userId: string) {
     return { proposal: 'budget', category: String(raw.category), amount: r2(amount), avg: c?.avg ?? 0, current_budget: c?.budget ?? null, reason: str(raw.reason) || null };
   }));
 
-  return [queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getAccounts, getBudgets, proposeCategoryChange, proposeRule, proposeBudget];
+  return [queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getBudgets, proposeCategoryChange, proposeRule, proposeBudget];
 }
 
 // ── System prompt ───────────────────────────────────────────────────
@@ -361,19 +420,25 @@ export async function buildSystemPrompt(userId: string): Promise<string> {
     latestDataDate(userId),
   ]);
   const fmt = (d?: string | null) => d ? d.split('-').reverse().join('.') : '—';
+  const latestMonth = latest?.slice(0, 7);
+  const prevMonth = latest ? new Date(Date.UTC(+latest.slice(0, 4), +latest.slice(5, 7) - 2, 1)).toISOString().slice(0, 7) : undefined;
+  const TYPE_LABEL: Record<string, string> = { transfer: 'Umbuchung', savings: 'Sparen', fallback: 'Auffang' };
 
   return `Du bist der Finanzassistent von expenze, einer persönlichen Finanz-App. Du arbeitest wie ein aufmerksamer Analyst: erst Daten holen, dann knapp und konkret antworten.
 
-Heute ist der ${today}. Die Daten reichen vom ${fmt(range._min.bu_date)} bis ${fmt(latest)} (${range._count} Buchungen). „Dieser Monat“ meint den Monat der neuesten Buchung, falls der aktuelle Kalendermonat noch keine Daten hat — sag dann dazu, welchen Monat du nimmst.
+Heute ist der ${today}. Die Daten reichen vom ${fmt(range._min.bu_date)} bis ${fmt(latest)} (${range._count} Buchungen).
+Zeitangaben beziehen sich auf die neueste Buchung (${fmt(latest)}), nicht auf heute: „dieser Monat“ = ${latestMonth || '—'}, „letzter Monat“ = ${prevMonth || '—'}, „dieses Jahr“ = ${latest?.slice(0, 4) || '—'}. Ist der Monat noch nicht abgeschlossen, sag das dazu.
+Beträge sind in allen Tools positiv; direction (debit/credit) gibt an, ob Geld raus- oder reingeht.
 
 Konten (id: Name, Bank, Typ${groups.length ? ', Gruppe' : ''}):
 ${accounts.map(a => `- ${a.id}: ${a.name || '—'}, ${a.bank}, ${a.account_type}${a.is_active ? '' : ' (inaktiv)'}${a.group_id ? `, Gruppe ${a.group_id}` : ''}`).join('\n') || '- keine'}
 ${groups.length ? `Kontogruppen: ${groups.map(g => `${g.id} = ${g.name}`).join(', ')}\n` : ''}
-Kategorien: ${categories.map(c => c.name + (c.category_type === 'transfer' ? ' (Umbuchung)' : '')).join(', ')}
+Kategorien: ${categories.map(c => c.name + (TYPE_LABEL[c.category_type] ? ` (${TYPE_LABEL[c.category_type]})` : '')).join(', ')}
 
 Arbeitsweise:
 - Nutze IMMER Tools, bevor du Zahlen nennst. Rate nie.
-- Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“.
+- Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“, für Kontostände „getBalanceHistory“.
+- Rechne nicht selbst nach, wenn ein Tool die Zahl liefert; übernimm Summen und Differenzen aus den Ergebnissen.
 - Sparkonten sind ohne account_id standardmäßig ausgeblendet; Umbuchungen zwischen eigenen Konten zählen nicht als Einnahme oder Ausgabe.
 - Ändern kannst du nichts direkt. Wenn der Nutzer umkategorisieren, eine Regel anlegen oder ein Budget setzen will, nutze proposeCategoryChange, proposeRule oder proposeBudget. Der Nutzer bestätigt den Vorschlag in einer Karte unter deiner Antwort. Formuliere entsprechend („Ich habe dir einen Vorschlag vorbereitet …“).
 - Wenn eine Aussage auf gefilterten Buchungen beruht, verlinke die Liste mit dem „link“ aus dem Tool-Ergebnis als Markdown-Link, z. B. [42 Buchungen ansehen](/transactions?category=Lebensmittel).
@@ -406,7 +471,14 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
       res.status(400).json({ error: 'Ungültige Chat-Anfrage: ' + (err.message || err) });
       return;
     }
-    const { messages, threadId } = params;
+    const { threadId } = params;
+    // Gespeicherte Verläufe werden jedes Mal komplett gesendet: Tool-Ergebnisse vor der
+    // letzten Nutzerfrage kürzen, die Antworttexte enthalten das Wesentliche ohnehin.
+    const lastUser = params.messages.map(m => m.role).lastIndexOf('user');
+    const messages = params.messages.map((m, i) =>
+      i < lastUser && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600
+        ? { ...m, content: m.content.slice(0, 600) + ' … (gekürzt)' }
+        : m);
     const model = await getModelForUser(userId);
     console.log('[Chat] Request from user', userId, '| model:', model, '| messages:', messages.length);
 

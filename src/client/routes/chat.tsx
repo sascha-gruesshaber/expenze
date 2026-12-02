@@ -230,10 +230,18 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
         )}
       </div>
 
-      {error && (
+      {error && !noKey && (
         <div className="px-6 pb-2 max-w-3xl mx-auto w-full">
           <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-500/8 border border-red-500/20 text-[13px] text-red-400">
-            <AlertCircle size={14} /> {error.message || 'Ein Fehler ist aufgetreten'}
+            <AlertCircle size={14} className="shrink-0" /> {chatErrorText(error)}
+          </div>
+        </div>
+      )}
+
+      {noKey && hasMessages && (
+        <div className="px-6 pb-2 max-w-3xl mx-auto w-full">
+          <div className="text-[13px] text-exp-amber bg-exp-amber/10 border border-exp-amber/20 rounded-xl px-4 py-2.5">
+            Für den Assistenten brauchst du einen OpenRouter-Key in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link>.
           </div>
         </div>
       )}
@@ -245,11 +253,11 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(input); } }}
-            placeholder="Frage zu deinen Finanzen …"
+            placeholder={noKey ? 'Erst einen API-Key in den Einstellungen hinterlegen' : 'Frage zu deinen Finanzen …'}
             rows={1}
             className="flex-1 resize-none rounded-xl border border-border bg-surface-2 px-4 py-3 text-[13px] text-text placeholder:text-text-3 focus:outline-hidden focus:border-accent/40 focus:ring-1 focus:ring-accent/20 transition-colors"
             style={{ minHeight: '44px', maxHeight: '120px' }}
-            disabled={isLoading}
+            disabled={isLoading || !!noKey}
           />
           {isLoading ? (
             <button type="button" onClick={stop} title="Stopp"
@@ -257,7 +265,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
               <Square size={16} fill="currentColor" />
             </button>
           ) : (
-            <button type="submit" disabled={!input.trim()} title="Senden"
+            <button type="submit" disabled={!input.trim() || !!noKey} title="Senden"
               className="h-[44px] w-[44px] rounded-xl bg-accent text-white hover:bg-accent/90 transition-colors flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer">
               <Send size={16} />
             </button>
@@ -476,4 +484,15 @@ function SampleList({ samples, more }: { samples: any[]; more: number }) {
       {more > 0 && <div className="px-2.5 py-1.5 text-text-3">… und {more} weitere</div>}
     </div>
   );
+}
+
+/** Technische Fehler (HTTP-Status, Netzwerk) in verständliche deutsche Hinweise übersetzen. */
+function chatErrorText(error: Error): string {
+  const m = error.message || '';
+  if (/401|403|api.?key|unauthori/i.test(m)) return 'Der API-Key wurde abgelehnt. Bitte in den Einstellungen prüfen.';
+  if (/402|credit|insufficient/i.test(m)) return 'Beim KI-Anbieter ist kein Guthaben mehr vorhanden.';
+  if (/429|rate/i.test(m)) return 'Zu viele Anfragen in kurzer Zeit. Bitte gleich noch einmal versuchen.';
+  if (/failed to fetch|network|load failed/i.test(m)) return 'Keine Verbindung zum Server. Bitte Verbindung prüfen und erneut senden.';
+  if (/HTTP error|status/i.test(m)) return 'Der Assistent konnte die Anfrage nicht beantworten. Bitte erneut versuchen.';
+  return m || 'Ein Fehler ist aufgetreten';
 }

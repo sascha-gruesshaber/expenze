@@ -67,7 +67,7 @@ function CategoriesPage() {
             {(suggestions?.items.length ?? 0) > 0 ? (
               <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{suggestions!.items.length}</span>
             ) : sonstigesCount > 0 ? (
-              <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount} offen</span>
+              <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount} in Sonstiges</span>
             ) : null}
           </Link>
         </div>

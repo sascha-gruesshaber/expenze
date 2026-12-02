@@ -176,7 +176,12 @@ async function resolveAccountInMemory(
     }
   }
 
-  const name = tx.bank_name === 'C24' ? 'C24 Smartkonto' : `${tx.bank_name} Girokonto`;
+  // Unterscheidbarer Name: Bank (wenn bekannt, nicht nur das Dateiformat) + letzte vier Stellen
+  const digits = (tx.iban || tx.account_number || '').replace(/\s/g, '');
+  const suffix = digits.length >= 4 ? ` ···${digits.slice(-4)}` : '';
+  const genericFormat = /^(MT940|CAMT|CAMT\.?052|CSV|PDF)\b/i.test(tx.bank_name || '') || /KI-generisch/i.test(tx.bank_name || '');
+  const base = tx.bank_name === 'C24' ? 'C24 Smartkonto' : genericFormat || !tx.bank_name ? 'Girokonto' : `${tx.bank_name} Girokonto`;
+  const name = base + suffix;
   const account = await prisma.bankAccount.create({
     data: {
       name,
@@ -274,7 +279,8 @@ async function parseJob(jobId: number) {
     const needsLook = !!saldoWarning || !!generatedConfig || ext === 'pdf';
 
     await setJob(jobId, {
-      status: autoApprove && !needsLook ? 'confirmed' : 'needs_review',
+      // Nur Duplikate: nichts zu prüfen, Job direkt abschließen
+      status: (autoApprove && !needsLook) || duplicates === transactions.length ? 'confirmed' : 'needs_review',
       bank: detectedBank,
       total: transactions.length,
       duplicates,
