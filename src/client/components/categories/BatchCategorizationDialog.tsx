@@ -291,7 +291,7 @@ export function BatchCategorizationDialog() {
                             <span className="text-[12px] text-text truncate flex-1 font-medium">{s.counterparty}</span>
                             <span className="text-[11px] text-text-3 shrink-0">{s.count} Tx</span>
                             <span className="text-[12px] text-text-2 shrink-0 max-w-[120px] truncate">{s.suggested_category}</span>
-                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${meta.color}`}>
+                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium shrink-0 ${meta.color}`}>
                               <Icon size={9} />
                               {meta.label}
                             </span>
@@ -315,7 +315,7 @@ export function BatchCategorizationDialog() {
                           onClick={stop}
                           className="px-4 py-2 text-[13px] text-red-400 hover:text-red-300 rounded-lg hover:bg-red-400/10 transition-colors inline-flex items-center gap-2"
                         >
-                          <span className="w-2.5 h-2.5 bg-current rounded-sm shrink-0" />
+                          <span className="w-2.5 h-2.5 bg-current rounded-xs shrink-0" />
                           Stoppen
                         </button>
                       )}
@@ -416,7 +416,7 @@ export function BatchCategorizationDialog() {
                     <div
                       key={s.counterparty}
                       className={`p-3 rounded-xl border transition-colors ${
-                        row.selected ? 'border-accent/30 bg-accent/[0.03]' : 'border-border bg-surface'
+                        row.selected ? 'border-accent/30 bg-accent/3' : 'border-border bg-surface'
                       }`}
                     >
                       <div className="flex items-start gap-3">
@@ -430,7 +430,7 @@ export function BatchCategorizationDialog() {
                           <div className="flex items-center gap-2 mb-1">
                             <span className="text-[13px] font-medium text-text truncate">{s.counterparty}</span>
                             <span className="text-[11px] text-text-3 shrink-0">{s.count} Tx</span>
-                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${meta.color}`}>
+                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium shrink-0 ${meta.color}`}>
                               <Icon size={10} />
                               {meta.label}
                             </span>
@@ -439,7 +439,7 @@ export function BatchCategorizationDialog() {
                             <select
                               value={row.category}
                               onChange={(e) => updateRow(s.counterparty, { category: e.target.value })}
-                              className="flex-1 px-2 py-1.5 bg-surface-2 border border-border rounded-lg text-[12px] text-text outline-none focus:border-accent"
+                              className="flex-1 px-2 py-1.5 bg-surface-2 border border-border rounded-lg text-[12px] text-text outline-hidden focus:border-accent"
                             >
                               {allCategories.map(c => (
                                 <option key={c} value={c}>{c}{c === s.suggested_category && s.is_new_category ? ' (neu)' : ''}</option>
@@ -481,7 +481,7 @@ export function BatchCategorizationDialog() {
                       onClick={stop}
                       className="px-3 py-2 text-[12px] text-red-400 hover:text-red-300 rounded-lg hover:bg-red-400/10 transition-colors inline-flex items-center gap-1.5"
                     >
-                      <span className="w-2 h-2 bg-current rounded-sm shrink-0" />
+                      <span className="w-2 h-2 bg-current rounded-xs shrink-0" />
                       Stoppen
                     </button>
                   )}

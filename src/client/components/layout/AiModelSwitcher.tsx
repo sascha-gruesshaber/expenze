@@ -107,7 +107,7 @@ export function AiModelSwitcher() {
               <div className="mx-2 mt-2 px-2.5 py-2 bg-amber-400/10 border border-amber-400/20 rounded-lg">
                 <p className="text-[11px] text-amber-500 font-medium">Kein API-Key konfiguriert</p>
                 <p className="text-[10px] text-text-3 mt-0.5">
-                  Setze <code className="text-[10px] bg-surface-2 px-1 rounded">OPENROUTER_API_KEY</code> in deiner .env
+                  Setze <code className="text-[10px] bg-surface-2 px-1 rounded-sm">OPENROUTER_API_KEY</code> in deiner .env
                   {' '}&mdash;{' '}
                   <button onClick={() => setShowInfo(true)} className="text-accent hover:underline">Anleitung</button>
                 </p>
@@ -143,7 +143,7 @@ export function AiModelSwitcher() {
                     )}
                   </div>
                   {zdrSet.has(m.id) && (
-                    <Shield size={11} className="text-accent/60 shrink-0" title="Zero Data Retention" />
+                    <span title="Zero Data Retention" className="shrink-0 inline-flex"><Shield size={11} className="text-accent/60" /></span>
                   )}
                   {m.removable && (
                     <button
@@ -181,7 +181,7 @@ export function AiModelSwitcher() {
                     }}
                     placeholder="provider/model-name"
                     autoFocus
-                    className="flex-1 min-w-0 text-[12px] bg-surface-2 border border-border rounded px-2 py-1.5 outline-none text-text placeholder:text-text-3 focus:border-accent"
+                    className="flex-1 min-w-0 text-[12px] bg-surface-2 border border-border rounded-sm px-2 py-1.5 outline-hidden text-text placeholder:text-text-3 focus:border-accent"
                   />
                   <button onClick={handleAddCustom} className="p-1.5 text-accent hover:text-accent/80 transition-colors">
                     <Check size={14} />
@@ -208,7 +208,7 @@ export function AiModelSwitcher() {
 
       {/* Info dialog */}
       {showInfo && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40" onClick={() => setShowInfo(false)}>
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/40" onClick={() => setShowInfo(false)}>
           <div
             className="bg-surface rounded-2xl shadow-card-hover border border-border w-full max-w-md mx-4 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
@@ -248,7 +248,7 @@ export function AiModelSwitcher() {
                     {' '}und erstelle einen API-Key
                   </li>
                   <li>
-                    Trage den Key als <code className="text-[11px] bg-surface-2 px-1 py-0.5 rounded">OPENROUTER_API_KEY</code> in deine <code className="text-[11px] bg-surface-2 px-1 py-0.5 rounded">.env</code> Datei ein
+                    Trage den Key als <code className="text-[11px] bg-surface-2 px-1 py-0.5 rounded-sm">OPENROUTER_API_KEY</code> in deine <code className="text-[11px] bg-surface-2 px-1 py-0.5 rounded-sm">.env</code> Datei ein
                   </li>
                   <li>Starte den Server neu</li>
                 </ol>

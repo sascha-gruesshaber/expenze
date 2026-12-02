@@ -35,7 +35,7 @@ export default function BasicSettingsStep({
               onUpdate(patch);
             }}
             placeholder="z.B. Sparkasse München"
-            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
           />
         </div>
         <div>
@@ -44,7 +44,7 @@ export default function BasicSettingsStep({
             value={templateId}
             onChange={(e) => onUpdate({ templateId: e.target.value })}
             placeholder="z.B. csv-sparkasse"
-            className="w-full text-[13px] font-mono px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+            className="w-full text-[13px] font-mono px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
           />
           <div className="text-[11px] text-text-3 mt-1">Eindeutige ID</div>
         </div>
@@ -56,7 +56,7 @@ export default function BasicSettingsStep({
           <select
             value={delimiter}
             onChange={(e) => onUpdate({ delimiter: e.target.value as any })}
-            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent cursor-pointer"
+            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent cursor-pointer"
           >
             <option value="auto">Automatisch</option>
             <option value=";">Semikolon (;)</option>
@@ -70,7 +70,7 @@ export default function BasicSettingsStep({
             value={minColumnsPerRow}
             onChange={(e) => onUpdate({ minColumnsPerRow: parseInt(e.target.value) || 1 })}
             min={1}
-            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
           />
         </div>
       </div>
@@ -81,7 +81,7 @@ export default function BasicSettingsStep({
           value={headerStartsWith}
           onChange={(e) => onUpdate({ headerStartsWith: e.target.value })}
           placeholder="Erste Zeichen der Header-Zeile"
-          className="w-full text-[13px] font-mono px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+          className="w-full text-[13px] font-mono px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
         />
         <div className="text-[11px] text-text-3 mt-1">Die CSV wird anhand dieser Zeichenfolge am Zeilenanfang erkannt</div>
       </div>

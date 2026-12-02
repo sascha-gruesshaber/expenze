@@ -165,11 +165,14 @@ export interface MonthlyData {
   count: number;
 }
 
+/** Kategorie-Typen wie auf dem Server (src/server/defaultRules.ts) */
+export type CategoryType = 'default' | 'savings' | 'transfer' | 'fallback';
+
 export interface CategoryData {
   category: string;
   total: number;
   count: number;
-  category_type: 'default' | 'savings';
+  category_type: CategoryType;
 }
 
 export interface SummaryData {
@@ -325,7 +328,7 @@ export interface CategoryOverview {
   category: string;
   category_id: number;
   is_default: boolean;
-  category_type: 'default' | 'savings';
+  category_type: CategoryType;
   tx_count: number;
   total_debit: number;
   total_credit: number;
@@ -677,7 +680,7 @@ export function useCreateCategory() {
 export function useUpdateCategoryMeta() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: number; name?: string; category_type?: 'default' | 'savings' }) =>
+    mutationFn: ({ id, ...data }: { id: number; name?: string; category_type?: CategoryType }) =>
       apiPatch<{ id: number; name: string; category_type: string }>(`/categories/${id}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['categoryList'] });

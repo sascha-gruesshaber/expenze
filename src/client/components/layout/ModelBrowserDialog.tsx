@@ -84,7 +84,7 @@ export function ModelBrowserDialog({ open, onClose }: Props) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/40" onClick={onClose}>
       <div
         className="bg-surface rounded-2xl shadow-card-hover border border-border w-full max-w-2xl mx-4 overflow-hidden flex flex-col"
         style={{ maxHeight: 'min(80vh, 640px)' }}
@@ -108,7 +108,7 @@ export function ModelBrowserDialog({ open, onClose }: Props) {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Modell suchen..."
               autoFocus
-              className="w-full text-[13px] bg-surface-2 border border-border rounded-lg pl-9 pr-3 py-2 outline-none text-text placeholder:text-text-3 focus:border-accent transition-colors"
+              className="w-full text-[13px] bg-surface-2 border border-border rounded-lg pl-9 pr-3 py-2 outline-hidden text-text placeholder:text-text-3 focus:border-accent transition-colors"
             />
           </div>
 

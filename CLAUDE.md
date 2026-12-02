@@ -14,7 +14,7 @@ npm run start
 
 # Type-checking
 npx tsc --noEmit --project tsconfig.server.json   # server
-npx tsc --noEmit --project tsconfig.json           # client
+npx tsc --noEmit --project tsconfig.client.json    # client (tsconfig.json only has references)
 
 # Database
 npm run db:push       # apply schema changes

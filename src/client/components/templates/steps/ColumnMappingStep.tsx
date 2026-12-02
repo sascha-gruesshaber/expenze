@@ -155,7 +155,7 @@ function FieldRow({
               <select
                 value={mapping?.column || ''}
                 onChange={(e) => onChange({ ...mapping, column: e.target.value, joinColumns: undefined, defaultValue: undefined })}
-                className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent cursor-pointer"
+                className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent cursor-pointer"
               >
                 <option value="">— Spalte wählen —</option>
                 {headers.map((h) => (
@@ -170,7 +170,7 @@ function FieldRow({
                   onChange={(e) => onChange({ ...mapping, fallbackIndex: e.target.value ? parseInt(e.target.value) : undefined })}
                   placeholder="z.B. 3"
                   min={0}
-                  className="w-full text-[12px] px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent mt-1"
+                  className="w-full text-[12px] px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent mt-1"
                 />
               </div>
             </div>
@@ -205,7 +205,7 @@ function FieldRow({
                 <input
                   value={mapping?.joinSeparator ?? ' '}
                   onChange={(e) => onChange({ ...mapping, joinSeparator: e.target.value })}
-                  className="w-full text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent mt-1"
+                  className="w-full text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent mt-1"
                 />
               </div>
             </div>
@@ -217,7 +217,7 @@ function FieldRow({
               value={mapping?.defaultValue ?? ''}
               onChange={(e) => onChange({ defaultValue: e.target.value, column: undefined, joinColumns: undefined })}
               placeholder="z.B. EUR"
-              className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+              className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
             />
           )}
 
@@ -227,7 +227,7 @@ function FieldRow({
               <div className="text-[11px] font-medium text-text-3 mb-1">Vorschau</div>
               <div className="space-y-0.5">
                 {sampleRows.slice(0, 3).map((row, i) => (
-                  <div key={i} className="text-[11px] font-mono text-text-2 bg-surface-2 rounded px-2 py-1 truncate">
+                  <div key={i} className="text-[11px] font-mono text-text-2 bg-surface-2 rounded-sm px-2 py-1 truncate">
                     {getPreviewValue(mapping, headers, row)}
                   </div>
                 ))}

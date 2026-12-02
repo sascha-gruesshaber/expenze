@@ -157,7 +157,7 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                     setNewCategory(e.target.value);
                   }
                 }}
-                className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-none focus:border-accent"
+                className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-hidden focus:border-accent"
                 autoFocus
               >
                 <option value="" disabled>Kategorie wählen...</option>
@@ -168,7 +168,7 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                 <input
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
-                  className="w-full mt-2 px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-none focus:border-accent"
+                  className="w-full mt-2 px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-hidden focus:border-accent"
                   placeholder="Neue Kategorie eingeben..."
                 />
               )}
@@ -284,7 +284,7 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                       <select
                         value={ruleMatchType}
                         onChange={(e) => setRuleMatchType(e.target.value)}
-                        className="w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-none focus:border-accent"
+                        className="w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-hidden focus:border-accent"
                       >
                         <option value="regex">Regex</option>
                         <option value="keyword">Stichwort</option>
@@ -295,7 +295,7 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                       <select
                         value={ruleMatchField}
                         onChange={(e) => setRuleMatchField(e.target.value)}
-                        className="w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-none focus:border-accent"
+                        className="w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-hidden focus:border-accent"
                       >
                         <option value="description">Beschreibung</option>
                         <option value="counterparty">Empfänger</option>
@@ -308,7 +308,7 @@ export function RecategorizeDialog({ transaction, open, onClose }: RecategorizeD
                     <input
                       value={rulePattern}
                       onChange={(e) => setRulePattern(e.target.value)}
-                      className="w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text font-mono outline-none focus:border-accent"
+                      className="w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text font-mono outline-hidden focus:border-accent"
                     />
                     <p className="text-[11px] text-text-3 mt-1">
                       {ruleMatchType === 'regex'

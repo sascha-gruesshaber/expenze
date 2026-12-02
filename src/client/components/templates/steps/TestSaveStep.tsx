@@ -68,7 +68,7 @@ export default function TestSaveStep({
           <input
             value={templateName}
             onChange={(e) => onNameChange(e.target.value)}
-            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+            className="w-full text-[13px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
           />
         </div>
         <div>
@@ -76,7 +76,7 @@ export default function TestSaveStep({
           <input
             value={templateId}
             onChange={(e) => onIdChange(e.target.value)}
-            className="w-full text-[13px] font-mono px-3 py-2 rounded-lg bg-surface-2 border border-border outline-none focus:border-accent"
+            className="w-full text-[13px] font-mono px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
           />
         </div>
       </div>

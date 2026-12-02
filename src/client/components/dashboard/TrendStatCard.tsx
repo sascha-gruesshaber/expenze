@@ -83,7 +83,7 @@ export function TrendStatCard({
           </div>
         )}
       </div>
-      <div className="text-[11px] uppercase tracking-[0.1em] text-text-3 font-medium mb-1">
+      <div className="text-[11px] uppercase tracking-widest text-text-3 font-medium mb-1">
         {label}
       </div>
       <div className={`font-heading font-bold text-2xl tracking-tight ${c.text}`}>

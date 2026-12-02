@@ -69,7 +69,7 @@ export default function CsvUploadStep({ csvText, onCsvLoaded }: Props) {
           value={csvText}
           onChange={(e) => onCsvLoaded(e.target.value)}
           placeholder="Header + Beispielzeilen hier einfügen…"
-          className="w-full h-32 text-[12px] font-mono bg-surface-2 border border-border rounded-lg p-3 outline-none focus:border-accent resize-y placeholder:text-text-3"
+          className="w-full h-32 text-[12px] font-mono bg-surface-2 border border-border rounded-lg p-3 outline-hidden focus:border-accent resize-y placeholder:text-text-3"
         />
       </div>
     </div>

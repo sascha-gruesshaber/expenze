@@ -39,7 +39,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
     onSubmit({ category: effectiveCategory.trim(), pattern: pattern.trim(), match_field: matchField, match_type: matchType, priority });
   };
 
-  const inputClass = 'w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-none focus:border-accent';
+  const inputClass = 'w-full px-3 py-2 bg-surface-2 border border-border rounded-lg text-[13px] text-text outline-hidden focus:border-accent';
   const labelClass = 'block text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-1.5';
 
   return (

@@ -42,7 +42,7 @@ export function Sidebar() {
   const sidebarContent = (
     <aside
       className={`
-        flex-shrink-0 bg-surface border-r border-border flex flex-col h-full
+        shrink-0 bg-surface border-r border-border flex flex-col h-full
         transition-[width] duration-200 ease-in-out
         ${collapsed && !mobileOpen ? 'w-[68px]' : 'w-[240px]'}
       `}
@@ -131,7 +131,7 @@ export function Sidebar() {
             <div className="text-[12px] text-text-2 truncate">{session.user.email}</div>
             <button
               onClick={() => authClient.signOut().then(() => { window.location.href = '/login'; })}
-              className="text-text-3 hover:text-text transition-colors flex-shrink-0 cursor-pointer"
+              className="text-text-3 hover:text-text transition-colors shrink-0 cursor-pointer"
               title="Abmelden"
             >
               <LogOut size={15} strokeWidth={1.5} />
@@ -184,7 +184,7 @@ export function Sidebar() {
       {mobileOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex">
           <div
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm animate-fade-in"
+            className="absolute inset-0 bg-black/40 backdrop-blur-xs animate-fade-in"
             onClick={() => setMobileOpen(false)}
           />
           <div className="relative z-10 animate-slide-in-left">

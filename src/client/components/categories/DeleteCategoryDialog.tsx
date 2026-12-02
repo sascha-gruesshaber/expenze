@@ -50,7 +50,7 @@ export function DeleteCategoryDialog({ category, allCategories, onClose }: Props
           <select
             value={replacement}
             onChange={(e) => setReplacement(e.target.value)}
-            className="w-full text-[13px] bg-surface border border-border rounded-lg px-3 py-2 text-text outline-none focus:border-accent"
+            className="w-full text-[13px] bg-surface border border-border rounded-lg px-3 py-2 text-text outline-hidden focus:border-accent"
           >
             {replacementOptions.map(c => (
               <option key={c.category_id} value={c.category}>{c.category}</option>

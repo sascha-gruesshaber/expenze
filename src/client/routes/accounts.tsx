@@ -37,7 +37,7 @@ function DialogBackdrop({ children, onClose }: { children: React.ReactNode; onCl
   return (
     <div
       ref={backdropRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs"
       onMouseDown={(e) => { if (e.target === backdropRef.current) onClose(); }}
     >
       <div
@@ -62,7 +62,7 @@ function FieldInput({ value, onChange, placeholder }: { value: string; onChange:
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-none focus:border-accent transition-colors"
+      className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent transition-colors"
     />
   );
 }
@@ -72,7 +72,7 @@ function FieldSelect({ value, onChange, options }: { value: string; onChange: (v
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-none focus:border-accent cursor-pointer transition-colors"
+      className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent cursor-pointer transition-colors"
     >
       {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
     </select>
@@ -244,7 +244,7 @@ function AccountEditDialog({ account, groups, onClose }: {
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Freitext-Notizen zum Konto..."
                 rows={2}
-                className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-none focus:border-accent transition-colors resize-none"
+                className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent transition-colors resize-none"
               />
             </div>
           </div>
@@ -696,7 +696,7 @@ function AccountsPage() {
                   onChange={(e) => setNewGroupName(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleCreateGroup()}
                   placeholder="Gruppenname..."
-                  className="text-[13px] px-3 py-2 rounded-xl bg-surface border border-border text-text outline-none focus:border-accent"
+                  className="text-[13px] px-3 py-2 rounded-xl bg-surface border border-border text-text outline-hidden focus:border-accent"
                 />
                 <button
                   onClick={handleCreateGroup}
@@ -715,7 +715,7 @@ function AccountsPage() {
             ) : (
               <button
                 onClick={() => setShowNewGroup(true)}
-                className="flex items-center gap-2 px-5 py-3 rounded-xl text-[14px] font-semibold bg-accent text-white hover:bg-accent/90 shadow-sm transition-colors cursor-pointer"
+                className="flex items-center gap-2 px-5 py-3 rounded-xl text-[14px] font-semibold bg-accent text-white hover:bg-accent/90 shadow-xs transition-colors cursor-pointer"
               >
                 <FolderPlus size={18} />
                 Neue Gruppe erstellen

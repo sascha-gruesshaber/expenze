@@ -44,7 +44,6 @@ export function SpendingTreemap() {
         nodeOpacity={0.9}
         innerPadding={3}
         outerPadding={2}
-        borderRadius={6}
         tooltip={({ node }: any) => (
           <div className="bg-white border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
             <strong>{node.id}</strong>

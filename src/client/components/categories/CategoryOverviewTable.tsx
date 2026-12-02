@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, PiggyBank, Archive, ArrowLeftRight, Tag } from 'lucide-react';
-import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview } from '../../api/hooks';
+import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview, type CategoryType } from '../../api/hooks';
 import { fmt } from '../../lib/format';
 import { useToast } from '../layout/Toast';
 import { RuleList } from './RuleList';
@@ -75,7 +75,7 @@ export function CategoryOverviewTable({ filters }: Props) {
     );
   };
 
-  const setCategoryType = (cat: CategoryOverview, newType: string) => {
+  const setCategoryType = (cat: CategoryOverview, newType: CategoryType) => {
     if (cat.category_type === newType) { setTypeMenuFor(null); return; }
     updateCategory.mutate(
       { id: cat.category_id, category_type: newType },
@@ -266,7 +266,7 @@ function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue
               if (e.key === 'Escape') setRenamingId(null);
             }}
             autoFocus
-            className="flex-1 min-w-0 text-[13px] font-medium bg-transparent border border-accent/40 rounded px-2 py-0.5 outline-none text-text"
+            className="flex-1 min-w-0 text-[13px] font-medium bg-transparent border border-accent/40 rounded-sm px-2 py-0.5 outline-hidden text-text"
           />
           <button onClick={() => submitRename(cat)} className="text-accent hover:text-accent/80"><Check size={14} /></button>
           <button onClick={() => setRenamingId(null)} className="text-text-3 hover:text-text"><X size={14} /></button>
@@ -275,17 +275,17 @@ function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue
         <>
           <span className="text-[13px] font-medium text-text truncate">{cat.category}</span>
           {cat.category_type === 'savings' && (
-            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-accent/10 text-accent">
+            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-accent/10 text-accent">
               <PiggyBank size={10} /> Sparen
             </span>
           )}
           {cat.category_type === 'fallback' && (
-            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-text-3/10 text-text-3">
+            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-text-3/10 text-text-3">
               <Archive size={10} /> Standard
             </span>
           )}
           {cat.category_type === 'transfer' && (
-            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-500/10 text-blue-400">
+            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-blue-500/10 text-blue-400">
               <ArrowLeftRight size={10} /> Umbuchung
             </span>
           )}
@@ -301,7 +301,7 @@ function ActionButtons({ cat, show, typeMenuFor, typeMenuRef, setTypeMenuFor, se
   typeMenuFor: number | null;
   typeMenuRef: React.RefObject<HTMLDivElement | null>;
   setTypeMenuFor: (id: number | null) => void;
-  setCategoryType: (cat: CategoryOverview, type: string) => void;
+  setCategoryType: (cat: CategoryOverview, type: CategoryType) => void;
   startRename: (cat: CategoryOverview, e: React.MouseEvent) => void;
   setDeleteTarget: (cat: CategoryOverview | null) => void;
 }) {

@@ -39,7 +39,7 @@ export const Route = createFileRoute('/settings')({
 interface PasskeyEntry {
   id: string;
   name: string | null;
-  createdAt: string;
+  createdAt: string | Date;
   deviceType: string;
 }
 
@@ -82,7 +82,7 @@ function SettingsPage() {
                 onClick={() => switchTab(tab.id)}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all ${
                   isActive
-                    ? 'bg-surface text-text shadow-sm'
+                    ? 'bg-surface text-text shadow-xs'
                     : tab.id === 'danger'
                       ? 'text-text-3 hover:text-red-400'
                       : 'text-text-3 hover:text-text'
@@ -181,7 +181,7 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
                   {passkeys.map(pk => (
                     <div key={pk.id} className="flex items-center justify-between gap-3 px-3 py-2.5 bg-surface-2 rounded-lg">
                       <div className="flex items-center gap-3">
-                        <Fingerprint size={16} className="text-accent flex-shrink-0" />
+                        <Fingerprint size={16} className="text-accent shrink-0" />
                         <div>
                           <div className="text-[13px] text-text font-medium">{pk.name || 'Passkey'}</div>
                           <div className="text-[11px] text-text-3">
@@ -330,7 +330,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                     onChange={(e) => setApiKeyInput(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') handleSaveApiKey(); }}
                     placeholder="sk-or-v1-..."
-                    className="w-full px-3 py-2 pr-9 text-[13px] bg-surface-2 border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-none focus:border-accent font-mono"
+                    className="w-full px-3 py-2 pr-9 text-[13px] bg-surface-2 border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-hidden focus:border-accent font-mono"
                     autoFocus={editingApiKey}
                   />
                   <button type="button" onClick={() => setShowApiKey(!showApiKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text transition-colors">
@@ -407,7 +407,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                             <div className={`text-[12px] text-text truncate ${unavailable ? 'line-through' : ''}`}>{m.label}</div>
                             {m.id !== m.label && <div className="text-[10px] text-text-3 truncate">{m.id}</div>}
                           </div>
-                          {zdrSet.has(m.id) && <Shield size={11} className="text-accent/60 shrink-0" title="Zero Data Retention" />}
+                          {zdrSet.has(m.id) && <span title="Zero Data Retention" className="shrink-0 inline-flex"><Shield size={11} className="text-accent/60" /></span>}
                           {m.removable && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handleRemoveCustomModel(m.id); }}
@@ -428,7 +428,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                           type="text" value={customInput} onChange={(e) => setCustomInput(e.target.value)}
                           onKeyDown={(e) => { if (e.key === 'Enter') handleAddCustomModel(); if (e.key === 'Escape') { setAddingCustom(false); setCustomInput(''); } }}
                           placeholder="provider/model-name" autoFocus
-                          className="flex-1 min-w-0 text-[12px] bg-surface-2 border border-border rounded px-2 py-1.5 outline-none text-text placeholder:text-text-3 focus:border-accent"
+                          className="flex-1 min-w-0 text-[12px] bg-surface-2 border border-border rounded-sm px-2 py-1.5 outline-hidden text-text placeholder:text-text-3 focus:border-accent"
                         />
                         <button onClick={handleAddCustomModel} className="p-1.5 text-accent hover:text-accent/80 transition-colors"><Check size={14} /></button>
                         <button onClick={() => { setAddingCustom(false); setCustomInput(''); }} className="p-1.5 text-text-3 hover:text-text transition-colors"><X size={14} /></button>
@@ -475,12 +475,12 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
               </p>
             </div>
             <div
-              className={`relative flex-shrink-0 w-11 h-6 rounded-full transition-colors duration-200 ${
+              className={`relative shrink-0 w-11 h-6 rounded-full transition-colors duration-200 ${
                 aiImportData?.allowed ? 'bg-accent' : 'bg-border-2'
               }`}
             >
               <div
-                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform duration-200 ${
                   aiImportData?.allowed ? 'translate-x-5' : 'translate-x-0'
                 }`}
               />
@@ -541,13 +541,13 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-text-3 flex items-center gap-2">
                 {template.is_builtin && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-accent/10 text-accent font-semibold">Built-in</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-accent/10 text-accent font-semibold">Built-in</span>
                 )}
                 {template.is_ai_generated && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/10 text-purple-400 font-semibold">KI-generiert</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-purple-500/10 text-purple-400 font-semibold">KI-generiert</span>
                 )}
                 {!template.is_builtin && !template.is_ai_generated && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface-2 text-text-3 font-semibold">Manuell</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-surface-2 text-text-3 font-semibold">Manuell</span>
                 )}
                 {template.created_at && (
                   <span className="text-[10px] text-text-3">{new Date(template.created_at).toLocaleDateString('de-DE')}</span>
@@ -558,7 +558,7 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
                   <input
                     type="text" value={renameValue} onChange={(e) => setRenameValue(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') handleRename(); if (e.key === 'Escape') setRenaming(false); }}
-                    className="text-[14px] font-heading font-semibold bg-surface-2 border border-border rounded px-2 py-0.5 outline-none focus:border-accent text-text"
+                    className="text-[14px] font-heading font-semibold bg-surface-2 border border-border rounded-sm px-2 py-0.5 outline-hidden focus:border-accent text-text"
                     autoFocus
                   />
                   <button onClick={handleRename} className="p-1 text-accent hover:text-accent/80"><Check size={14} /></button>
@@ -618,7 +618,7 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
             <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
               <span className="text-text-3">Konten:</span>
               {template.matchedAccounts.map((a, i) => (
-                <span key={i} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-2 text-text-2 font-medium">
+                <span key={i} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-surface-2 text-text-2 font-medium">
                   {a.name}
                   <span className="text-text-3 font-normal">({a.txCount})</span>
                 </span>
@@ -648,7 +648,7 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
               <div>
                 <div className="text-[12px] font-semibold text-text-2 mb-2">Spalten-Mapping</div>
                 <div className="space-y-1">
-                  {cols.map(c => <div key={c} className="text-[12px] font-mono text-text-2 bg-surface-2 rounded px-2 py-1">{c}</div>)}
+                  {cols.map(c => <div key={c} className="text-[12px] font-mono text-text-2 bg-surface-2 rounded-sm px-2 py-1">{c}</div>)}
                 </div>
               </div>
               <div>
@@ -661,7 +661,7 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
                 <div>
                   <div className="text-[12px] font-semibold text-text-2 mb-2">Typ-Zuordnung</div>
                   <div className="space-y-1">
-                    {Object.entries(config.typeMap).map(([k, v]) => <div key={k} className="text-[12px] font-mono text-text-2 bg-surface-2 rounded px-2 py-1">{k} → {v as string}</div>)}
+                    {Object.entries(config.typeMap).map(([k, v]) => <div key={k} className="text-[12px] font-mono text-text-2 bg-surface-2 rounded-sm px-2 py-1">{k} → {v as string}</div>)}
                   </div>
                 </div>
               )}
@@ -669,7 +669,7 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
                 <div>
                   <div className="text-[12px] font-semibold text-text-2 mb-2">Fallback-Regeln</div>
                   <div className="space-y-1">
-                    {config.fallbacks.map((fb: any, i: number) => <div key={i} className="text-[12px] font-mono text-text-2 bg-surface-2 rounded px-2 py-1">wenn {fb.field} leer → kopiere {fb.copyFrom}</div>)}
+                    {config.fallbacks.map((fb: any, i: number) => <div key={i} className="text-[12px] font-mono text-text-2 bg-surface-2 rounded-sm px-2 py-1">wenn {fb.field} leer → kopiere {fb.copyFrom}</div>)}
                   </div>
                 </div>
               )}
@@ -678,7 +678,7 @@ function TemplateCard({ template, readOnly }: { template: BankTemplate; readOnly
                 <textarea
                   value={testCsv} onChange={(e) => setTestCsv(e.target.value)}
                   placeholder="CSV-Inhalt hier einfügen (Header + ein paar Zeilen)…"
-                  className="w-full h-24 text-[12px] font-mono bg-surface-2 border border-border rounded-lg p-3 outline-none focus:border-accent resize-y placeholder:text-text-3"
+                  className="w-full h-24 text-[12px] font-mono bg-surface-2 border border-border rounded-lg p-3 outline-hidden focus:border-accent resize-y placeholder:text-text-3"
                 />
                 <button
                   onClick={() => {
@@ -810,7 +810,7 @@ function DangerAction({ title, description, buttonLabel, confirmLabel, onConfirm
   return (
     <div className="bg-surface border border-red-500/20 rounded-xl p-5">
       <div className="flex items-start gap-3 mb-3">
-        <AlertTriangle size={18} className="text-red-400 flex-shrink-0 mt-0.5" />
+        <AlertTriangle size={18} className="text-red-400 shrink-0 mt-0.5" />
         <div>
           <p className="text-[13px] text-text font-medium mb-1">{title}</p>
           <p className="text-[13px] text-text-2 leading-relaxed">{description}</p>
@@ -829,7 +829,7 @@ function DangerAction({ title, description, buttonLabel, confirmLabel, onConfirm
             type="text" value={confirm} onChange={(e) => setConfirm(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && confirm.toLowerCase() === confirmLabel.toLowerCase()) handleConfirm(); }}
             placeholder={confirmLabel} autoFocus
-            className="w-full px-3 py-2 text-[13px] bg-surface border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-none focus:border-red-500/50 mb-3"
+            className="w-full px-3 py-2 text-[13px] bg-surface border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-hidden focus:border-red-500/50 mb-3"
           />
           <div className="flex gap-3">
             <button onClick={() => { setOpen(false); setConfirm(''); }} disabled={loading} className="px-4 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text-2 hover:text-text transition-colors">Abbrechen</button>
