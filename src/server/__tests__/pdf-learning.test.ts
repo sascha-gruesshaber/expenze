@@ -163,7 +163,7 @@ describe('Vergleich und Konsens', () => {
 describe('Lernender PDF-Import', () => {
   it('lernt ein Skript, sammelt Beweise und liest nach Freischaltung ohne KI', async () => {
     await api().put('/api/settings/pdf-ai').send({ proofsRequired: 3 });
-    modelsRead('openai/gpt-4.1-mini');
+    modelsRead('openai/gpt-6-luna');
     ai.write.mockResolvedValue({ script: BAD_SCRIPT, name: 'Musterbank Girokonto', keywords: ['Musterbank', 'Bu-Tag'], cost_usd: 0.01, model: 'coder' });
     ai.repair.mockResolvedValue({ script: GOOD_SCRIPT, name: 'Musterbank Girokonto', keywords: ['Musterbank'], cost_usd: 0.01, model: 'coder' });
 
