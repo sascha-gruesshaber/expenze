@@ -48,6 +48,12 @@ async function migrateOrphanedData() {
       data: { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|\\bDepot\\b|\\bETF\\b' },
     });
 
+    // Gemini 3.1 Flash Lite: Preview-ID gibt es ohne ZDR-Anbieter, die stabile ID mit – gleiches Modell
+    await prisma.setting.updateMany({
+      where: { key: 'ai_model', value: 'google/gemini-3.1-flash-lite-preview' },
+      data: { value: 'google/gemini-3.1-flash-lite' },
+    });
+
     const users = await prisma.user.findMany();
     if (users.length === 0) return;
 

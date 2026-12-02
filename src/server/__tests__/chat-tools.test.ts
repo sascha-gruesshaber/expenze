@@ -28,6 +28,22 @@ describe('Chat-Tools', () => {
     expect(res.link).toBe('/transactions?category=Lebensmittel');
   });
 
+  it('ignoriert Platzhalter-Argumente (leere Strings, fremde Konto-/Gruppen-IDs, min 0)', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { counterparty: 'REWE', category: 'Lebensmittel', amount: 40, bu_date: '2025-03-10' });
+    await seedTransaction(acc.id, { counterparty: 'REWE', category: 'Lebensmittel', amount: 20, bu_date: '2025-04-10' });
+    // So füllen kleinere Modelle im Strict-Modus alle Felder aus
+    const res = await tools().aggregate({
+      groupBy: 'category', category: 'Lebensmittel', direction: 'debit', dateFrom: '2025-03-01', dateTo: '2025-03-31',
+      counterparty: '', search: '', min: 0, max: 10000, account_id: acc.id + 99, group_id: 1, year: null, month: null,
+    });
+    expect(res.total).toBe(40);
+    // Gültige Konto-IDs bleiben wirksam
+    const other = await seedAccount({ name: 'Zweitkonto', iban: 'DE02120300000000202051' });
+    const none = await tools().aggregate({ groupBy: 'category', account_id: other.id });
+    expect(none.total).toBe(0);
+  });
+
   it('aggregate gruppiert und blendet Umbuchungen aus', async () => {
     const acc = await seedAccount();
     await seedTransaction(acc.id, { category: 'Lebensmittel', amount: 30 });

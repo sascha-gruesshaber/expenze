@@ -3,7 +3,7 @@ import { prisma } from './prisma.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds } from './ai.js';
+import { suggestCategoryPattern, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, DEFAULT_MODEL } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -908,7 +908,7 @@ router.get('/settings/ai-model', async (req: Request, res: Response) => {
     ]);
     const custom: string[] = customModels?.value ? JSON.parse(customModels.value) : [];
     res.json({
-      current: setting?.value || 'google/gemini-3.1-flash-lite-preview',
+      current: setting?.value || DEFAULT_MODEL,
       presets: PRESET_MODELS,
       freeModel: FREE_MODEL,
       custom,

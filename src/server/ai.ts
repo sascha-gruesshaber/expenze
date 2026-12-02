@@ -3,10 +3,11 @@ import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
 import type { BankTemplateConfig } from './parsers/types.js';
 
 export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-export const DEFAULT_MODEL = 'google/gemini-3.1-flash-lite-preview';
+// Stabile Version statt „-preview“: nur sie ist bei OpenRouter mit Zero Data Retention verfügbar
+export const DEFAULT_MODEL = 'google/gemini-3.1-flash-lite';
 
 export const PRESET_MODELS = [
-  { id: 'google/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite' },
+  { id: 'google/gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
   { id: 'qwen/qwen3.5-flash-02-23', label: 'Qwen 3.5 Flash' },
   { id: 'anthropic/claude-sonnet-4.6', label: 'Claude Sonnet 4.6' },
   { id: 'deepseek/deepseek-v3.2', label: 'DeepSeek V3.2' },
@@ -97,7 +98,7 @@ export async function fetchZdrModelIds(): Promise<Set<string>> {
   }
 }
 
-async function isZdrSupported(model: string): Promise<boolean> {
+export async function isZdrSupported(model: string): Promise<boolean> {
   const ids = await fetchZdrModelIds();
   return ids.has(model);
 }
