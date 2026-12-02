@@ -11,7 +11,7 @@ import { validateResult, SCRIPT_HELPERS, type ScriptResult } from './parsers/pdf
 // ── Einstellungen ────────────────────────────────────────────────────
 
 /** Voreinstellung: drei günstige ZDR-Modelle, die in Tests alle vier Beispiel-Auszüge exakt gelesen haben (unterschiedliche Modelle, damit Fehler unabhängig sind). */
-export const DEFAULT_VERIFY_MODELS = ['google/gemini-3.1-flash-lite', 'google/gemma-4-31b-it', 'openai/gpt-4.1-mini'];
+export const DEFAULT_VERIFY_MODELS = ['google/gemini-3.1-flash-lite', 'google/gemma-4-31b-it', 'openai/gpt-6-luna'];
 export const DEFAULT_SCRIPT_MODEL = 'openai/gpt-6-luna';
 export const DEFAULT_PROOFS_REQUIRED = 3;
 export const DEFAULT_SPOT_CHECK_EVERY = 5;
