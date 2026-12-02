@@ -63,6 +63,14 @@ Modular parsers for bank statement import:
 - `pdfParser.ts` — PDF text extraction (`pdfjs-dist`) + AI conversion to CSV
 - `builtinTemplates.ts` — built-in templates: CSV (KI-generic), MT940, CAMT.052, PDF (KI-generic). Old bank-specific CSV templates (C24, Volksbank, OLB) deprecated in favor of AI auto-generation.
 - `csvUtils.ts` — shared utilities (encoding detection, delimiter detection, date/amount parsing)
+- `pdfLayout.ts` — PDF → lines with x positions (`extractPdfLayout`), `pdfScript.ts` — runs generated `function parse(doc)` scripts in a QuickJS WASM sandbox (3 s, 64 MB, no I/O), `pdfCompare.ts` — compare results (multiset of date+cents, balances), `saldoCheck`, `consensus`
+
+### Learning PDF import (`src/server/pdfLearning.ts`, `pdfAi.ts`, `pdfRoutes.ts`)
+
+- Every uploaded PDF is stored as a `PdfSample` (layout, not the file). Several ZDR models (`pdf_verify_models`, OpenRouter `provider.zdr`) read it independently; if ≥2 agree and the balance check passes, that is the sample's reference.
+- A coder model (`pdf_script_model`) writes one `PdfParser` script per bank layout and repairs it in a loop until it reproduces all references (no regressions, no hardcoded amounts). Each sample the current script reproduces exactly counts as a proof.
+- Status: `learning` → `ready` (proofs ≥ `pdf_proofs_required`) → `active` only by the user (Freischalten). Active parsers read PDFs without AI; every `pdf_spot_check_every`-th run is verified again; a failing check sets `attention`. "Mit KI nachprüfen & korrigieren" (`/pdf-parsers/:id/reverify`) re-verifies samples and repairs the script.
+- Background work runs in-process (`background()`), `busy` flags are reset on startup. Tests mock `extractPdfLayout` and the pdfAi calls; never commit real statements.
 
 ## Key Conventions
 

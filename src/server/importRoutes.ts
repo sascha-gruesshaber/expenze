@@ -79,6 +79,7 @@ router.get('/imports/:id', async (req: Request, res: Response) => {
       const stored = JSON.parse(job.preview_json) as StoredPreview;
       preview = {
         accountInfo: stored.accountInfo,
+        pdfInfo: stored.pdfInfo,
         transactions: stored.transactions.map(tx => ({
           bu_date: tx.bu_date, counterparty: tx.counterparty, description: tx.description,
           amount: tx.amount, direction: tx.direction, type: tx.type, purpose: tx.purpose,

@@ -31,6 +31,8 @@ model User {
   categorySuggestions CategorySuggestion[]
   chatThreads   ChatThread[]
   budgets       Budget[]
+  pdfParsers    PdfParser[]
+  pdfSamples    PdfSample[]
 
   @@map("user")
 }
@@ -331,4 +333,60 @@ model Budget {
 
   @@unique([userId, category])
   @@map("budgets")
+}
+
+// ── PDF-Parser-Skripte ───────────────────────────────────────────────
+// Pro Bank-Layout ein KI-geschriebenes JavaScript (läuft in einer Sandbox).
+// Status: learning (sammelt Beweise) → ready (genug Beweise, wartet auf Freischaltung)
+//         → active (Importe nur noch per Skript) ; attention (Skript passt nicht mehr) ; disabled
+// busy/progress: laufende Hintergrundarbeit (Skript schreiben, nachprüfen)
+model PdfParser {
+  id           Int         @id @default(autoincrement())
+  userId       String
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  keywords     String      // JSON: Begriffe, die in jedem Auszug dieses Layouts vorkommen
+  script       String
+  version      Int         @default(1)
+  status       String      @default("learning")
+  model        String?     // Modell, das die aktuelle Version geschrieben hat
+  busy         Boolean     @default(false)
+  progress     String?
+  last_error   String?
+  history      String?     // JSON: frühere Versionen [{version, script, model, created_at, reason}]
+  cost_usd     Float       @default(0)
+  runs         Int         @default(0) // Importe, die nur per Skript liefen
+  activated_at String?
+  created_at   String
+  updated_at   String
+  samples      PdfSample[]
+
+  @@index([userId])
+  @@map("pdf_parsers")
+}
+
+// Hochgeladene Auszüge als Beweismaterial: Layout (kein Original-PDF) und Referenz-Ergebnis,
+// auf das sich mindestens zwei KI-Modelle unabhängig geeinigt haben.
+// status: pending (noch keine Referenz) | agreed (Konsens) | disputed (Modelle uneinig) | none (nur per Skript gelesen)
+model PdfSample {
+  id             Int        @id @default(autoincrement())
+  userId         String
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parser_id      Int?
+  parser         PdfParser? @relation(fields: [parser_id], references: [id], onDelete: SetNull)
+  import_id      Int?
+  filename       String
+  file_hash      String
+  layout_json    String
+  status         String     @default("pending")
+  reference_json String?    // ScriptResult des Konsens
+  verifications  String?    // JSON: [{model, ok, tx_count, saldo_ok, error, agreed, cost_usd, at}]
+  check_json     String?    // JSON: letzter Abgleich Skript vs. Referenz {version, equal, saldo_ok, summary, at}
+  cost_usd       Float      @default(0)
+  created_at     String
+  updated_at     String
+
+  @@unique([userId, file_hash])
+  @@index([parser_id])
+  @@map("pdf_samples")
 }

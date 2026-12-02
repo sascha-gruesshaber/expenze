@@ -82,7 +82,7 @@ function JobCard({ job, index }: { job: ImportJob; index: number }) {
             {job.bank && <BankLogo bank={job.bank} size={20} />}
           </div>
           <div className="text-[11px] text-text-3 mt-0.5">
-            {STATUS_TEXT[job.status] && (isPdf && job.status === 'parsing' ? 'KI liest den Auszug… (das kann eine Minute dauern)' : STATUS_TEXT[job.status])}
+            {STATUS_TEXT[job.status] && (isPdf && job.status === 'parsing' ? 'Auszug wird gelesen… (mit KI-Gegenprüfung kann das 1–2 Minuten dauern)' : STATUS_TEXT[job.status])}
             {job.status === 'importing' && (job.progress
               ? <>Importiere {job.progress.processed}/{job.progress.total}…</>
               : 'Importiere…')}
@@ -192,6 +192,8 @@ function PreviewPanel({ job }: { job: ImportJob }) {
     ? `${new Date(dates[0]).toLocaleDateString('de-DE')} – ${new Date(dates[dates.length - 1]).toLocaleDateString('de-DE')}`
     : '–';
   const accountInfo = data.preview.accountInfo;
+  const pdfInfo = data.preview.pdfInfo;
+  const agreedModels = pdfInfo?.models?.filter(m => m.agreed).map(m => m.model.split('/').pop()) ?? [];
 
   return (
     <div className="mt-3 border border-border rounded-xl overflow-hidden bg-surface">
@@ -238,6 +240,14 @@ function PreviewPanel({ job }: { job: ImportJob }) {
               {accountInfo?.iban && <span>IBAN: {accountInfo.iban}</span>}
               {accountInfo?.accountNumber && !accountInfo?.iban && <span>Konto: {accountInfo.accountNumber}</span>}
             </div>
+            {pdfInfo && (
+              <div className={`mb-2.5 text-[11px] rounded-lg px-2.5 py-1.5 ${pdfInfo.mode === 'script' ? 'bg-accent/8 text-accent' : pdfInfo.mode === 'consensus' ? 'bg-exp-blue/8 text-exp-blue' : 'bg-exp-amber/10 text-exp-amber'}`}>
+                {pdfInfo.mode === 'script' && <>Per Skript gelesen ({pdfInfo.parser?.name}, v{pdfInfo.parser?.version}), ohne KI.</>}
+                {pdfInfo.mode === 'consensus' && <>{agreedModels.length} KI-Modelle haben den Auszug unabhängig gelesen und sind zum selben Ergebnis gekommen ({agreedModels.join(', ')}).</>}
+                {pdfInfo.mode === 'single' && <>Die KI-Modelle sind sich nicht einig. Gezeigt wird das plausibelste Ergebnis, bitte genau prüfen.</>}
+                {pdfInfo.saldo_ok ? ' Saldo-Probe stimmt.' : pdfInfo.saldo_message ? ` ${pdfInfo.saldo_message}` : ''}
+              </div>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
               <Stat label="Zeitraum" value={dateRange} />
               <Stat label="Eingänge (neu)" value={`+${formatEUR(totalCredit)}`} className="text-accent" />
