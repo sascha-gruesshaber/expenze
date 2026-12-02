@@ -87,6 +87,7 @@ model Passkey {
   deviceType   String
   backedUp     Boolean
   transports   String?
+  aaguid       String?
   createdAt    DateTime  @default(now())
 
   @@map("passkey")

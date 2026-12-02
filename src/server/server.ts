@@ -30,7 +30,9 @@ if (!isDev) {
   const clientDist = path.join(__dirname, '..', '..', 'dist', 'client');
   app.use(express.static(clientDist));
   app.get('/{*path}', (_req, res) => {
-    res.sendFile(path.join(clientDist, 'index.html'));
+    // root statt absolutem Pfad: sonst 404, wenn der Installationspfad einen
+    // Punkt-Ordner enthält (send ignoriert dotfiles in jedem Pfadsegment)
+    res.sendFile('index.html', { root: clientDist });
   });
 }
 
