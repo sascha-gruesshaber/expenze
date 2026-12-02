@@ -4,6 +4,7 @@ import { parseFile, detectTemplates } from './parser.js';
 import { invalidateTemplateCache } from './parsers/registry.js';
 import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
 import { detectTransfers } from './insights.js';
+import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfLearning.js';
 
 // ── Import-Jobs ──────────────────────────────────────────────────────
 //
@@ -26,6 +27,8 @@ export interface StoredPreview {
   transactions: (ParsedTransaction & { isDuplicate: boolean })[];
   accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
   generatedConfig?: { config: BankTemplateConfig; bankName: string };
+  /** Wie ein PDF gelesen wurde (Skript oder Gegenprüfung durch Modelle) */
+  pdfInfo?: PdfReadInfo;
 }
 
 // Live-Fortschritt beim Einfügen (nur im Speicher; der Endstand steht in der DB)
@@ -251,13 +254,29 @@ async function parseJob(jobId: number) {
         return;
       }
     }
-    if (ext === 'pdf' && !aiAllowed) {
-      await setJob(jobId, { status: 'ai_consent', consent_reason: 'pdf' });
-      return;
+    let parsed: Awaited<ReturnType<typeof parseFile>>;
+    let pdfInfo: PdfReadInfo | undefined;
+    if (ext === 'pdf') {
+      // Freigeschaltetes Skript braucht keine KI; sonst lesen mehrere Modelle gegen (nur mit Zustimmung)
+      const read = await readPdfForImport(userId, buffer, filename, { aiAllowed, importId: jobId });
+      if (read.needsConsent) {
+        await setJob(jobId, { status: 'ai_consent', consent_reason: 'pdf' });
+        return;
+      }
+      pdfInfo = read.info;
+      const bank = read.result.account?.bank || read.info.parser?.name || 'PDF-Import';
+      parsed = {
+        transactions: toParsedTransactions(read.result, filename, bank),
+        rawText: '',
+        detectedBank: read.info.mode === 'script' ? `PDF-Skript: ${read.info.parser?.name} (v${read.info.parser?.version})` : `PDF (KI-Gegenprüfung) — ${bank}`,
+        saldoWarning: read.info.saldo_ok ? undefined : read.info.saldo_message || (read.info.mode === 'single' ? 'Die Modelle waren sich nicht einig – bitte Buchungen prüfen.' : undefined),
+        accountInfo: { accountNumber: read.result.account?.account_number || undefined, iban: read.result.account?.iban || undefined, bankName: read.result.account?.bank || undefined },
+      };
+      if (read.info.mode === 'single' && parsed.saldoWarning === undefined) parsed.saldoWarning = 'Die Modelle waren sich nicht einig – bitte Buchungen prüfen.';
+    } else {
+      parsed = await parseFile(buffer, filename, templateId, userId);
     }
-
-    const { transactions, detectedBank, saldoWarning, accountInfo, generatedConfig } =
-      await parseFile(buffer, filename, templateId, userId);
+    const { transactions, detectedBank, saldoWarning, accountInfo, generatedConfig } = parsed;
 
     if (transactions.length === 0) {
       await setJob(jobId, { status: 'error', error: 'Keine Transaktionen in der Datei erkannt.' });
@@ -272,11 +291,13 @@ async function parseJob(jobId: number) {
       transactions: transactions.map((tx, i) => ({ ...tx, isDuplicate: isDuplicate[i] })),
       accountInfo,
       generatedConfig,
+      pdfInfo,
     };
 
     // Automatisch übernehmen, wenn gewünscht und nichts Auffälliges vorliegt
     const autoApprove = (await getSetting('import_auto_approve', userId)) === 'true';
-    const needsLook = !!saldoWarning || !!generatedConfig || ext === 'pdf';
+    // PDFs per freigeschaltetem Skript mit stimmender Saldo-Probe brauchen keinen prüfenden Blick
+    const needsLook = !!saldoWarning || !!generatedConfig || (ext === 'pdf' && pdfInfo?.mode !== 'script');
 
     await setJob(jobId, {
       // Nur Duplikate: nichts zu prüfen, Job direkt abschließen
@@ -285,7 +306,7 @@ async function parseJob(jobId: number) {
       total: transactions.length,
       duplicates,
       saldo_warning: saldoWarning || null,
-      ai_generated: !!generatedConfig || ext === 'pdf',
+      ai_generated: !!generatedConfig || (ext === 'pdf' && pdfInfo?.mode !== 'script'),
       preview_json: JSON.stringify(preview),
       matching_templates: null,
       consent_reason: null,

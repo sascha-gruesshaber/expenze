@@ -17,6 +17,7 @@ import type { BankTemplate } from '../api/hooks';
 import { useToast } from '../components/layout/Toast';
 import { ModelBrowserDialog } from '../components/layout/ModelBrowserDialog';
 import ManualTemplateWizard from '../components/templates/ManualTemplateWizard';
+import { PdfParserSection, PdfAiSettingsSection } from '../components/templates/PdfParsers';
 
 const TABS = [
   { id: 'account', label: 'Konto', icon: User },
@@ -469,7 +470,8 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
               </div>
               <p className="text-[12px] text-text-3 leading-relaxed">
                 Bei PDF-Dateien und unbekannten CSV-Formaten werden Daten an den KI-Dienst (OpenRouter) zur Analyse gesendet.
-                PDFs werden vollständig übermittelt, bei CSVs nur die ersten Zeilen.
+                PDFs gehen vollständig an mehrere Modelle zur Gegenprüfung (nur Anbieter mit Zero Data Retention), bei CSVs nur die ersten Zeilen.
+                Für freigeschaltete PDF-Skripte ist keine KI mehr nötig.
               </p>
             </div>
             <div
@@ -486,6 +488,8 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
           </div>
         </button>
       </section>
+
+      <PdfAiSettingsSection />
 
       <ModelBrowserDialog open={showBrowser} onClose={() => setShowBrowser(false)} />
     </div>
@@ -742,6 +746,7 @@ function TemplatesTab() {
       </div>
 
       <div className="space-y-6">
+        <PdfParserSection />
         {builtins.length > 0 && (
           <div>
             <div className="text-[12px] font-semibold text-text-3 uppercase tracking-wide mb-3">Integrierte Parser</div>

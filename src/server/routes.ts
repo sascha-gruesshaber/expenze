@@ -13,6 +13,7 @@ import { transactionRouter } from './transactionRoutes.js';
 import { suggestionRouter } from './categorySuggestions.js';
 import { insightRouter } from './insightRoutes.js';
 import { chatThreadRouter } from './chatThreads.js';
+import { pdfRouter } from './pdfRoutes.js';
 import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
 
 const router = Router();
@@ -25,6 +26,7 @@ router.use(transactionRouter);
 router.use(suggestionRouter);
 router.use(insightRouter);
 router.use(chatThreadRouter);
+router.use(pdfRouter);
 
 function getUserId(req: Request): string {
   return (req as any).userId;

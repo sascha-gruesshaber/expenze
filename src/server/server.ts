@@ -9,6 +9,7 @@ import routes from './routes.js';
 import { prisma } from './prisma.js';
 import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
+import { resetBusyParsers } from './pdfLearning.js';
 import { detectTransfers } from './insights.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -79,5 +80,6 @@ async function migrateOrphanedData() {
 app.listen(PORT, () => {
   console.log(`\n  expenze running at http://localhost:${PORT}\n`);
   migrateOrphanedData();
+  resetBusyParsers().catch(e => console.error('PDF-Skripte:', e));
   startImportWorker().catch(e => console.error('Import-Worker:', e));
 });
