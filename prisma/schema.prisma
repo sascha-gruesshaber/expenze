@@ -346,6 +346,7 @@ model PdfParser {
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   name         String
   keywords     String      // JSON: Begriffe, die in jedem Auszug dieses Layouts vorkommen
+  anchors      String?     // JSON: Layout-Merkmale [{pattern, x_min, x_max, description}], gelten für alle korrekt gelesenen Auszüge
   script       String
   version      Int         @default(1)
   status       String      @default("learning")

@@ -7,6 +7,7 @@ import { prisma } from './prisma.js';
 import { OPENROUTER_BASE, fetchZdrModelIds, getApiKeyForUser } from './ai.js';
 import { layoutToText, type PdfLayout } from './parsers/pdfLayout.js';
 import { validateResult, SCRIPT_HELPERS, type ScriptResult } from './parsers/pdfScript.js';
+import { sanitizeAnchors, type LayoutAnchor } from './parsers/pdfAnchors.js';
 
 // ── Einstellungen ────────────────────────────────────────────────────
 
@@ -204,12 +205,19 @@ const CODER_RULES = `Anforderungen:
 - Seitenköpfe, Fußzeilen, Überträge, Zwischensummen und Kontostandszeilen sind keine Buchungen und beenden keine Buchung fälschlich mit fremdem Text.
 - Robust gegen leicht verschobene x-Positionen (Toleranz ein paar pt) und Seitenwechsel mitten in einer Buchung.
 - Die Saldo-Probe muss aufgehen: opening_balance + Summe(amount) = closing_balance.
+- Defensiv: Findet das Skript die erwarteten Merkmale des Layouts nicht (Spaltenüberschriften, Saldozeilen, Datumsformat), wirft es einen Fehler (throw new Error("Layout unbekannt: …")) statt ein halbes Ergebnis zu liefern.
 
 Antworte in genau zwei Blöcken:
 1. \`\`\`javascript mit dem vollständigen Skript (Funktion parse, eigene Hilfsfunktionen erlaubt)
-2. \`\`\`json mit {"name": "Bankname + Kontoart, z. B. Sparkasse Musterstadt Girokonto", "keywords": ["2-4 Begriffe, die in JEDEM Auszug dieser Bank und dieses Layouts vorkommen und es von anderen Banken unterscheiden"]}
-   Mindestens ein Begriff ist der Name der Bank genau so, wie er im Text steht (z. B. "Sparkasse Musterstadt"); dazu typische Spaltenüberschriften oder feste Formulierungen.
-   Keine allgemeinen Wörter wie "Kontoauszug", "Girokonto", "Buchung", "Betrag", "Datum", "IBAN" allein; keine persönlichen Daten, keine Zahlen.`;
+2. \`\`\`json mit {"name": "Bankname + Kontoart, z. B. Sparkasse Musterstadt Girokonto", "keywords": ["2-4 Begriffe, die in JEDEM Auszug dieser Bank und dieses Layouts vorkommen und es von anderen Banken unterscheiden"], "anchors": [...]}
+   keywords: Mindestens ein Begriff ist der Name der Bank genau so, wie er im Text steht (z. B. "Sparkasse Musterstadt"); dazu typische Spaltenüberschriften oder feste Formulierungen.
+   Keine allgemeinen Wörter wie "Kontoauszug", "Girokonto", "Buchung", "Betrag", "Datum", "IBAN" allein; keine persönlichen Daten, keine Zahlen.
+   anchors: 3-6 Layout-Merkmale, an denen wir erkennen, dass die Bank ihr Layout geändert hat, bevor das Skript falsch liest.
+   Überlege, worauf dein Skript sich verlässt, und beschreibe genau das: Spaltenüberschriften an ihrer Position, Saldozeilen, das Format
+   einer Buchungszeile (Datum vorne, Betrag mit S/H rechts o. ä.). Jedes Merkmal muss in JEDEM Auszug dieses Layouts vorkommen.
+   Format: {"pattern": "regulärer Ausdruck für den Text EINES Textstücks", "x_min": linke Kante von, "x_max": linke Kante bis (pt, ein paar pt Luft, oder null), "description": "kurz, deutsch"}
+   Beispiel: {"pattern": "^Soll$", "x_min": 470, "x_max": 500, "description": "Spalte Soll rechts"}, {"pattern": "^\\\\d{2}\\\\.\\\\d{2}\\\\.$", "x_min": 50, "x_max": 70, "description": "Buchungsdatum TT.MM. am linken Rand"}
+   Keine Jahreszahlen, Beträge, Namen oder Kontonummern in den Mustern.`;
 
 /** Begriffe, die in fast jedem Kontoauszug stehen und daher kein Layout erkennen. */
 const GENERIC_KEYWORDS = new Set([
@@ -218,7 +226,7 @@ const GENERIC_KEYWORDS = new Set([
   'auftraggeber', 'buchungstag', 'wertstellung', 'text', 'vorgang', 'empfänger',
 ]);
 
-export interface ScriptDraft { script: string; name: string; keywords: string[]; cost_usd: number; model: string }
+export interface ScriptDraft { script: string; name: string; keywords: string[]; anchors: LayoutAnchor[]; cost_usd: number; model: string }
 
 function parseCoderReply(content: string, model: string, cost: number): ScriptDraft {
   const code = content.match(/```(?:javascript|js)\s*\n([\s\S]*?)```/i)?.[1]
@@ -226,12 +234,14 @@ function parseCoderReply(content: string, model: string, cost: number): ScriptDr
   if (!code || !/function\s+parse\s*\(/.test(code)) throw new Error(`${model}: Antwort enthält kein Skript mit function parse(doc)`);
   let name = 'PDF-Kontoauszug';
   let keywords: string[] = [];
+  let anchors: LayoutAnchor[] = [];
   const json = content.match(/```json\s*\n([\s\S]*?)```/i)?.[1];
   if (json) {
     try {
       const meta = JSON.parse(json);
       if (typeof meta.name === 'string' && meta.name.trim()) name = meta.name.trim().slice(0, 80);
       if (Array.isArray(meta.keywords)) keywords = meta.keywords.map(String);
+      anchors = sanitizeAnchors(meta.anchors);
     } catch { /* Metadaten optional */ }
   }
   // Keine persönlichen Daten als Erkennungsmerkmal (lange Ziffernfolgen, IBANs)
@@ -240,7 +250,7 @@ function parseCoderReply(content: string, model: string, cost: number): ScriptDr
     .slice(0, 4);
   // Sonst den Banknamen aus dem Namen als Erkennung nehmen (erste zwei Wörter, z. B. "Sparkasse Musterstadt")
   if (!keywords.length && name !== 'PDF-Kontoauszug') keywords = [name.split(/\s+/).slice(0, 2).join(' ')];
-  return { script: code.trim(), name, keywords, cost_usd: cost, model };
+  return { script: code.trim(), name, keywords, anchors, cost_usd: cost, model };
 }
 
 export interface CoderSample { label: string; layout: PdfLayout; reference: ScriptResult }
@@ -265,7 +275,7 @@ ${CODER_RULES}`;
 
 export interface RepairCase { label: string; layout: PdfLayout; reference?: ScriptResult | null; problem: string }
 
-export async function repairScript(userId: string, model: string, script: string, cases: RepairCase[], passing: string[]): Promise<ScriptDraft> {
+export async function repairScript(userId: string, model: string, script: string, cases: RepairCase[], passing: string[], anchors: LayoutAnchor[] = []): Promise<ScriptDraft> {
   const shown = cases.slice(0, 3);
   const prompt = `Du verbesserst einen Parser für PDF-Kontoauszüge einer Bank.
 
@@ -275,7 +285,7 @@ Aktuelles Skript:
 \`\`\`javascript
 ${script}
 \`\`\`
-
+${anchors.length ? `\nBisherige Layout-Merkmale (anpassen, falls sie für die abweichenden Auszüge nicht mehr gelten):\n${JSON.stringify(anchors)}\n` : ''}
 ${passing.length ? `Bei diesen Auszügen ist das Ergebnis bereits korrekt und muss korrekt bleiben: ${passing.join(', ')}\n` : ''}
 Bei diesen Auszügen stimmt das Ergebnis nicht:
 ${shown.map(c => `\n### ${c.label}\nProblem:\n${c.problem}\n\nZeilen (Zeilennummer, Seite, y, [x-x2]Text):\n${layoutForCoder(c.layout)}\n${c.reference ? `\nErwartetes Ergebnis (von mehreren Modellen bestätigt):\n${referenceForCoder(c.reference)}\n` : ''}`).join('\n')}

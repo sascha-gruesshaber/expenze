@@ -1325,6 +1325,8 @@ export interface PdfParserSummary {
   created_at: string;
   updated_at: string;
   keywords: string[];
+  /** Layout-Merkmale; fehlt eines beim Import, wird das Skript nicht benutzt */
+  anchors: { pattern: string; x_min?: number | null; x_max?: number | null; description: string }[];
   cost_usd: number;
   proofs: number;
   samples: number;
