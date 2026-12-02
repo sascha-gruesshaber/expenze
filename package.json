@@ -40,6 +40,7 @@
     "@nivo/calendar": "^0.99.0",
     "@nivo/core": "^0.99.0",
     "@nivo/sankey": "^0.99.0",
+    "@nivo/theming": "^0.99.0",
     "@nivo/treemap": "^0.99.0",
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-router": "^1.170.46",
@@ -63,7 +64,7 @@
     "react-dom": "^19.3.1",
     "supertest": "^7.3.2",
     "tailwindcss": "^3.4.19",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
   }

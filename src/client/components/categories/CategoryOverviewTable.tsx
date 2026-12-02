@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, PiggyBank, Archive, ArrowLeftRight, Tag } from 'lucide-react';
-import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview } from '../../api/hooks';
+import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview, type CategoryType } from '../../api/hooks';
 import { fmt } from '../../lib/format';
 import { useToast } from '../layout/Toast';
 import { RuleList } from './RuleList';
@@ -75,7 +75,7 @@ export function CategoryOverviewTable({ filters }: Props) {
     );
   };
 
-  const setCategoryType = (cat: CategoryOverview, newType: string) => {
+  const setCategoryType = (cat: CategoryOverview, newType: CategoryType) => {
     if (cat.category_type === newType) { setTypeMenuFor(null); return; }
     updateCategory.mutate(
       { id: cat.category_id, category_type: newType },
@@ -301,7 +301,7 @@ function ActionButtons({ cat, show, typeMenuFor, typeMenuRef, setTypeMenuFor, se
   typeMenuFor: number | null;
   typeMenuRef: React.RefObject<HTMLDivElement | null>;
   setTypeMenuFor: (id: number | null) => void;
-  setCategoryType: (cat: CategoryOverview, type: string) => void;
+  setCategoryType: (cat: CategoryOverview, type: CategoryType) => void;
   startRename: (cat: CategoryOverview, e: React.MouseEvent) => void;
   setDeleteTarget: (cat: CategoryOverview | null) => void;
 }) {

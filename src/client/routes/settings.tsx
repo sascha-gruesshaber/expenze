@@ -39,7 +39,7 @@ export const Route = createFileRoute('/settings')({
 interface PasskeyEntry {
   id: string;
   name: string | null;
-  createdAt: string;
+  createdAt: string | Date;
   deviceType: string;
 }
 
@@ -407,7 +407,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                             <div className={`text-[12px] text-text truncate ${unavailable ? 'line-through' : ''}`}>{m.label}</div>
                             {m.id !== m.label && <div className="text-[10px] text-text-3 truncate">{m.id}</div>}
                           </div>
-                          {zdrSet.has(m.id) && <Shield size={11} className="text-accent/60 shrink-0" title="Zero Data Retention" />}
+                          {zdrSet.has(m.id) && <span title="Zero Data Retention" className="shrink-0 inline-flex"><Shield size={11} className="text-accent/60" /></span>}
                           {m.removable && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handleRemoveCustomModel(m.id); }}

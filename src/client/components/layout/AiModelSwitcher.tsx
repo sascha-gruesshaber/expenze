@@ -143,7 +143,7 @@ export function AiModelSwitcher() {
                     )}
                   </div>
                   {zdrSet.has(m.id) && (
-                    <Shield size={11} className="text-accent/60 shrink-0" title="Zero Data Retention" />
+                    <span title="Zero Data Retention" className="shrink-0 inline-flex"><Shield size={11} className="text-accent/60" /></span>
                   )}
                   {m.removable && (
                     <button

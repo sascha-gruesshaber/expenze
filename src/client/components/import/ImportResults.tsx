@@ -25,7 +25,7 @@ export function ImportResults({ results }: ImportResultsProps) {
             </div>
             <div className="text-[12px] text-text-3 mt-0.5">
               {res.imported} importiert
-              {res.duplicates > 0 && ` · ${res.duplicates} Duplikate übersprungen`}
+              {(res.duplicates ?? 0) > 0 && ` · ${res.duplicates} Duplikate übersprungen`}
               {' '}· {res.total} gesamt
             </div>
           </div>

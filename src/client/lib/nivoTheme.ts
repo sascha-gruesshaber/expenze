@@ -1,6 +1,6 @@
-import type { Theme } from '@nivo/core';
+import type { PartialTheme } from '@nivo/theming';
 
-export const nivoTheme: Theme = {
+export const nivoTheme: PartialTheme = {
   text: {
     fontFamily: '"DM Sans", system-ui, sans-serif',
     fontSize: 12,

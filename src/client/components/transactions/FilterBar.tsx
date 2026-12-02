@@ -22,7 +22,7 @@ export function FilterBar({
   onDirectionChange,
   onCategoryChange,
 }: FilterBarProps) {
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const handleSearchInput = (value: string) => {
     clearTimeout(timerRef.current);
