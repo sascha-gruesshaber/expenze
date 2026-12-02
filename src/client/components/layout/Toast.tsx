@@ -1,13 +1,27 @@
-import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useRef, type ReactNode } from 'react';
+import { X } from 'lucide-react';
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+interface ToastOptions {
+  /** Knöpfe im Toast, z. B. „Rückgängig“; Toast bleibt dann länger stehen */
+  actions?: ToastAction[];
+  duration?: number;
+}
 
 interface ToastState {
+  id: number;
   message: string;
   type: 'success' | 'error';
+  actions: ToastAction[];
   visible: boolean;
 }
 
 interface ToastContextValue {
-  toast: (message: string, type?: 'success' | 'error') => void;
+  toast: (message: string, type?: 'success' | 'error', opts?: ToastOptions) => void;
 }
 
 const ToastContext = createContext<ToastContextValue>({ toast: () => {} });
@@ -17,22 +31,45 @@ export function useToast() {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<ToastState>({ message: '', type: 'success', visible: false });
+  const [state, setState] = useState<ToastState>({ id: 0, message: '', type: 'success', actions: [], visible: false });
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const toast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
-    setState({ message, type, visible: true });
-    setTimeout(() => setState((s) => ({ ...s, visible: false })), 3000);
-  }, []);
+  const hide = useCallback(() => setState((s) => ({ ...s, visible: false })), []);
+
+  const toast = useCallback((message: string, type: 'success' | 'error' = 'success', opts: ToastOptions = {}) => {
+    clearTimeout(timer.current);
+    const actions = opts.actions ?? [];
+    setState((s) => ({ id: s.id + 1, message, type, actions, visible: true }));
+    timer.current = setTimeout(hide, opts.duration ?? (actions.length ? 8000 : 3000));
+  }, [hide]);
+
+  const interactive = state.visible && state.actions.length > 0;
 
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
       <div
-        className={`fixed bottom-6 right-6 px-5 py-3.5 bg-surface border border-border shadow-card-hover rounded-xl text-[13px] font-medium z-100 transition-all pointer-events-none ${
+        role="status"
+        aria-live="polite"
+        onMouseEnter={() => interactive && clearTimeout(timer.current)}
+        onMouseLeave={() => interactive && (timer.current = setTimeout(hide, 3000))}
+        className={`fixed bottom-6 right-6 left-6 sm:left-auto sm:max-w-lg px-4 py-3 bg-surface border border-border shadow-card-hover rounded-xl text-[13px] font-medium z-100 transition-all flex items-center gap-3 ${
           state.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
-        } ${state.type === 'success' ? 'border-l-[3px] border-l-accent text-accent' : 'border-l-[3px] border-l-exp-red text-exp-red'}`}
+        } ${interactive ? '' : 'pointer-events-none'} ${state.type === 'success' ? 'border-l-[3px] border-l-accent' : 'border-l-[3px] border-l-exp-red text-exp-red'}`}
       >
-        {state.message}
+        <span className={`flex-1 ${state.type === 'success' ? 'text-text' : ''}`}>{state.message}</span>
+        {state.actions.map((a) => (
+          <button
+            key={a.label}
+            onClick={() => { hide(); a.onClick(); }}
+            className="shrink-0 text-[12px] font-semibold text-accent hover:underline whitespace-nowrap"
+          >
+            {a.label}
+          </button>
+        ))}
+        {interactive && (
+          <button onClick={hide} aria-label="Schließen" className="shrink-0 text-text-3 hover:text-text"><X size={14} /></button>
+        )}
       </div>
     </ToastContext.Provider>
   );

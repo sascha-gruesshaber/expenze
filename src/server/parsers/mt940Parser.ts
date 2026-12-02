@@ -9,6 +9,8 @@ import { categorize, computeHash } from './types.js';
 interface MT940Statement {
   accountId: string;        // :25: field (bank code / account number)
   entries: MT940Entry[];
+  openingBalance: number | null;  // :60F:
+  closingBalance: number | null;  // :62F:
 }
 
 interface MT940Entry {
@@ -128,6 +130,14 @@ function parseLine61(line: string): {
 
 // ── Main parser ───────────────────────────────────────────────────
 
+/** :60F:/:62F: „C250101EUR1000,00“ → +1000 (D = negativ) */
+function parseBalance(content: string): number | null {
+  const m = content.trim().match(/^([CD])\d{6}[A-Z]{3}([\d,.]+)/);
+  if (!m) return null;
+  const value = parseFloat(m[2].replace(/\./g, '').replace(',', '.'));
+  return isNaN(value) ? null : (m[1] === 'D' ? -value : value);
+}
+
 function splitStatements(text: string): string[] {
   // Split by the "-" separator between statements
   return text.split(/\n-\s*\n/).filter(s => s.includes(':20:'));
@@ -148,6 +158,8 @@ function parseStatement(block: string): MT940Statement {
     }
   }
 
+  let openingBalance: number | null = null;
+  let closingBalance: number | null = null;
   let current61: ReturnType<typeof parseLine61> = null;
   let current86 = '';
 
@@ -160,8 +172,14 @@ function parseStatement(block: string): MT940Statement {
       subfields.get('33') || '',
     ].join('').trim();
 
-    // Extract IBAN/BIC from purpose text
-    const allText = current86;
+    // IBAN/BIC/Gläubiger-ID aus dem zusammengesetzten Verwendungszweck (?20–?29, ?60–?63) lesen,
+    // damit über Subfeldgrenzen umbrochene Werte vollständig sind; Rohtext als Rückfall
+    const joined = [...subfields.entries()]
+      .filter(([k]) => /^(2\d|6[0-3])$/.test(k))
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([, v]) => v)
+      .join('');
+    const allText = joined || current86;
     const ibanMatch = allText.match(/IBAN:\s*([A-Z]{2}\d{2}[\dA-Z]{8,30})/);
     const bicMatch = allText.match(/BIC:\s*([A-Z]{4}[A-Z]{2}[A-Z\d]{2}(?:[A-Z\d]{3})?)/);
     const credMatch = allText.match(/CRED[+:]\s*([A-Z]{2}\d{2}[A-Z\d]+)/);
@@ -199,11 +217,15 @@ function parseStatement(block: string): MT940Statement {
       current61 = parseLine61(content.trim());
     } else if (tag === '86') {
       current86 = content.trim();
+    } else if (tag === '60F' || tag === '60M') {
+      openingBalance = parseBalance(content);
+    } else if (tag === '62F' || tag === '62M') {
+      closingBalance = parseBalance(content);
     }
   }
   flushEntry();
 
-  return { accountId, entries };
+  return { accountId, entries, openingBalance, closingBalance };
 }
 
 function mapTypeCode(code: string): string {
@@ -229,7 +251,19 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
       ? accountParts[1].replace(/^0+/, '')
       : stmt.accountId;
 
-    for (const entry of stmt.entries) {
+    // Laufender Saldo aus dem Anfangssaldo, nur wenn er zum Schlusssaldo passt
+    const balances: (number | null)[] = [];
+    if (stmt.openingBalance !== null) {
+      let run = stmt.openingBalance;
+      for (const e of stmt.entries) {
+        run = Math.round((run + (e.direction === 'credit' ? e.amount : -e.amount)) * 100) / 100;
+        balances.push(run);
+      }
+      const consistent = stmt.closingBalance === null || Math.abs(run - stmt.closingBalance) < 0.005;
+      if (!consistent) balances.fill(null);
+    }
+
+    for (const [idx, entry] of stmt.entries.entries()) {
       const description = [entry.type, entry.purpose]
         .filter(Boolean)
         .join(' ')
@@ -259,7 +293,7 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         counterparty_bic: entry.counterpartyBic,
         purpose: entry.purpose || null,
         currency: 'EUR',
-        balance_after: null,
+        balance_after: balances[idx] ?? null,
         creditor_id: entry.creditorId,
         mandate_reference: entry.mandateReference,
         original_category: null,

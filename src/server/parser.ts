@@ -30,18 +30,35 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
       throw new Error('OPENROUTER_API_KEY nicht konfiguriert. PDF-Import benötigt KI-Analyse.');
     }
     const pdfText = await extractPdfText(buffer);
-    const { csv, startBalance, endBalance, accountNumber, iban, bankName } = await convertPdfToCsv(
-      pdfText,
-      filename,
-      (prompt) => callAiForText(prompt, userId),
-    );
+    const callAi = (prompt: string) => callAiForText(prompt, userId);
 
-    const parser = await getParserByTemplateId(csv, 'pdf-generic');
-    if (!parser) {
-      throw new Error('KI konnte keine Transaktionen aus der PDF extrahieren. Bitte manuell als CSV importieren.');
+    const attempt = async (hint?: string) => {
+      const conv = await convertPdfToCsv(pdfText, filename, callAi, hint);
+      const parser = await getParserByTemplateId(conv.csv, 'pdf-generic');
+      if (!parser) {
+        throw new Error('KI konnte keine Transaktionen aus der PDF extrahieren. Bitte manuell als CSV importieren.');
+      }
+      const txs = parser.parse(conv.csv, filename);
+      return { conv, txs, saldo: validateSaldo(conv.startBalance, conv.endBalance, txs) };
+    };
+
+    let best = await attempt();
+    // Saldo stimmt nicht: einmal nachfassen und der KI die Abweichung mitgeben
+    if (!best.saldo.valid && best.txs.length > 0) {
+      const hint = `Deine letzte Umwandlung ergab ${best.txs.length} Buchungen, aber ${best.saldo.message}. ` +
+        'Prüfe insbesondere fehlende oder doppelte Buchungen, Vorzeichen (Soll/Haben) und Beträge mit Tausenderpunkt. Gib das vollständige, korrigierte Ergebnis aus.';
+      try {
+        const second = await attempt(hint);
+        if (second.txs.length > 0 && (second.saldo.valid || (second.saldo.diff ?? Infinity) < (best.saldo.diff ?? Infinity))) {
+          best = second;
+        }
+      } catch {
+        // Zweiter Versuch ist optional
+      }
     }
 
-    const transactions = parser.parse(csv, filename);
+    const { csv, startBalance, endBalance, accountNumber, iban, bankName } = best.conv;
+    const transactions = best.txs;
     if (transactions.length === 0) {
       throw new Error('Keine Transaktionen in der PDF erkannt.');
     }

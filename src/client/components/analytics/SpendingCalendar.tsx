@@ -1,6 +1,6 @@
 import { ResponsiveCalendar } from '@nivo/calendar';
 import { nivoTheme, CALENDAR_COLORS, fmtEuro } from '../../lib/nivoTheme';
-import { useDailySpending } from '../../api/hooks';
+import { useDailySpending, useSummary } from '../../api/hooks';
 import { useFilters } from '../../lib/filterContext';
 
 const DAY_LABELS = ['', 'Mo', '', 'Mi', '', 'Fr', ''];
@@ -8,7 +8,9 @@ const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'S
 
 export function SpendingCalendar() {
   const { filters } = useFilters();
-  const year = filters.year || String(new Date().getFullYear());
+  const { data: summary } = useSummary(filters.account);
+  // Ohne Jahresfilter das Jahr der neuesten Buchung, nicht das Kalenderjahr (Importe hinken hinterher)
+  const year = filters.year || summary?.stats?.latest?.slice(0, 4) || String(new Date().getFullYear());
   const { data = [], isLoading } = useDailySpending({ ...filters, year });
 
   if (isLoading) {

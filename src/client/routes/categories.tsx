@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { createFileRoute } from '@tanstack/react-router';
-import { Plus, Sparkles } from 'lucide-react';
+import { createFileRoute, Link } from '@tanstack/react-router';
+import { Plus, Sparkles, RefreshCw } from 'lucide-react';
 import { CategoryOverviewTable } from '../components/categories/CategoryOverviewTable';
-import { useCategoryOverview, useCreateCategory } from '../api/hooks';
-import { useBatchContext } from '../lib/batchContext';
+import { useCategoryOverview, useCreateCategory, useSuggestions, useApplyRules } from '../api/hooks';
 import { useToast } from '../components/layout/Toast';
 import { useFilters } from '../lib/filterContext';
 
@@ -17,7 +16,9 @@ function CategoriesPage() {
   const { filters } = useFilters();
   const { data: overview = [] } = useCategoryOverview(filters);
   const createCategory = useCreateCategory();
-  const { openDialog } = useBatchContext();
+  const { data: suggestions } = useSuggestions();
+  const applyRules = useApplyRules();
+  const [rulePreview, setRulePreview] = useState<{ changed: number; summary: { change: string; count: number }[] } | null>(null);
   const { toast } = useToast();
 
   const sonstigesEntry = overview.find(c => c.category === 'Sonstiges');
@@ -46,18 +47,59 @@ function CategoriesPage() {
           <Plus size={14} />
           Neue Kategorie
         </button>
-        <button
-          onClick={openDialog}
-          disabled={sonstigesCount === 0}
-          className="px-4 py-2 text-[13px] font-medium text-white bg-accent rounded-xl hover:bg-accent/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-2"
-        >
-          <Sparkles size={14} />
-          KI-Kategorisierung
-          {sonstigesCount > 0 && (
-            <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount}</span>
-          )}
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => applyRules.mutate(true, { onSuccess: (r) => setRulePreview(r) })}
+            disabled={applyRules.isPending}
+            className="px-4 py-2 text-[13px] font-medium text-text bg-surface border border-border rounded-xl hover:bg-surface-2/50 transition-colors inline-flex items-center gap-2"
+            title="Alle Regeln erneut auf nicht festgeschriebene Buchungen anwenden"
+          >
+            <RefreshCw size={14} className={applyRules.isPending ? 'animate-spin' : ''} />
+            Regeln anwenden
+          </button>
+          <Link
+            to="/review"
+            search={(prev: any) => prev}
+            className="px-4 py-2 text-[13px] font-medium text-white bg-accent rounded-xl hover:bg-accent/90 transition-colors inline-flex items-center gap-2"
+          >
+            <Sparkles size={14} />
+            KI-Vorschläge prüfen
+            {(suggestions?.items.length ?? 0) > 0 ? (
+              <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{suggestions!.items.length}</span>
+            ) : sonstigesCount > 0 ? (
+              <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount} in Sonstiges</span>
+            ) : null}
+          </Link>
+        </div>
       </div>
+
+      {rulePreview && (
+        <div className="mb-4 bg-surface border border-border rounded-xl px-4 py-3 text-[13px]">
+          {rulePreview.changed === 0 ? (
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-text-2">Alle Buchungen passen bereits zu deinen Regeln.</span>
+              <button onClick={() => setRulePreview(null)} className="text-[12px] text-text-3 hover:text-text">Schließen</button>
+            </div>
+          ) : (
+            <>
+              <div className="font-medium text-text mb-1.5">{rulePreview.changed} Buchungen würden eine andere Kategorie bekommen:</div>
+              <ul className="text-[12px] text-text-2 space-y-0.5 mb-3 max-h-40 overflow-y-auto">
+                {rulePreview.summary.map(s => <li key={s.change}>{s.count}× {s.change}</li>)}
+              </ul>
+              <div className="text-[11px] text-text-3 mb-3">Von dir festgelegte Kategorien bleiben unverändert.</div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => applyRules.mutate(false, { onSuccess: (r) => { toast(`${r.changed} Buchungen aktualisiert`); setRulePreview(null); } })}
+                  className="px-3 py-1.5 text-[12px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90"
+                >
+                  Übernehmen
+                </button>
+                <button onClick={() => setRulePreview(null)} className="px-3 py-1.5 text-[12px] text-text-3 hover:text-text">Abbrechen</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {showCreate && (
         <div className="mb-4 flex items-center gap-2 bg-surface border border-accent/30 rounded-xl px-4 py-3">

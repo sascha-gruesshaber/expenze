@@ -1,288 +1,131 @@
-import { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, XCircle, Loader2, RotateCcw, AlertTriangle, Eye, FileText, ChevronDown, ChevronRight, Brain, Pencil, Check, Zap } from 'lucide-react';
-import type { ImportPreviewResponse } from '../../api/hooks';
+import { useState } from 'react';
+import { CheckCircle2, XCircle, Loader2, AlertTriangle, Eye, FileText, ChevronDown, ChevronRight, Brain, Pencil, Check, Zap, RotateCcw, Trash2 } from 'lucide-react';
+import { useImportJob, useImportActions, useImportAutoApprove, useSetImportAutoApprove, type ImportJob } from '../../api/hooks';
 import { BankLogo } from '../BankLogo';
+import { formatEUR } from '../../lib/format';
 
-export type FileStatus = 'queued' | 'uploading' | 'processing' | 'done' | 'error' | 'conflict' | 'preview' | 'ai-consent';
-
-export interface FileImportState {
-  id: string;
-  file: File;
-  status: FileStatus;
-  importId?: string;
-  progress?: { processed: number; total: number; imported: number; skipped: number; duplicates: number };
-  result?: { filename: string; imported: number; skipped: number; total: number; bank: string; saldoWarning?: string };
-  error?: string;
-  matchingTemplates?: { id: string; name: string }[];
-  saldoWarning?: string;
-  preview?: ImportPreviewResponse;
-  aiConsentReason?: 'pdf' | 'csv';
-}
-
-interface ImportQueueProps {
-  files: FileImportState[];
-  onClear: () => void;
-  onSelectTemplate?: (fileId: string, templateId: string) => void;
-  onConfirmPreview?: (fileId: string, bankName?: string) => void;
-  onDiscardPreview?: (fileId: string) => void;
-  onAiConsent?: (fileId: string, remember: boolean) => void;
-  onAiConsentDismiss?: (fileId: string) => void;
-  autoApprove?: boolean;
-  onAutoApproveChange?: (value: boolean) => void;
-}
-
-function formatFileSize(bytes: number): string {
+function formatFileSize(bytes: number | null): string {
+  if (!bytes) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function formatAmount(amount: number): string {
-  return amount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-export function ImportQueue({ files, onClear, onSelectTemplate, onConfirmPreview, onDiscardPreview, onAiConsent, onAiConsentDismiss, autoApprove, onAutoApproveChange }: ImportQueueProps) {
-  const done = files.filter(f => f.status === 'done').length;
-  const errors = files.filter(f => f.status === 'error').length;
-  const conflicts = files.filter(f => f.status === 'conflict').length;
-  const previews = files.filter(f => f.status === 'preview').length;
-  const processing = files.filter(f => f.status === 'processing').length;
-  const aiConsents = files.filter(f => f.status === 'ai-consent').length;
-  const total = files.length;
-  const allDone = done + errors === total && conflicts === 0 && processing === 0 && previews === 0 && aiConsents === 0;
-  const progress = total > 0 ? ((done + errors) / total) * 100 : 0;
-
-  const totalImported = files.reduce((sum, f) => sum + (f.result?.imported || 0), 0);
-  const totalSkipped = files.reduce((sum, f) => sum + (f.result?.skipped || 0), 0);
+/** Offene Importe: laufen, warten auf Prüfung oder sind fehlgeschlagen. */
+export function ImportQueue({ jobs }: { jobs: ImportJob[] }) {
+  const { data: auto } = useImportAutoApprove();
+  const setAuto = useSetImportAutoApprove();
+  const attention = jobs.filter(j => ['needs_review', 'conflict', 'ai_consent'].includes(j.status)).length;
+  const running = jobs.filter(j => ['queued', 'parsing', 'confirmed', 'importing'].includes(j.status)).length;
 
   return (
     <div className="bg-surface rounded-2xl shadow-card overflow-hidden">
-      {/* Progress header */}
-      <div className="px-6 py-4 border-b border-border">
-        <div className="flex items-center justify-between mb-2">
-          <div className="font-heading font-semibold text-[15px]">
-            {allDone ? (
-              errors === 0 ? (
-                <span className="text-accent">{total} {total === 1 ? 'Datei' : 'Dateien'} importiert</span>
-              ) : (
-                <span>{done} von {total} {total === 1 ? 'Datei' : 'Dateien'} importiert</span>
-              )
-            ) : previews > 0 ? (
-              <span>{previews} {previews === 1 ? 'Datei' : 'Dateien'} zur Prüfung bereit</span>
-            ) : (
-              <span>{done + errors} von {total} {total === 1 ? 'Datei' : 'Dateien'} verarbeitet</span>
-            )}
-          </div>
-          <div className="flex items-center gap-3">
-            {!allDone && onAutoApproveChange && (
-              <button
-                onClick={() => onAutoApproveChange(!autoApprove)}
-                className={`flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-lg transition-colors ${
-                  autoApprove
-                    ? 'bg-accent/10 text-accent'
-                    : 'text-text-3 hover:text-text-2 hover:bg-surface-2'
-                }`}
-                title={autoApprove ? 'Auto-Import aktiv' : 'Auto-Import aktivieren'}
-              >
-                <Zap size={12} />
-                Auto
-              </button>
-            )}
-            {allDone && (
-              <button
-                onClick={onClear}
-                className="text-[12px] text-text-3 hover:text-text-2 flex items-center gap-1.5 transition-colors"
-              >
-                <RotateCcw size={12} />
-                Zurücksetzen
-              </button>
-            )}
+      <div className="px-6 py-4 border-b border-border flex items-center justify-between gap-3">
+        <div>
+          <div className="font-heading font-semibold text-[15px]">Offene Importe</div>
+          <div className="text-[12px] text-text-3 mt-0.5">
+            {running > 0 && <>{running} in Arbeit</>}
+            {running > 0 && attention > 0 && ' · '}
+            {attention > 0 && <span className="text-exp-blue">{attention} {attention === 1 ? 'wartet' : 'warten'} auf dich</span>}
+            {running === 0 && attention === 0 && 'Läuft im Hintergrund weiter, auch wenn du die Seite verlässt.'}
           </div>
         </div>
-
-        {/* Progress bar */}
-        <div className="h-1.5 bg-surface-2 rounded-full overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-500 ease-out ${
-              allDone && errors === 0 ? 'bg-accent' : allDone ? 'bg-exp-amber' : 'bg-accent'
-            }`}
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-
-        {/* Summary when all done */}
-        {allDone && (
-          <div className="text-[12px] text-text-3 mt-2">
-            {totalImported} Transaktionen importiert · {totalSkipped} übersprungen
-            {errors > 0 && <span className="text-exp-red"> · {errors} {errors === 1 ? 'Fehler' : 'Fehler'}</span>}
-          </div>
-        )}
+        <button
+          onClick={() => setAuto.mutate(!auto?.enabled)}
+          className={`flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-lg transition-colors ${
+            auto?.enabled ? 'bg-accent/10 text-accent' : 'text-text-3 hover:text-text-2 hover:bg-surface-2'
+          }`}
+          title="Unauffällige Dateien (bekanntes Format, kein KI-Einsatz) ohne Prüfung übernehmen"
+        >
+          <Zap size={12} />
+          Auto-Übernahme {auto?.enabled ? 'an' : 'aus'}
+        </button>
       </div>
-
-      {/* File list */}
       <div className="divide-y divide-border">
-        {files.map((file, index) => (
-          <FileCard
-            key={file.id}
-            file={file}
-            index={index}
-            onSelectTemplate={onSelectTemplate}
-            onConfirmPreview={onConfirmPreview}
-            onDiscardPreview={onDiscardPreview}
-            onAiConsent={onAiConsent}
-            onAiConsentDismiss={onAiConsentDismiss}
-            autoApprove={autoApprove}
-          />
-        ))}
+        {jobs.map((job, i) => <JobCard key={job.id} job={job} index={i} />)}
       </div>
     </div>
   );
 }
 
-function FileCard({
-  file,
-  index,
-  onSelectTemplate,
-  onConfirmPreview,
-  onDiscardPreview,
-  onAiConsent,
-  onAiConsentDismiss,
-  autoApprove,
-}: {
-  file: FileImportState;
-  index: number;
-  onSelectTemplate?: (fileId: string, templateId: string) => void;
-  onConfirmPreview?: (fileId: string, bankName?: string) => void;
-  onDiscardPreview?: (fileId: string) => void;
-  onAiConsent?: (fileId: string, remember: boolean) => void;
-  onAiConsentDismiss?: (fileId: string) => void;
-  autoApprove?: boolean;
-}) {
-  const autoApprovedRef = useRef(false);
+const STATUS_TEXT: Partial<Record<ImportJob['status'], string>> = {
+  queued: 'Wartet…',
+  parsing: 'Wird analysiert…',
+  confirmed: 'Wird gleich importiert…',
+};
 
-  // Auto-approve: when preview arrives and autoApprove is on, confirm immediately
-  useEffect(() => {
-    if (autoApprove && file.status === 'preview' && file.preview && !autoApprovedRef.current) {
-      autoApprovedRef.current = true;
-      onConfirmPreview?.(file.id);
-    }
-  }, [autoApprove, file.status, file.preview, file.id, onConfirmPreview]);
+function JobCard({ job, index }: { job: ImportJob; index: number }) {
+  const actions = useImportActions();
+  const [open, setOpen] = useState(true);
+  const isPdf = job.filename.toLowerCase().endsWith('.pdf');
+  const busy = ['queued', 'parsing', 'confirmed', 'importing'].includes(job.status);
 
   return (
-    <div
-      className="px-6 py-3.5 animate-fade-slide-up"
-      style={{ animationDelay: `${index * 50}ms` }}
-    >
+    <div className="px-6 py-3.5 animate-fade-slide-up" style={{ animationDelay: `${index * 40}ms` }}>
       <div className="flex items-center gap-3">
-        {/* Status icon */}
         <div className="shrink-0 w-5 h-5 flex items-center justify-center">
-          {file.status === 'queued' && (
-            <div className="w-3 h-3 rounded-full border-2 border-border-2" />
-          )}
-          {(file.status === 'uploading' || file.status === 'processing') && (
-            <Loader2 size={18} className="text-accent animate-spin" />
-          )}
-          {file.status === 'done' && (
-            <CheckCircle2 size={18} className="text-accent" />
-          )}
-          {file.status === 'error' && (
-            <XCircle size={18} className="text-exp-red" />
-          )}
-          {file.status === 'conflict' && (
-            <AlertTriangle size={18} className="text-exp-amber" />
-          )}
-          {file.status === 'preview' && (
-            <Eye size={18} className="text-exp-blue" />
-          )}
-          {file.status === 'ai-consent' && (
-            <Brain size={18} className="text-exp-amber" />
-          )}
+          {busy && <Loader2 size={18} className="text-accent animate-spin" />}
+          {job.status === 'done' && <CheckCircle2 size={18} className="text-accent" />}
+          {job.status === 'error' && <XCircle size={18} className="text-exp-red" />}
+          {job.status === 'conflict' && <AlertTriangle size={18} className="text-exp-amber" />}
+          {job.status === 'needs_review' && <Eye size={18} className="text-exp-blue" />}
+          {job.status === 'ai_consent' && <Brain size={18} className="text-exp-amber" />}
         </div>
 
-        {/* File info */}
-        <div className="flex-1 min-w-0">
+        <button
+          className="flex-1 min-w-0 text-left"
+          onClick={() => setOpen(o => !o)}
+          disabled={job.status !== 'needs_review'}
+        >
           <div className="flex items-center gap-2">
-            <span className={`text-[13px] font-medium truncate ${
-              file.status === 'queued' ? 'text-text-3' : 'text-text'
-            }`}>
-              {file.file.name}
-            </span>
-            {(file.result?.bank || file.preview?.bank) && (
-              <BankLogo bank={(file.result?.bank || file.preview?.bank)!} size={20} />
-            )}
+            <span className="text-[13px] font-medium truncate text-text">{job.filename}</span>
+            {job.bank && <BankLogo bank={job.bank} size={20} />}
           </div>
           <div className="text-[11px] text-text-3 mt-0.5">
-            {file.status === 'queued' && 'Warte...'}
-            {file.status === 'uploading' && (
-              file.file.name.toLowerCase().endsWith('.pdf') ? 'KI-Analyse läuft...' : 'Wird analysiert...'
-            )}
-            {file.status === 'processing' && file.progress && (
-              <>Verarbeite {file.progress.processed}/{file.progress.total} Transaktionen...</>
-            )}
-            {file.status === 'processing' && !file.progress && 'Verarbeite...'}
-            {file.status === 'done' && file.result && (
-              <>{file.result.imported} importiert · {file.result.skipped} übersprungen · {file.result.total} gesamt</>
-            )}
-            {file.status === 'error' && (
-              <span className="text-exp-red">{file.error}</span>
-            )}
-            {file.status === 'conflict' && (
-              <span className="text-exp-amber">Mehrere Templates erkannt:</span>
-            )}
-            {file.status === 'ai-consent' && (
-              <span className="text-exp-amber">KI-Analyse erforderlich — Zustimmung benötigt</span>
-            )}
-            {file.status === 'preview' && file.preview && (
+            {STATUS_TEXT[job.status] && (isPdf && job.status === 'parsing' ? 'KI liest den Auszug… (das kann eine Minute dauern)' : STATUS_TEXT[job.status])}
+            {job.status === 'importing' && (job.progress
+              ? <>Importiere {job.progress.processed}/{job.progress.total}…</>
+              : 'Importiere…')}
+            {job.status === 'error' && <span className="text-exp-red">{job.error}</span>}
+            {job.status === 'conflict' && <span className="text-exp-amber">Mehrere Vorlagen passen. Welche ist richtig?</span>}
+            {job.status === 'ai_consent' && <span className="text-exp-amber">KI-Analyse erforderlich: Zustimmung benötigt</span>}
+            {job.status === 'needs_review' && (
               <span className="text-exp-blue">
-                {file.preview.total} Transaktionen erkannt{file.preview.aiGenerated ? ' (KI)' : ''} — Vorschau prüfen
+                {(job.total ?? 0) - (job.duplicates ?? 0)} neue Buchungen
+                {job.duplicates ? ` · ${job.duplicates} schon vorhanden` : ''}
+                {job.ai_generated ? ' · per KI erkannt' : ''} — bitte prüfen
               </span>
             )}
           </div>
-        </div>
+        </button>
 
-        {/* File size */}
-        <div className="shrink-0 text-[11px] text-text-3">
-          {formatFileSize(file.file.size)}
+        <div className="shrink-0 flex items-center gap-1 text-[11px] text-text-3">
+          {formatFileSize(job.file_size)}
+          {job.status === 'error' && (
+            <button onClick={() => actions.retry.mutate(job.id)} className="p-1.5 rounded-lg hover:bg-surface-2 hover:text-text-2" title="Erneut versuchen">
+              <RotateCcw size={14} />
+            </button>
+          )}
+          {!busy && (
+            <button onClick={() => actions.remove.mutate(job.id)} className="p-1.5 rounded-lg hover:bg-exp-red/8 hover:text-exp-red" title="Verwerfen">
+              <Trash2 size={14} />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Saldo warning for completed PDF imports */}
-      {file.status === 'done' && file.result?.saldoWarning && (
-        <div className="ml-8 mt-2 flex items-start gap-2 text-[12px] text-exp-amber bg-exp-amber/8 rounded-lg px-3 py-2">
-          <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-          <span>{file.result.saldoWarning}</span>
+      {job.status === 'importing' && job.progress && job.progress.total > 0 && (
+        <div className="ml-8 mt-2 h-1 bg-surface-2 rounded-full overflow-hidden">
+          <div className="h-full rounded-full bg-accent transition-all duration-300" style={{ width: `${(job.progress.processed / job.progress.total) * 100}%` }} />
         </div>
       )}
 
-      {/* PDF Preview panel */}
-      {file.status === 'preview' && file.preview && (
-        <PreviewPanel
-          preview={file.preview}
-          pdfFile={file.file}
-          onConfirm={(bankName) => onConfirmPreview?.(file.id, bankName)}
-          onDiscard={() => onDiscardPreview?.(file.id)}
-        />
-      )}
-
-      {/* Processing progress bar */}
-      {file.status === 'processing' && file.progress && file.progress.total > 0 && (
-        <div className="ml-8 mt-2">
-          <div className="h-1 bg-surface-2 rounded-full overflow-hidden">
-            <div
-              className="h-full rounded-full bg-accent transition-all duration-300 ease-out"
-              style={{ width: `${(file.progress.processed / file.progress.total) * 100}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Template picker for conflicts */}
-      {file.status === 'conflict' && file.matchingTemplates && (
+      {job.status === 'conflict' && job.matching_templates && (
         <div className="ml-8 mt-2 flex flex-wrap gap-2">
-          {file.matchingTemplates.map(t => (
+          {job.matching_templates.map(t => (
             <button
               key={t.id}
-              onClick={() => onSelectTemplate?.(file.id, t.id)}
+              onClick={() => actions.chooseTemplate.mutate({ id: job.id, templateId: t.id })}
               className="text-[12px] font-medium px-3 py-1.5 rounded-lg border border-border-2 bg-surface-2 text-text-2 hover:bg-accent/10 hover:text-accent hover:border-accent/30 transition-colors"
             >
               {t.name}
@@ -291,119 +134,74 @@ function FileCard({
         </div>
       )}
 
-      {/* AI consent dialog */}
-      {file.status === 'ai-consent' && <AiConsentPanel file={file} onConsent={onAiConsent} onDismiss={onAiConsentDismiss} />}
-    </div>
-  );
-}
-
-// ── AI Consent Panel ─────────────────────────────────────────────────
-
-function AiConsentPanel({
-  file,
-  onConsent,
-  onDismiss,
-}: {
-  file: FileImportState;
-  onConsent?: (fileId: string, remember: boolean) => void;
-  onDismiss?: (fileId: string) => void;
-}) {
-  const [remember, setRemember] = useState(true);
-  const isPdf = file.aiConsentReason === 'pdf';
-
-  return (
-    <div className="ml-8 mt-2 border border-exp-amber/30 rounded-xl bg-exp-amber/5 p-4">
-      <div className="flex items-start gap-3 mb-3">
-        <Brain size={18} className="text-exp-amber shrink-0 mt-0.5" />
-        <div className="text-[12px] text-text-2 leading-relaxed">
-          {isPdf ? (
-            <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Transaktionen zu extrahieren.</>
-          ) : (
-            <>Für diese CSV-Datei wurde kein passendes Template gefunden. Zur automatischen Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an einen KI-Dienst (OpenRouter) gesendet.</>
-          )}
+      {job.status === 'ai_consent' && (
+        <div className="ml-8 mt-2 border border-exp-amber/30 rounded-xl bg-exp-amber/5 p-4">
+          <div className="flex items-start gap-3 mb-3">
+            <Brain size={18} className="text-exp-amber shrink-0 mt-0.5" />
+            <div className="text-[12px] text-text-2 leading-relaxed">
+              {job.consent_reason === 'pdf' ? (
+                <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Buchungen auszulesen.</>
+              ) : (
+                <>Für diese CSV-Datei gibt es noch keine Vorlage. Zur Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an einen KI-Dienst (OpenRouter) gesendet.</>
+              )}
+              <div className="text-text-3 mt-1">Die Zustimmung gilt auch für künftige Importe und lässt sich in den Einstellungen widerrufen.</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => actions.remove.mutate(job.id)} className="text-[12px] font-medium px-3 py-1.5 rounded-lg border border-border-2 text-text-3 hover:text-text-2 hover:bg-surface-2 transition-colors">
+              Abbrechen
+            </button>
+            <button onClick={() => actions.consent.mutate(job.id)} className="text-[12px] font-medium px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors">
+              KI-Analyse erlauben
+            </button>
+          </div>
         </div>
-      </div>
-      <label className="flex items-center gap-2 mb-3 cursor-pointer">
-        <input
-          type="checkbox"
-          checked={remember}
-          onChange={(e) => setRemember(e.target.checked)}
-          className="rounded-sm border-border-2 text-accent focus:ring-accent/30"
-        />
-        <span className="text-[12px] text-text-3">Nicht erneut fragen</span>
-      </label>
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => onDismiss?.(file.id)}
-          className="text-[12px] font-medium px-3 py-1.5 rounded-lg border border-border-2 text-text-3 hover:text-text-2 hover:bg-surface-2 transition-colors"
-        >
-          Abbrechen
-        </button>
-        <button
-          onClick={() => onConsent?.(file.id, remember)}
-          className="text-[12px] font-medium px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors"
-        >
-          KI-Analyse erlauben
-        </button>
-      </div>
+      )}
+
+      {job.status === 'needs_review' && open && <PreviewPanel job={job} />}
     </div>
   );
 }
 
-// ── Preview Panel (side-by-side: PDF viewer + transactions) ──────
+// ── Vorschau (PDF links, Buchungen rechts) ──────────────────────────
 
-function PreviewPanel({
-  preview,
-  pdfFile,
-  onConfirm,
-  onDiscard,
-}: {
-  preview: ImportPreviewResponse;
-  pdfFile: File;
-  onConfirm: (bankName?: string) => void;
-  onDiscard: () => void;
-}) {
-  const isPdf = pdfFile.name.toLowerCase().endsWith('.pdf');
-  // #toolbar=0&navpanes=0 hides the browser PDF viewer's toolbar and sidebar
-  const pdfUrl = `/api/import/preview/${preview.previewId}/pdf#toolbar=0&navpanes=0`;
+function PreviewPanel({ job }: { job: ImportJob }) {
+  const { data, isLoading } = useImportJob(job.id);
+  const actions = useImportActions();
+  const isPdf = job.filename.toLowerCase().endsWith('.pdf');
   const [showPdf, setShowPdf] = useState(true);
+  const [showDuplicates, setShowDuplicates] = useState(false);
   const [editingBank, setEditingBank] = useState(false);
-  const [bankName, setBankName] = useState(preview.bank);
+  const [bankName, setBankName] = useState(job.bank || '');
 
-  const totalCredit = preview.transactions
-    .filter(tx => tx.direction === 'credit')
-    .reduce((sum, tx) => sum + tx.amount, 0);
-  const totalDebit = preview.transactions
-    .filter(tx => tx.direction === 'debit')
-    .reduce((sum, tx) => sum + tx.amount, 0);
-  const netAmount = totalCredit - totalDebit;
+  if (isLoading || !data?.preview) {
+    return (
+      <div className="ml-8 mt-3 flex items-center gap-2 text-[12px] text-text-3">
+        <Loader2 size={14} className="animate-spin" /> Lade Vorschau…
+      </div>
+    );
+  }
 
-  const dates = preview.transactions
-    .map(tx => tx.bu_date)
-    .filter(Boolean)
-    .sort();
-  const dateRange = dates.length > 0
-    ? `${new Date(dates[0]!).toLocaleDateString('de-DE')} – ${new Date(dates[dates.length - 1]!).toLocaleDateString('de-DE')}`
+  const txs = data.preview.transactions;
+  const fresh = txs.filter(t => !t.isDuplicate);
+  const shown = showDuplicates ? txs : fresh;
+  const totalCredit = fresh.filter(t => t.direction === 'credit').reduce((s, t) => s + t.amount, 0);
+  const totalDebit = fresh.filter(t => t.direction === 'debit').reduce((s, t) => s + t.amount, 0);
+  const dates = txs.map(t => t.bu_date).filter(Boolean).sort() as string[];
+  const dateRange = dates.length
+    ? `${new Date(dates[0]).toLocaleDateString('de-DE')} – ${new Date(dates[dates.length - 1]).toLocaleDateString('de-DE')}`
     : '–';
+  const accountInfo = data.preview.accountInfo;
 
   return (
     <div className="mt-3 border border-border rounded-xl overflow-hidden bg-surface">
-      {/* Side-by-side layout: PDF (1/3) + Transactions (2/3) on large screens */}
       <div className={isPdf && showPdf ? 'grid grid-cols-1 lg:grid-cols-[1fr_2fr]' : ''}>
-        {/* PDF viewer — collapsible, hidden by default on small screens */}
         {isPdf && showPdf && (
           <div className="border-b lg:border-b-0 lg:border-r border-border bg-surface-2/30">
-            <iframe
-              src={pdfUrl}
-              className="w-full h-[400px] lg:h-full lg:min-h-[500px]"
-              title="PDF Vorschau"
-            />
+            <iframe src={`/api/imports/${job.id}/file#toolbar=0&navpanes=0`} className="w-full h-[400px] lg:h-full lg:min-h-[500px]" title="PDF Vorschau" />
           </div>
         )}
-
-        {/* Transaction preview */}
         <div className="flex flex-col min-h-0">
-          {/* PDF toggle + account info bar */}
           {isPdf && (
             <button
               onClick={() => setShowPdf(!showPdf)}
@@ -415,15 +213,13 @@ function PreviewPanel({
             </button>
           )}
 
-          {/* Summary stats */}
           <div className="px-4 py-3 bg-surface-2/50 border-b border-border shrink-0">
-            {/* Bank name — always shown, editable */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2.5 text-[11px] text-text-3">
               {editingBank ? (
                 <span className="inline-flex items-center gap-1.5">
                   <input
                     type="text" value={bankName} onChange={(e) => setBankName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') setEditingBank(false); if (e.key === 'Escape') { setBankName(preview.bank); setEditingBank(false); } }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') setEditingBank(false); if (e.key === 'Escape') { setBankName(job.bank || ''); setEditingBank(false); } }}
                     className="text-[12px] font-medium bg-surface border border-border rounded-sm px-2 py-0.5 outline-hidden focus:border-accent text-text w-48"
                     autoFocus
                   />
@@ -436,54 +232,37 @@ function PreviewPanel({
                   <button onClick={() => setEditingBank(true)} className="p-0.5 text-text-3 hover:text-accent transition-colors" title="Bank umbenennen">
                     <Pencil size={11} />
                   </button>
-                  {preview.aiGenerated && <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-purple-500/10 text-purple-400 font-medium">KI</span>}
+                  {job.ai_generated && <span className="text-[10px] px-1.5 py-0.5 rounded-sm bg-purple-500/10 text-purple-400 font-medium">KI</span>}
                 </span>
               )}
-              {preview.accountInfo?.iban && <span>IBAN: {preview.accountInfo.iban}</span>}
-              {preview.accountInfo?.accountNumber && !preview.accountInfo?.iban && (
-                <span>Konto: {preview.accountInfo.accountNumber}</span>
-              )}
+              {accountInfo?.iban && <span>IBAN: {accountInfo.iban}</span>}
+              {accountInfo?.accountNumber && !accountInfo?.iban && <span>Konto: {accountInfo.accountNumber}</span>}
             </div>
-            <div className="grid grid-cols-2 gap-3 text-[12px]">
-              <div>
-                <div className="text-text-3 mb-0.5">Zeitraum</div>
-                <div className="text-text font-medium">{dateRange}</div>
-              </div>
-              <div>
-                <div className="text-text-3 mb-0.5">Eingänge</div>
-                <div className="text-accent font-medium">+{formatAmount(totalCredit)} €</div>
-              </div>
-              <div>
-                <div className="text-text-3 mb-0.5">Ausgänge</div>
-                <div className="text-exp-red font-medium">{formatAmount(totalDebit)} €</div>
-              </div>
-              <div>
-                <div className="text-text-3 mb-0.5">Saldo</div>
-                <div className={`font-medium ${netAmount >= 0 ? 'text-accent' : 'text-exp-red'}`}>
-                  {netAmount >= 0 ? '+' : ''}{formatAmount(netAmount)} €
-                </div>
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
+              <Stat label="Zeitraum" value={dateRange} />
+              <Stat label="Eingänge (neu)" value={`+${formatEUR(totalCredit)}`} className="text-accent" />
+              <Stat label="Ausgänge (neu)" value={`−${formatEUR(totalDebit)}`} className="text-exp-red" />
+              <Stat label="Saldo (neu)" value={formatEUR(totalCredit - totalDebit, { sign: true })} className={totalCredit - totalDebit >= 0 ? 'text-accent' : 'text-exp-red'} />
             </div>
-            {preview.duplicateCount > 0 && (
-              <div className="mt-2 text-[11px] text-text-3">
-                {preview.newCount} neue · {preview.duplicateCount} Duplikate (übersprungen)
-              </div>
+            {txs.length !== fresh.length && (
+              <label className="mt-2 flex items-center gap-2 text-[11px] text-text-3 cursor-pointer">
+                <input type="checkbox" checked={showDuplicates} onChange={e => setShowDuplicates(e.target.checked)} className="accent-accent" />
+                {txs.length - fresh.length} bereits vorhandene Buchungen anzeigen (werden übersprungen)
+              </label>
             )}
           </div>
 
-          {/* Saldo warning */}
-          {preview.saldoWarning && (
+          {job.saldo_warning && (
             <div className="px-4 py-2.5 flex items-start gap-2 text-[12px] text-exp-amber bg-exp-amber/6 border-b border-border shrink-0">
               <AlertTriangle size={14} className="shrink-0 mt-0.5" />
               <div>
-                <div className="font-medium">Saldo-Prüfung fehlgeschlagen</div>
-                <div className="mt-0.5 text-exp-amber/80">{preview.saldoWarning}</div>
+                <div className="font-medium">Saldo-Prüfung fehlgeschlagen, auch nach einem zweiten KI-Durchgang</div>
+                <div className="mt-0.5 text-exp-amber/80">{job.saldo_warning}. Bitte mit dem Original vergleichen.</div>
               </div>
             </div>
           )}
 
-          {/* Transaction table — scrollable */}
-          <div className="flex-1 overflow-y-auto min-h-0" style={{ maxHeight: showPdf ? '340px' : '350px' }}>
+          <div className="flex-1 overflow-y-auto min-h-0 max-h-[350px]">
             <table className="w-full text-[12px]">
               <thead className="sticky top-0 bg-surface-2">
                 <tr className="text-text-3 text-left">
@@ -494,26 +273,13 @@ function PreviewPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/50">
-                {preview.transactions.map((tx, i) => (
-                  <tr
-                    key={i}
-                    className={`transition-colors ${
-                      tx.isDuplicate ? 'opacity-40 line-through' : 'hover:bg-surface-2/50'
-                    }`}
-                  >
-                    <td className="px-3 py-1.5 text-text-3 whitespace-nowrap">
-                      {tx.bu_date ? new Date(tx.bu_date).toLocaleDateString('de-DE') : '–'}
-                    </td>
-                    <td className="px-3 py-1.5 text-text font-medium truncate max-w-[140px]">
-                      {tx.counterparty || '–'}
-                    </td>
-                    <td className="px-3 py-1.5 text-text-3 truncate max-w-[160px]" title={tx.description}>
-                      {tx.description || tx.purpose || '–'}
-                    </td>
-                    <td className={`px-3 py-1.5 text-right font-medium whitespace-nowrap ${
-                      tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'
-                    }`}>
-                      {tx.direction === 'credit' ? '+' : ''}{formatAmount(tx.amount)} €
+                {shown.map((tx, i) => (
+                  <tr key={i} className={tx.isDuplicate ? 'opacity-40 line-through' : 'hover:bg-surface-2/50'}>
+                    <td className="px-3 py-1.5 text-text-3 whitespace-nowrap">{tx.bu_date ? new Date(tx.bu_date).toLocaleDateString('de-DE') : '–'}</td>
+                    <td className="px-3 py-1.5 text-text font-medium truncate max-w-[140px]">{tx.counterparty || '–'}</td>
+                    <td className="px-3 py-1.5 text-text-3 truncate max-w-[200px]" title={tx.description}>{tx.description || tx.purpose || '–'}</td>
+                    <td className={`px-3 py-1.5 text-right font-medium whitespace-nowrap tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+                      {tx.direction === 'credit' ? '+' : '−'}{formatEUR(tx.amount)}
                     </td>
                   </tr>
                 ))}
@@ -521,23 +287,32 @@ function PreviewPanel({
             </table>
           </div>
 
-          {/* Action buttons */}
           <div className="px-4 py-3 border-t border-border flex items-center justify-between bg-surface-2/30 shrink-0">
             <button
-              onClick={onDiscard}
+              onClick={() => actions.remove.mutate(job.id)}
               className="text-[12px] font-medium px-4 py-2 rounded-lg border border-border-2 text-text-3 hover:text-text-2 hover:bg-surface-2 transition-colors"
             >
-              Abbrechen
+              Verwerfen
             </button>
             <button
-              onClick={() => onConfirm(bankName !== preview.bank ? bankName : undefined)}
-              className="text-[12px] font-medium px-5 py-2 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors"
+              onClick={() => actions.confirm.mutate({ id: job.id, bankName: bankName !== job.bank ? bankName : undefined })}
+              disabled={actions.confirm.isPending || fresh.length === 0}
+              className="text-[12px] font-medium px-5 py-2 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-50"
             >
-              {preview.newCount} Transaktionen importieren
+              {fresh.length === 0 ? 'Nichts Neues' : `${fresh.length} Buchungen importieren`}
             </button>
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function Stat({ label, value, className = 'text-text' }: { label: string; value: string; className?: string }) {
+  return (
+    <div>
+      <div className="text-text-3 mb-0.5">{label}</div>
+      <div className={`font-medium tabular-nums ${className}`}>{value}</div>
     </div>
   );
 }

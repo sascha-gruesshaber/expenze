@@ -29,7 +29,7 @@ export async function extractPdfText(buffer: Buffer): Promise<string> {
 
 // ── AI Prompt ────────────────────────────────────────────────────────
 
-function buildPdfPrompt(pdfText: string, filename: string): string {
+function buildPdfPrompt(pdfText: string, filename: string, hint?: string): string {
   return `Du bist ein Experte für das Lesen von Bankauszügen. Konvertiere den folgenden extrahierten PDF-Text eines Kontoauszugs in ein strukturiertes CSV-Format.
 
 ## Ausgabe-Format
@@ -70,7 +70,7 @@ Datum;Empfaenger;Betrag;Beschreibung;IBAN;Waehrung;Buchungstext;Wertstellungsdat
 
 ## Dateiname
 ${filename}
-
+${hint ? `\n## Hinweis aus einem vorherigen Versuch\n${hint}\n` : ''}
 ## Extrahierter PDF-Text
 ${pdfText}`;
 }
@@ -98,11 +98,12 @@ export async function convertPdfToCsv(
   pdfText: string,
   filename: string,
   callAi: (prompt: string) => Promise<string>,
+  hint?: string,
 ): Promise<PdfConversionResult> {
   const MAX_CHUNK_SIZE = 15000;
 
   if (pdfText.length <= MAX_CHUNK_SIZE) {
-    return convertSingleChunk(pdfText, filename, callAi);
+    return convertSingleChunk(pdfText, filename, callAi, hint);
   }
 
   // Split by page separators for large PDFs
@@ -128,7 +129,7 @@ export async function convertPdfToCsv(
   let bankName: string | undefined;
 
   for (let i = 0; i < chunks.length; i++) {
-    const result = await convertSingleChunk(chunks[i], `${filename} (Teil ${i + 1}/${chunks.length})`, callAi);
+    const result = await convertSingleChunk(chunks[i], `${filename} (Teil ${i + 1}/${chunks.length})`, callAi, hint);
     const lines = result.csv.split(/\r?\n/).filter(l => l.trim());
 
     // Skip header on subsequent chunks
@@ -152,8 +153,9 @@ async function convertSingleChunk(
   pdfText: string,
   filename: string,
   callAi: (prompt: string) => Promise<string>,
+  hint?: string,
 ): Promise<PdfConversionResult> {
-  const prompt = buildPdfPrompt(pdfText, filename);
+  const prompt = buildPdfPrompt(pdfText, filename, hint);
   let response = await callAi(prompt);
 
   // Strip markdown code fences if present
@@ -205,7 +207,7 @@ export function validateSaldo(
   startBalance: number | undefined,
   endBalance: number | undefined,
   transactions: ParsedTransaction[],
-): { valid: boolean; message?: string } {
+): { valid: boolean; message?: string; diff?: number } {
   if (startBalance === undefined || endBalance === undefined) {
     return { valid: true };
   }
@@ -221,6 +223,7 @@ export function validateSaldo(
     return {
       valid: false,
       message: `Saldo-Abweichung: erwartet ${endBalance.toFixed(2)}, berechnet ${calculated.toFixed(2)} (Differenz: ${diff.toFixed(2)})`,
+      diff,
     };
   }
   return { valid: true };

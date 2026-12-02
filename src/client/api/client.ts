@@ -11,7 +11,14 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || res.statusText);
+    let message = text || res.statusText;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed?.error) message = parsed.error;
+    } catch {
+      // kein JSON
+    }
+    throw new Error(message);
   }
   return res.json();
 }
@@ -22,6 +29,14 @@ export async function apiPost<T>(path: string, body: FormData | object): Promise
     method: 'POST',
     headers: isFormData ? undefined : { 'Content-Type': 'application/json' },
     body: isFormData ? body : JSON.stringify(body),
+  });
+}
+
+export async function apiPut<T>(path: string, body: object): Promise<T> {
+  return apiFetch<T>(path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
 }
 

@@ -8,6 +8,8 @@ import { auth } from './auth.js';
 import routes from './routes.js';
 import { prisma } from './prisma.js';
 import { seedDefaultCategoriesForUser } from './seedCategories.js';
+import { startImportWorker } from './importManager.js';
+import { detectTransfers } from './insights.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -39,6 +41,12 @@ if (!isDev) {
 // ── Data migration: assign orphaned records + seed new users ────────
 async function migrateOrphanedData() {
   try {
+    // Standardregel „ETF“ traf auch NETFLIX: Wortgrenzen ergänzen (nur unveränderte Standardregeln)
+    await prisma.categoryRule.updateMany({
+      where: { is_default: true, pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|Depot|ETF' },
+      data: { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|\\bDepot\\b|\\bETF\\b' },
+    });
+
     const users = await prisma.user.findMany();
     if (users.length === 0) return;
 
@@ -61,6 +69,7 @@ async function migrateOrphanedData() {
     // Seed/backfill default categories + rules for all users
     for (const user of users) {
       await seedDefaultCategoriesForUser(user.id, user.email);
+      await detectTransfers(user.id).catch(e => console.error('Transfer-Erkennung:', e));
     }
   } catch (e) {
     console.error('Migration error:', e);
@@ -70,4 +79,5 @@ async function migrateOrphanedData() {
 app.listen(PORT, () => {
   console.log(`\n  expenze running at http://localhost:${PORT}\n`);
   migrateOrphanedData();
+  startImportWorker().catch(e => console.error('Import-Worker:', e));
 });

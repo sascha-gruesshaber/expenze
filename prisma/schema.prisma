@@ -28,6 +28,9 @@ model User {
   bankTemplates BankTemplate[]
   settings      Setting[]
   importLogs    ImportLog[]
+  categorySuggestions CategorySuggestion[]
+  chatThreads   ChatThread[]
+  budgets       Budget[]
 
   @@map("user")
 }
@@ -157,9 +160,22 @@ model Transaction {
   dedup_key           String?
   account_id          Int?
   account             BankAccount? @relation(fields: [account_id], references: [id])
+  import_id           Int?
+  importLog           ImportLog?   @relation(fields: [import_id], references: [id], onDelete: SetNull)
+  // Herkunft der Kategorie: rule | ai | user | import (null = Altbestand)
+  category_source     String?
+  // true = vom Nutzer bestätigt/gesetzt; automatische Läufe ändern sie nicht mehr
+  category_locked     Boolean      @default(false)
+  // true = Transfer zwischen eigenen Konten (automatisch erkannt oder manuell)
+  is_transfer         Boolean      @default(false)
+  note                String?
 
   @@unique([hash, account_id], map: "sqlite_autoindex_transactions_1")
   @@index([dedup_key], map: "idx_transactions_dedup_key")
+  @@index([account_id, bu_date])
+  @@index([category])
+  @@index([import_id])
+  @@index([counterparty])
   @@map("transactions")
 }
 
@@ -220,15 +236,99 @@ model Setting {
   @@map("settings")
 }
 
+// Ein Import ist zugleich Job (Status-Maschine) und Verlaufseintrag.
+// Status: queued → parsing → (conflict | ai_consent | needs_review) → importing → done
+//         sowie error / discarded
 model ImportLog {
-  id               Int     @id @default(autoincrement())
-  filename         String?
-  imported_at      String?
-  records_imported Int?
-  records_skipped  Int?
-  userId           String?
-  user             User?   @relation(fields: [userId], references: [id])
+  id                 Int           @id @default(autoincrement())
+  filename           String?
+  imported_at        String?
+  records_imported   Int?
+  records_skipped    Int?
+  userId             String?
+  user               User?         @relation(fields: [userId], references: [id])
+  status             String        @default("done")
+  bank               String?
+  template_id        String?
+  bank_name_override String?
+  file_data          Bytes?
+  file_size          Int?
+  preview_json       String?
+  matching_templates String?
+  consent_reason     String?
+  total              Int?
+  duplicates         Int?
+  saldo_warning      String?
+  ai_generated       Boolean       @default(false)
+  error              String?
+  created_at         String?
+  updated_at         String?
+  transactions       Transaction[]
 
   @@index([userId])
+  @@index([status])
   @@map("import_log")
+}
+
+// KI-Kategorievorschläge je Gegenpartei-Gruppe, persistent und mit Entscheidung
+model CategorySuggestion {
+  id                 Int     @id @default(autoincrement())
+  userId             String
+  user               User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group_key          String
+  counterparty       String
+  direction          String  @default("debit")
+  suggested_category String
+  is_new_category    Boolean @default(false)
+  confidence         String  @default("low")
+  reason             String?
+  // pending | accepted | rejected | kept (bewusst so lassen)
+  status             String  @default("pending")
+  tx_count           Int     @default(0)
+  // Anzahl Buchungen zum Zeitpunkt der Entscheidung; neue Buchungen öffnen die Gruppe wieder
+  decided_tx_count   Int?
+  created_at         String?
+  decided_at         String?
+
+  @@unique([userId, group_key])
+  @@index([userId, status])
+  @@map("category_suggestions")
+}
+
+model ChatThread {
+  id         String        @id
+  userId     String
+  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title      String        @default("Neue Unterhaltung")
+  created_at String
+  updated_at String
+  messages   ChatMessage[]
+
+  @@index([userId, updated_at])
+  @@map("chat_threads")
+}
+
+model ChatMessage {
+  id         String     @id
+  thread_id  String
+  thread     ChatThread @relation(fields: [thread_id], references: [id], onDelete: Cascade)
+  position   Int
+  // UIMessage als JSON (role, parts)
+  data       String
+  created_at String
+
+  @@index([thread_id, position])
+  @@map("chat_messages")
+}
+
+model Budget {
+  id         Int     @id @default(autoincrement())
+  userId     String
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category   String
+  amount     Float
+  created_at String?
+
+  @@unique([userId, category])
+  @@map("budgets")
 }

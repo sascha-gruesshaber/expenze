@@ -1,5 +1,13 @@
 @import 'tailwindcss';
 
+@layer base {
+  /* Sichtbarer Tastatur-Fokus überall, wo keine eigene Fokus-Darstellung gesetzt ist */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
 @theme {
   --color-bg: #f7f6f3;
   --color-surface: #ffffff;
@@ -7,8 +15,8 @@
   --color-border: #e5e3dc;
   --color-border-2: #d4d2cb;
   --color-text: #1c1917;
-  --color-text-2: #78716c;
-  --color-text-3: #a8a29e;
+  --color-text-2: #625b56;
+  --color-text-3: #7f7872;
   --color-accent: #0d9373;
   --color-accent-2: #0a7d62;
   --color-exp-red: #dc5944;

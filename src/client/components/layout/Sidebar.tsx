@@ -1,9 +1,10 @@
 import { Link, useLocation } from '@tanstack/react-router';
-import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, LogOut, MessageCircle, Settings, PanelLeftClose, PanelLeft, X } from 'lucide-react';
-import { useSummary } from '../../api/hooks';
+import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, LogOut, MessageCircle, Settings, PanelLeftClose, PanelLeft, X, Sparkles } from 'lucide-react';
+import { useSummary, useImportJobs, useSuggestions } from '../../api/hooks';
 import { fmtDate } from '../../lib/format';
 import { useSession, authClient } from '../../lib/auth';
 import { useSidebar } from '../../lib/sidebarContext';
+import { keepGlobalSearch } from '../../lib/urlState';
 import { useEffect } from 'react';
 
 const navSections = [
@@ -21,6 +22,7 @@ const navSections = [
       { to: '/transactions' as const, icon: ArrowLeftRight, label: 'Transaktionen' },
       { to: '/accounts' as const, icon: Landmark, label: 'Konten' },
       { to: '/categories' as const, icon: Tag, label: 'Kategorien' },
+      { to: '/review' as const, icon: Sparkles, label: 'KI-Vorschläge' },
       { to: '/import' as const, icon: Upload, label: 'Import' },
       { to: '/settings' as const, icon: Settings, label: 'Einstellungen' },
     ],
@@ -33,6 +35,13 @@ export function Sidebar() {
   const stats = summary?.stats;
   const { data: session } = useSession();
   const { collapsed, mobileOpen, toggle, setMobileOpen } = useSidebar();
+  const { data: importJobs } = useImportJobs();
+  const { data: suggestions } = useSuggestions();
+  // Zähler für Dinge, die auf den Nutzer warten
+  const badges: Record<string, { count: number; busy?: boolean }> = {
+    '/import': { count: importJobs?.attention ?? 0, busy: (importJobs?.active ?? 0) > 0 },
+    '/review': { count: suggestions?.items.length ?? 0, busy: !!suggestions?.run?.running },
+  };
 
   // Close mobile sidebar on route change
   useEffect(() => {
@@ -83,13 +92,16 @@ export function Sidebar() {
                 (item.to === '/dashboard' && location.pathname === '/') ||
                 (item.to === '/settings' && location.pathname === '/templates');
               const Icon = item.icon;
+              const badge = badges[item.to];
+              const compact = collapsed && !mobileOpen;
               return (
                 <Link
                   key={item.to}
                   to={item.to}
+                  search={keepGlobalSearch as any}
                   title={collapsed && !mobileOpen ? item.label : undefined}
                   className={`
-                    flex items-center rounded-lg text-[13px] font-medium transition-all cursor-pointer mb-0.5
+                    relative flex items-center rounded-lg text-[13px] font-medium transition-all cursor-pointer mb-0.5
                     ${collapsed && !mobileOpen
                       ? 'justify-center px-0 py-2.5 mx-1'
                       : 'gap-3 px-3 py-2.5'
@@ -101,7 +113,15 @@ export function Sidebar() {
                   `}
                 >
                   <Icon size={18} strokeWidth={isActive ? 2 : 1.5} className="shrink-0" />
-                  {(!collapsed || mobileOpen) && item.label}
+                  {!compact && <span className="flex-1">{item.label}</span>}
+                  {badge && badge.count > 0 && (
+                    <span className={`${compact ? 'absolute top-1 right-1' : ''} min-w-[18px] h-[18px] px-1 rounded-full bg-exp-blue text-white text-[10px] font-semibold flex items-center justify-center`}>
+                      {badge.count}
+                    </span>
+                  )}
+                  {badge && !badge.count && badge.busy && (
+                    <span className={`${compact ? 'absolute top-1.5 right-1.5' : ''} w-2 h-2 rounded-full bg-accent animate-pulse`} title="Läuft" />
+                  )}
                 </Link>
               );
             })}
@@ -115,6 +135,7 @@ export function Sidebar() {
           {stats ? (
             <div className="text-[12px] text-text-3 leading-relaxed">
               <span className="text-text font-medium">{Number(stats.total_transactions)}</span> Buchungen
+              <span className="text-text-3"> ohne Umbuchungen</span>
               <br />
               <span className="text-text-2">{fmtDate(stats.earliest)} – {fmtDate(stats.latest)}</span>
             </div>

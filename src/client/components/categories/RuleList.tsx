@@ -54,7 +54,7 @@ export function RuleList({ rules, category }: RuleListProps) {
                     {rule.match_type === 'regex' ? 'Regex' : 'Stichwort'}
                   </span>
                   <span className="text-[10px] text-text-3">
-                    {rule.match_field === 'description' ? 'Beschreibung' : rule.match_field === 'counterparty' ? 'Empfänger' : 'Beides'}
+                    {({ description: 'Beschreibung', counterparty: 'Empfänger', counterparty_iban: 'IBAN', creditor_id: 'Gläubiger-ID' } as Record<string, string>)[rule.match_field] ?? 'Beides'}
                   </span>
                   <span className="text-[10px] text-text-3">P{rule.priority}</span>
                   {rule.is_default && (
@@ -62,7 +62,7 @@ export function RuleList({ rules, category }: RuleListProps) {
                   )}
                 </div>
               </div>
-              <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+              <div className="flex gap-1 md:opacity-40 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
                 <button
                   onClick={() => setEditingId(rule.id)}
                   className="p-1.5 rounded-lg hover:bg-surface-2 text-text-3 hover:text-text transition-colors"

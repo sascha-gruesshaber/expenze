@@ -5,7 +5,8 @@ import { ChartCard } from '../components/analytics/ChartCard';
 const SankeyChart = lazy(() => import('../components/analytics/SankeyChart').then(m => ({ default: m.SankeyChart })));
 const SpendingTreemap = lazy(() => import('../components/analytics/SpendingTreemap').then(m => ({ default: m.SpendingTreemap })));
 const SpendingCalendar = lazy(() => import('../components/analytics/SpendingCalendar').then(m => ({ default: m.SpendingCalendar })));
-const CategoryStackedArea = lazy(() => import('../components/analytics/CategoryStackedArea').then(m => ({ default: m.CategoryStackedArea })));
+const CategoryTrendTable = lazy(() => import('../components/analytics/TrendViews').then(m => ({ default: m.CategoryTrendTable })));
+const SavingsChart = lazy(() => import('../components/analytics/TrendViews').then(m => ({ default: m.SavingsChart })));
 
 export const Route = createFileRoute('/analytics')({
   component: AnalyticsPage,
@@ -18,24 +19,30 @@ function ChartFallback() {
 function AnalyticsPage() {
   return (
     <div className="space-y-5">
-      <ChartCard title="Geldfluss" subtitle="Einnahmen → Konto → Ausgaben">
+      <ChartCard title="Kategorien im Verlauf" subtitle="Netto-Ausgaben je Monat, Erstattungen abgezogen">
         <Suspense fallback={<ChartFallback />}>
-          <SankeyChart />
+          <CategoryTrendTable />
         </Suspense>
       </ChartCard>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <ChartCard title="Sparquote" subtitle="Konsum, Gespartes und Rest je Monat">
+          <Suspense fallback={<ChartFallback />}>
+            <SavingsChart />
+          </Suspense>
+        </ChartCard>
         <ChartCard title="Ausgaben nach Kategorie" subtitle="Treemap">
           <Suspense fallback={<ChartFallback />}>
             <SpendingTreemap />
           </Suspense>
         </ChartCard>
-        <ChartCard title="Kategorie-Verlauf" subtitle="Monatlich">
-          <Suspense fallback={<ChartFallback />}>
-            <CategoryStackedArea />
-          </Suspense>
-        </ChartCard>
       </div>
+
+      <ChartCard title="Geldfluss" subtitle="Einnahmen → Konto → Ausgaben">
+        <Suspense fallback={<ChartFallback />}>
+          <SankeyChart />
+        </Suspense>
+      </ChartCard>
 
       <ChartCard title="Ausgaben-Kalender" subtitle="Tagesausgaben">
         <Suspense fallback={<ChartFallback />}>
