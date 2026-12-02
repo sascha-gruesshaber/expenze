@@ -43,6 +43,7 @@ Tests use Vitest + Supertest. Test files are in `src/server/__tests__/`. Auth is
 - **Insights**: `src/server/insights.ts` — transfer detection between own accounts (`is_transfer`), recurring payments, anomalies, month overview with budgets/projection, balance history. All analyses exclude transfers and (by default) savings accounts
 - **Category provenance**: `transactions.category_source` (rule | ai | user | import) and `category_locked`; locked rows are never touched by rules or AI
 - **Chat tools** (`chat.ts`): read-only analysis tools plus `propose*` tools that only return proposals; the client renders them as cards and the user confirms via the normal REST endpoints
+- **Chat analysis scripts** (`chatScript.ts`): the `runAnalysis` tool runs a model-written JavaScript in a QuickJS asyncify sandbox (15 s, 64 MB, max. 40 calls); the read tools plus `transactions()` are exposed as synchronous functions, so the sandbox computes sums/percentages instead of the model
 
 ### Client
 

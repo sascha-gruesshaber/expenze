@@ -8,6 +8,7 @@ import { serialize, excludeTransfersSql } from './sqlHelpers.js';
 import { buildTransactionFilter } from './transactionRoutes.js';
 import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
 import { ruleMatches } from './parsers/types.js';
+import { runAnalysisScript } from './chatScript.js';
 
 const chatRouter = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -433,7 +434,60 @@ export function buildTools(userId: string) {
     return { proposal: 'budget', category: String(raw.category), amount: r2(amount), avg: c?.avg ?? 0, current_budget: c?.budget ?? null, reason: str(raw.reason) || null };
   }));
 
-  return [queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getBudgets, proposeCategoryChange, proposeRule, proposeBudget];
+  const readTools = { queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getBudgets };
+  const base = [...Object.values(readTools), proposeCategoryChange, proposeRule, proposeBudget];
+
+  // Rohdaten für eigene Berechnungen: einzelne Buchungen als schlanke Zeilen
+  const transactionsFn = async (raw: any) => {
+    const args = await clean(raw);
+    const q = pickFilter(args);
+    const { where, params } = await buildTransactionFilter(q, userId);
+    const transfers = args.include_transfers ? '' : excludeTransfersSql(params, userId);
+    const rows: any[] = await prisma.$queryRawUnsafe(
+      `SELECT t.bu_date as date, t.amount, t.direction, t.counterparty, COALESCE(t.category, 'Sonstiges') as category, t.account_id, a.name as account,
+         SUBSTR(COALESCE(t.purpose, t.description, ''), 1, 80) as purpose${FROM}${where}${transfers} ORDER BY t.bu_date ASC LIMIT 3000`,
+      ...params,
+    );
+    return serialize(rows).map((r: any) => ({ ...r, amount: r2(r.amount) }));
+  };
+  const call = (t: any) => (args: any) => t.execute(args);
+  const fns: Record<string, (a: any) => Promise<unknown>> = {
+    transactions: transactionsFn,
+    aggregate: call(aggregate),
+    queryTransactions: call(queryTransactions),
+    comparePeriods: call(comparePeriods),
+    findRecurring: call(getRecurring),
+    findAnomalies: call(getAnomalies),
+    getMonthOverview: call(getMonthOverview),
+    getBalanceHistory: call(getBalance),
+    getAccounts: call(getAccounts),
+    getBudgets: call(getBudgets),
+  };
+
+  const runAnalysis = toolDefinition({
+    name: 'runAnalysis',
+    description: `Führt ein kurzes JavaScript aus, das Daten abfragt und selbst rechnet. Für Fragen, die mehrere Abfragen kombinieren oder abgeleitete Werte brauchen (Differenzen zwischen Zeiträumen, Durchschnitte ohne Ausreißer, Anteile, Rankings nach berechneten Werten, Filter auf Einzelbuchungen).
+Das Skript ist der Rumpf einer Funktion: Funktionen synchron aufrufen (kein await) und das fertige, kleine Ergebnis mit return zurückgeben.
+Verfügbare Funktionen (Argumente wie bei den gleichnamigen Tools, alle Filterfelder optional):
+- transactions({dateFrom, dateTo, year, month, category, counterparty, search, direction, min, max, account_id, include_transfers}) → [{date, amount (immer positiv), direction ('debit' = Ausgabe, 'credit' = Einnahme), counterparty, category, account_id, account, purpose}], Umbuchungen standardmäßig ausgeschlossen, max. 3000
+- aggregate({...filter, groupBy: 'category'|'counterparty'|'month'|'year'|'weekday'|'account', limit}) → {total, metric, rows: [{key, expenses, income, count, share_pct}]}
+- comparePeriods({fromA, toA, fromB, toB, groupBy}), findRecurring({}), findAnomalies({}), getMonthOverview({month: 'YYYY-MM'}), getBalanceHistory({}), getAccounts({}), getBudgets({}), queryTransactions({...})
+Hilfsfunktionen: sum(arr, x => x.amount), avg(arr, f), round(n, 2), groupBy(arr, f) → {key: [...]}, console.log(...).
+Variablen nie wie eine Funktion benennen (nicht „const transactions = transactions(...)“, sondern z. B. „const txs = …“). Ausschlüsse aus der Frage (z. B. „ohne Miete“) im Skript umsetzen.
+Beispiel: const q1 = aggregate({groupBy: 'category', direction: 'debit', dateFrom: '2025-01-01', dateTo: '2025-03-31'}); const q2 = aggregate({groupBy: 'category', direction: 'debit', dateFrom: '2025-04-01', dateTo: '2025-06-30'}); return q2.rows.map(r => ({category: r.key, diff: round(r.expenses - (q1.rows.find(x => x.key === r.key)?.expenses || 0))})).sort((a, b) => b.diff - a.diff).slice(0, 3);`,
+    inputSchema: z.object({
+      script: z.string().describe('JavaScript-Funktionsrumpf mit return'),
+    }),
+  }).server(safe('runAnalysis', async (raw) => {
+    const r = await runAnalysisScript(String(raw.script || ''), fns);
+    console.log(`[Chat Script] ${r.error ? 'Fehler: ' + r.error : 'ok'} | ${r.calls} Aufrufe | ${r.ms} ms`);
+    const shadowed = r.error && /is not initialized|before initialization/.test(r.error);
+    return r.error
+      ? { error: r.error, logs: r.logs, hint: shadowed ? 'Eine Variable heißt wie eine Funktion. Variable umbenennen und erneut ausführen.' : 'Skript korrigieren und erneut ausführen.' }
+      : { result: r.result, logs: r.logs.length ? r.logs : undefined };
+  }));
+
+  return [...base, runAnalysis];
 }
 
 // ── System prompt ───────────────────────────────────────────────────
@@ -467,6 +521,7 @@ Kategorien: ${categories.map(c => c.name + (TYPE_LABEL[c.category_type] ? ` (${T
 Arbeitsweise:
 - Nutze IMMER Tools, bevor du Zahlen nennst. Rate nie.
 - Filterfelder, die du nicht brauchst, setzt du auf null – keine Platzhalter wie 0, 1 oder 10000. Ohne account_id/group_id wird über alle Konten ausgewertet.
+- Für Fragen mit mehreren Schritten oder eigener Rechnung (Vergleich zweier Zeiträume, Durchschnitt ohne einen Monat, Prozente, Anteile, Einzelbuchungen filtern und zählen) schreibe ein Skript mit „runAnalysis“ und übernimm dessen Ergebnis. Rechne nie selbst im Text.
 - Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“, für Kontostände „getBalanceHistory“.
 - Rechne nicht selbst nach, wenn ein Tool die Zahl liefert; übernimm Summen und Differenzen aus den Ergebnissen.
 - Sparkonten sind ohne account_id standardmäßig ausgeblendet; Umbuchungen zwischen eigenen Konten zählen nicht als Einnahme oder Ausgabe.

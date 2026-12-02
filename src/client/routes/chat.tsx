@@ -4,7 +4,7 @@ import { useChat, fetchServerSentEvents } from '@tanstack/ai-react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Send, Square, Bot, Loader2, Sparkles, AlertCircle, Plus, MessageSquare, Trash2, Pencil, Check, X,
-  Tags, Wand2, PiggyBank, History, ChevronDown,
+  Tags, Wand2, PiggyBank, History, ChevronDown, Code2,
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -37,6 +37,8 @@ const TOOL_LABELS: Record<string, string> = {
   proposeCategoryChange: 'Umkategorisierung vorbereitet',
   proposeRule: 'Regel vorbereitet',
   proposeBudget: 'Budget vorbereitet',
+  runAnalysis: 'Analyse berechnet',
+  getBalanceHistory: 'Kontostände geladen',
 };
 
 const SUGGESTIONS = [
@@ -298,6 +300,7 @@ function MessageBubble({ message, onProposal }: { message: any; onProposal: (id:
   const parts: any[] = message.parts ?? [];
   const tools = parts.filter(p => p.type === 'tool-call');
   const proposals = tools.filter(p => p.name?.startsWith('propose'));
+  const [scriptId, setScriptId] = useState<string | null>(null);
 
   if (isUser) {
     const text = parts.filter(p => p.type === 'text').map(p => p.content).join('\n');
@@ -314,15 +317,28 @@ function MessageBubble({ message, onProposal }: { message: any; onProposal: (id:
       <div className="flex flex-col gap-2 min-w-0 flex-1">
         {tools.length > 0 && (
           <div className="flex flex-wrap gap-1.5">
-            {tools.map((p) => (
-              <span key={p.id} className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-accent/5 border border-accent/10 text-[11px] text-accent font-medium">
-                {p.state === 'input-streaming' || p.state === 'awaiting-input' || (p.state !== 'complete' && p.output === undefined && !parts.some(x => x.type === 'tool-result' && x.toolCallId === p.id))
-                  ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
-                {TOOL_LABELS[p.name] || p.name}
-              </span>
-            ))}
+            {tools.map((p) => {
+              const hasScript = p.name === 'runAnalysis' && !!safeParse(p.arguments)?.script;
+              const Tag = hasScript ? 'button' : 'span';
+              return (
+                <Tag key={p.id} {...(hasScript ? { type: 'button', onClick: () => setScriptId(scriptId === p.id ? null : p.id), title: 'Skript anzeigen' } : {})}
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-accent/5 border border-accent/10 text-[11px] text-accent font-medium ${hasScript ? 'hover:bg-accent/10 cursor-pointer' : ''}`}>
+                  {p.state === 'input-streaming' || p.state === 'awaiting-input' || (p.state !== 'complete' && p.output === undefined && !parts.some(x => x.type === 'tool-result' && x.toolCallId === p.id))
+                    ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
+                  {TOOL_LABELS[p.name] || p.name}
+                  {hasScript && <Code2 size={11} className="opacity-60" />}
+                </Tag>
+              );
+            })}
           </div>
         )}
+        {scriptId && (() => {
+          const p = tools.find(t => t.id === scriptId);
+          const script = p && safeParse(p.arguments)?.script;
+          return script ? (
+            <pre className="rounded-lg bg-surface-2 border border-border px-3 py-2 text-[11px] leading-snug text-text-muted overflow-x-auto max-h-72">{String(script).trim()}</pre>
+          ) : null;
+        })()}
         {parts.map((part, idx) => part.type === 'text' && part.content ? (
           <div key={idx} className="rounded-xl px-4 py-2.5 text-[13px] leading-relaxed wrap-break-word bg-surface-2 border border-border text-text chat-markdown">
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: MdLink as any }}>{fixMarkdown(part.content)}</ReactMarkdown>
