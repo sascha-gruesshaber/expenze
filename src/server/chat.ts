@@ -3,11 +3,12 @@ import { chat, chatParamsFromRequestBody, toolDefinition, toServerSentEventsResp
 import { createOpenaiChat } from '@tanstack/ai-openai';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { getModelForUser, getApiKeyForUser, OPENROUTER_BASE } from './ai.js';
+import { getModelForUser, getApiKeyForUser, isZdrSupported, OPENROUTER_BASE } from './ai.js';
 import { serialize, excludeTransfersSql } from './sqlHelpers.js';
 import { buildTransactionFilter } from './transactionRoutes.js';
 import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
 import { ruleMatches } from './parsers/types.js';
+import { runAnalysisScript } from './chatScript.js';
 
 const chatRouter = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -149,7 +150,36 @@ async function aggregateRows(userId: string, q: Record<string, string | undefine
 
 // ── Tools ───────────────────────────────────────────────────────────
 
+/**
+ * Tool-Argumente bereinigen. Im Strict-Modus muss das Modell jedes Feld liefern; kleinere Modelle setzen
+ * dann gern Platzhalter (leere Strings, account_id 1, group_id 1, min 0) statt null – das filtert alles weg.
+ */
+export function makeArgCleaner(userId: string) {
+  let ids: Promise<{ accounts: Set<number>; groups: Set<number> }> | null = null;
+  const load = () => (ids ??= Promise.all([
+    prisma.bankAccount.findMany({ where: { userId }, select: { id: true } }),
+    prisma.accountGroup.findMany({ where: { userId }, select: { id: true } }),
+  ]).then(([a, g]) => ({ accounts: new Set(a.map(x => x.id)), groups: new Set(g.map(x => x.id)) })));
+
+  return async (raw: any): Promise<any> => {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw ?? {})) {
+      if (v === null || v === undefined || (typeof v === 'string' && v.trim() === '')) continue;
+      out[k] = v;
+    }
+    if (out.account_id !== undefined || out.group_id !== undefined) {
+      const { accounts, groups } = await load();
+      if (out.account_id !== undefined && !accounts.has(parseInt(String(out.account_id)))) delete out.account_id;
+      if (out.group_id !== undefined && !groups.has(parseInt(String(out.group_id)))) delete out.group_id;
+    }
+    if (out.min !== undefined && !(Number(out.min) > 0)) delete out.min;
+    return out;
+  };
+}
+
 export function buildTools(userId: string) {
+  const clean = makeArgCleaner(userId);
+  const safeU = <T,>(name: string, fn: (raw: any) => Promise<T>) => safe(name, async (raw) => fn(await clean(raw)));
   const queryTransactions = toolDefinition({
     name: 'queryTransactions',
     description: 'Einzelne Buchungen suchen. Liefert die passenden Buchungen (neueste zuerst oder nach Betrag), die Gesamtanzahl und Summen über ALLE Treffer sowie einen Link auf die gefilterte Liste.',
@@ -158,7 +188,7 @@ export function buildTools(userId: string) {
       sort: z.enum(['date', 'amount']).optional().describe('date (Standard, neueste zuerst) oder amount (größte zuerst)'),
       limit: num.optional().describe('Anzahl Buchungen (Standard 15, max. 50)'),
     }),
-  }).server(safe('queryTransactions', async (raw) => {
+  }).server(safeU('queryTransactions', async (raw) => {
     const q = pickFilter(raw);
     const limit = Math.min(Number(raw.limit) || 15, 50);
     const order = raw.sort === 'amount' ? 't.amount DESC' : 't.bu_date DESC, t.id DESC';
@@ -197,7 +227,7 @@ export function buildTools(userId: string) {
       groupBy: z.enum(['category', 'counterparty', 'month', 'year', 'weekday', 'account']),
       limit: num.optional().describe('Anzahl Gruppen (Standard 15, max. 50); Zeitgruppen werden immer vollständig geliefert'),
     }),
-  }).server(safe('aggregate', async (raw) => {
+  }).server(safeU('aggregate', async (raw) => {
     const q = pickFilter(raw);
     const groupBy = String(raw.groupBy || 'category');
     return { groupBy, ...(await aggregateRows(userId, q, groupBy, Math.min(Number(raw.limit) || 15, 50))), link: transactionsLink(q) };
@@ -215,7 +245,7 @@ export function buildTools(userId: string) {
       direction: direction.optional().describe('Standard: debit'),
       ...scopeFields,
     }),
-  }).server(safe('comparePeriods', async (raw) => {
+  }).server(safeU('comparePeriods', async (raw) => {
     const groupBy = raw.groupBy === 'counterparty' ? 'counterparty' : 'category';
     const base = { direction: str(raw.direction) || 'debit', account_id: str(raw.account_id), group_id: str(raw.group_id) };
     const a = await aggregateRows(userId, { ...base, dateFrom: str(raw.fromA), dateTo: str(raw.toA) }, groupBy, 500);
@@ -245,7 +275,7 @@ export function buildTools(userId: string) {
       include_inactive: z.boolean().optional().describe('true = auch beendete Zahlungen'),
       ...scopeFields,
     }),
-  }).server(safe('findRecurring', async (raw) => {
+  }).server(safeU('findRecurring', async (raw) => {
     const dir = str(raw.direction) || 'debit';
     const all = (await findRecurring(userId, await scopeFrom(raw, userId))).filter(r => r.direction === dir && (raw.include_inactive ? true : r.active));
     return {
@@ -259,13 +289,13 @@ export function buildTools(userId: string) {
     name: 'findAnomalies',
     description: 'Findet Auffälligkeiten der letzten Wochen (bezogen auf die neueste Buchung): ungewöhnlich hohe Beträge, Kategorien deutlich über dem Schnitt, neue Abos, Preiserhöhungen. amount = Auswirkung aufs Jahr in EUR.',
     inputSchema: z.object({ ...scopeFields }),
-  }).server(safe('findAnomalies', async (raw) => ({ items: await findAnomalies(userId, await scopeFrom(raw, userId)) })));
+  }).server(safeU('findAnomalies', async (raw) => ({ items: await findAnomalies(userId, await scopeFrom(raw, userId)) })));
 
   const getMonthOverview = toolDefinition({
     name: 'getMonthOverview',
     description: 'Monatsbilanz: Einnahmen, Ausgaben und je Kategorie Ausgaben, 6-Monats-Schnitt, Budget und Hochrechnung bis Monatsende.',
     inputSchema: z.object({ month: z.string().optional().describe('YYYY-MM, Standard: neuester Monat mit Daten'), ...scopeFields }),
-  }).server(safe('getMonthOverview', async (raw) => {
+  }).server(safeU('getMonthOverview', async (raw) => {
     const scope = await scopeFrom(raw, userId);
     const month = raw.month ? normMonth(raw.month, await latestDataDate(userId, scope)) : undefined;
     if (raw.month && !month) return { error: 'month bitte als YYYY-MM angeben' };
@@ -276,7 +306,7 @@ export function buildTools(userId: string) {
     name: 'getBalanceHistory',
     description: 'Kontostand je Monatsende (Summe und je Konto), soweit die Importe Salden enthalten.',
     inputSchema: z.object({ ...scopeFields }),
-  }).server(safe('getBalanceHistory', async (raw) => {
+  }).server(safeU('getBalanceHistory', async (raw) => {
     const h = await balanceHistory(userId, await scopeFrom(raw, userId));
     return h.series.length ? { ...h, series: h.series.slice(-24) } : { series: [], note: 'Keine Salden in den importierten Daten' };
   }));
@@ -285,7 +315,7 @@ export function buildTools(userId: string) {
     name: 'getAccounts',
     description: 'Konten und Kontogruppen mit IDs, Typ, aktuellem Saldo und Buchungsanzahl.',
     inputSchema: z.object({}).passthrough(),
-  }).server(safe('getAccounts', async () => {
+  }).server(safeU('getAccounts', async () => {
     const accounts = await prisma.bankAccount.findMany({
       where: { userId },
       include: { group: { select: { id: true, name: true } }, _count: { select: { transactions: true } } },
@@ -303,7 +333,7 @@ export function buildTools(userId: string) {
     name: 'getBudgets',
     description: 'Monatsbudgets je Kategorie mit Verbrauch im aktuellen Monat.',
     inputSchema: z.object({}).passthrough(),
-  }).server(safe('getBudgets', async () => {
+  }).server(safeU('getBudgets', async () => {
     const ov = await monthOverview(userId);
     return { month: ov.month, budgets: ov.categories.filter(c => c.budget !== null).map(c => ({ category: c.category, budget: c.budget, spent: c.spent, projected: c.projected, used_pct: Math.round((c.spent / (c.budget || 1)) * 100) })) };
   }));
@@ -318,7 +348,7 @@ export function buildTools(userId: string) {
       new_category: z.string().describe('Ziel-Kategorie'),
       reason: z.string().optional().describe('Kurze Begründung für den Nutzer'),
     }),
-  }).server(safe('proposeCategoryChange', async (raw) => {
+  }).server(safeU('proposeCategoryChange', async (raw) => {
     const category = str(raw.new_category);
     if (!category) return { error: 'new_category fehlt' };
     let ids: number[];
@@ -360,7 +390,7 @@ export function buildTools(userId: string) {
       category: z.string().describe('Ziel-Kategorie'),
       reason: z.string().optional(),
     }),
-  }).server(safe('proposeRule', async (raw) => {
+  }).server(safeU('proposeRule', async (raw) => {
     const rule = {
       pattern: String(raw.pattern || ''),
       match_field: ['counterparty', 'description', 'counterparty_iban', 'creditor_id'].includes(raw.match_field) ? raw.match_field : 'counterparty',
@@ -396,7 +426,7 @@ export function buildTools(userId: string) {
       amount: num.describe('Monatsbetrag in EUR'),
       reason: z.string().optional(),
     }),
-  }).server(safe('proposeBudget', async (raw) => {
+  }).server(safeU('proposeBudget', async (raw) => {
     const amount = Number(String(raw.amount).replace(',', '.'));
     if (!raw.category || !(amount > 0)) return { error: 'category und positiver amount nötig' };
     const ov = await monthOverview(userId);
@@ -404,7 +434,60 @@ export function buildTools(userId: string) {
     return { proposal: 'budget', category: String(raw.category), amount: r2(amount), avg: c?.avg ?? 0, current_budget: c?.budget ?? null, reason: str(raw.reason) || null };
   }));
 
-  return [queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getBudgets, proposeCategoryChange, proposeRule, proposeBudget];
+  const readTools = { queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getBudgets };
+  const base = [...Object.values(readTools), proposeCategoryChange, proposeRule, proposeBudget];
+
+  // Rohdaten für eigene Berechnungen: einzelne Buchungen als schlanke Zeilen
+  const transactionsFn = async (raw: any) => {
+    const args = await clean(raw);
+    const q = pickFilter(args);
+    const { where, params } = await buildTransactionFilter(q, userId);
+    const transfers = args.include_transfers ? '' : excludeTransfersSql(params, userId);
+    const rows: any[] = await prisma.$queryRawUnsafe(
+      `SELECT t.bu_date as date, t.amount, t.direction, t.counterparty, COALESCE(t.category, 'Sonstiges') as category, t.account_id, a.name as account,
+         SUBSTR(COALESCE(t.purpose, t.description, ''), 1, 80) as purpose${FROM}${where}${transfers} ORDER BY t.bu_date ASC LIMIT 3000`,
+      ...params,
+    );
+    return serialize(rows).map((r: any) => ({ ...r, amount: r2(r.amount) }));
+  };
+  const call = (t: any) => (args: any) => t.execute(args);
+  const fns: Record<string, (a: any) => Promise<unknown>> = {
+    transactions: transactionsFn,
+    aggregate: call(aggregate),
+    queryTransactions: call(queryTransactions),
+    comparePeriods: call(comparePeriods),
+    findRecurring: call(getRecurring),
+    findAnomalies: call(getAnomalies),
+    getMonthOverview: call(getMonthOverview),
+    getBalanceHistory: call(getBalance),
+    getAccounts: call(getAccounts),
+    getBudgets: call(getBudgets),
+  };
+
+  const runAnalysis = toolDefinition({
+    name: 'runAnalysis',
+    description: `Führt ein kurzes JavaScript aus, das Daten abfragt und selbst rechnet. Für Fragen, die mehrere Abfragen kombinieren oder abgeleitete Werte brauchen (Differenzen zwischen Zeiträumen, Durchschnitte ohne Ausreißer, Anteile, Rankings nach berechneten Werten, Filter auf Einzelbuchungen).
+Das Skript ist der Rumpf einer Funktion: Funktionen synchron aufrufen (kein await) und das fertige, kleine Ergebnis mit return zurückgeben.
+Verfügbare Funktionen (Argumente wie bei den gleichnamigen Tools, alle Filterfelder optional):
+- transactions({dateFrom, dateTo, year, month, category, counterparty, search, direction, min, max, account_id, include_transfers}) → [{date, amount (immer positiv), direction ('debit' = Ausgabe, 'credit' = Einnahme), counterparty, category, account_id, account, purpose}], Umbuchungen standardmäßig ausgeschlossen, max. 3000
+- aggregate({...filter, groupBy: 'category'|'counterparty'|'month'|'year'|'weekday'|'account', limit}) → {total, metric, rows: [{key, expenses, income, count, share_pct}]}
+- comparePeriods({fromA, toA, fromB, toB, groupBy}), findRecurring({}), findAnomalies({}), getMonthOverview({month: 'YYYY-MM'}), getBalanceHistory({}), getAccounts({}), getBudgets({}), queryTransactions({...})
+Hilfsfunktionen: sum(arr, x => x.amount), avg(arr, f), round(n, 2), groupBy(arr, f) → {key: [...]}, console.log(...).
+Variablen nie wie eine Funktion benennen (nicht „const transactions = transactions(...)“, sondern z. B. „const txs = …“). Ausschlüsse aus der Frage (z. B. „ohne Miete“) im Skript umsetzen.
+Beispiel: const q1 = aggregate({groupBy: 'category', direction: 'debit', dateFrom: '2025-01-01', dateTo: '2025-03-31'}); const q2 = aggregate({groupBy: 'category', direction: 'debit', dateFrom: '2025-04-01', dateTo: '2025-06-30'}); return q2.rows.map(r => ({category: r.key, diff: round(r.expenses - (q1.rows.find(x => x.key === r.key)?.expenses || 0))})).sort((a, b) => b.diff - a.diff).slice(0, 3);`,
+    inputSchema: z.object({
+      script: z.string().describe('JavaScript-Funktionsrumpf mit return'),
+    }),
+  }).server(safe('runAnalysis', async (raw) => {
+    const r = await runAnalysisScript(String(raw.script || ''), fns);
+    console.log(`[Chat Script] ${r.error ? 'Fehler: ' + r.error : 'ok'} | ${r.calls} Aufrufe | ${r.ms} ms`);
+    const shadowed = r.error && /is not initialized|before initialization/.test(r.error);
+    return r.error
+      ? { error: r.error, logs: r.logs, hint: shadowed ? 'Eine Variable heißt wie eine Funktion. Variable umbenennen und erneut ausführen.' : 'Skript korrigieren und erneut ausführen.' }
+      : { result: r.result, logs: r.logs.length ? r.logs : undefined };
+  }));
+
+  return [...base, runAnalysis];
 }
 
 // ── System prompt ───────────────────────────────────────────────────
@@ -437,6 +520,8 @@ Kategorien: ${categories.map(c => c.name + (TYPE_LABEL[c.category_type] ? ` (${T
 
 Arbeitsweise:
 - Nutze IMMER Tools, bevor du Zahlen nennst. Rate nie.
+- Filterfelder, die du nicht brauchst, setzt du auf null – keine Platzhalter wie 0, 1 oder 10000. Ohne account_id/group_id wird über alle Konten ausgewertet.
+- Für Fragen mit mehreren Schritten oder eigener Rechnung (Vergleich zweier Zeiträume, Durchschnitt ohne einen Monat, Prozente, Anteile, Einzelbuchungen filtern und zählen) schreibe ein Skript mit „runAnalysis“ und übernimm dessen Ergebnis. Rechne nie selbst im Text.
 - Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“, für Kontostände „getBalanceHistory“.
 - Rechne nicht selbst nach, wenn ein Tool die Zahl liefert; übernimm Summen und Differenzen aus den Ergebnissen.
 - Sparkonten sind ohne account_id standardmäßig ausgeblendet; Umbuchungen zwischen eigenen Konten zählen nicht als Einnahme oder Ausgabe.
@@ -480,7 +565,9 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
         ? { ...m, content: m.content.slice(0, 600) + ' … (gekürzt)' }
         : m);
     const model = await getModelForUser(userId);
-    console.log('[Chat] Request from user', userId, '| model:', model, '| messages:', messages.length);
+    // Wie bei den übrigen KI-Aufrufen: ZDR-fähige Modelle nur über Anbieter ohne Datenspeicherung routen
+    const zdr = await isZdrSupported(model);
+    console.log('[Chat] Request from user', userId, '| model:', model, '| zdr:', zdr, '| messages:', messages.length);
 
     const adapter = createOpenaiChat(model as any, apiKey, { baseURL: OPENROUTER_BASE });
     const abortController = new AbortController();
@@ -493,6 +580,8 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
       tools: buildTools(userId),
       systemPrompts: [await buildSystemPrompt(userId)],
       abortController,
+      // OpenRouter-Routing; wird unverändert in den Request übernommen
+      ...(zdr ? { modelOptions: { provider: { zdr: true } } as any } : {}),
     });
 
     const sseResponse = toServerSentEventsResponse(stream, { abortController });
