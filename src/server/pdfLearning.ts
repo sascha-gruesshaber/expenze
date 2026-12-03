@@ -16,6 +16,7 @@ import { prisma } from './prisma.js';
 import { extractPdfLayout, layoutToText, type PdfLayout } from './parsers/pdfLayout.js';
 import { runPdfScript, ScriptError, type ScriptResult } from './parsers/pdfScript.js';
 import { compare, consensus, saldoCheck } from './parsers/pdfCompare.js';
+import { missingAnchors, pruneAnchors, type LayoutAnchor } from './parsers/pdfAnchors.js';
 import {
   extractWithModel, getPdfAiSettings, hardcodingProblem, repairScript, writeScript,
   type CoderSample, type RepairCase,
@@ -169,14 +170,20 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
   const settings = await getPdfAiSettings(userId);
 
-  // 1) Freigeschaltete Skripte. Zuerst die, deren Erkennungsbegriffe passen. Andere nur, wenn ihre Saldo-Probe
-  //    aufgeht (sonst könnte ein fremdes Skript ein plausibles, aber falsches Ergebnis liefern).
+  // 1) Freigeschaltete Skripte. Zuerst die, deren Erkennungsbegriffe passen. Benutzt wird ein Skript nur, wenn alle
+  //    Layout-Merkmale vorkommen und die Saldo-Probe aufgeht (freigeschaltete Skripte haben sie bei jedem Beweis
+  //    bestanden; fehlt sie jetzt, hat sich vermutlich das Layout geändert).
   const active = await prisma.pdfParser.findMany({ where: { userId, status: 'active' }, orderBy: { updated_at: 'desc' } });
   const ranked = active
     .map(p => ({ p, matched: keywordsMatch(parseJson<string[]>(p.keywords, []), text) }))
     .sort((a, b) => Number(b.matched) - Number(a.matched));
   const failures: { id: number; message: string }[] = [];
   for (const { p, matched } of ranked) {
+    const missing = missingAnchors(parseJson<LayoutAnchor[]>(p.anchors, []), layout);
+    if (missing.length) {
+      if (matched) failures.push({ id: p.id, message: `Layout geändert? Nicht gefunden: ${missing.map(a => a.description).join(', ')}` });
+      continue;
+    }
     let result: ScriptResult;
     try {
       result = await runPdfScript(p.script, layout);
@@ -185,9 +192,12 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
       continue;
     }
     const s = saldoCheck(result);
-    const usable = result.transactions.length > 0 && (matched ? !(s.checked && !s.ok) : s.checked && s.ok);
-    if (!usable) {
-      if (matched) failures.push({ id: p.id, message: s.message || 'keine Buchungen erkannt' });
+    if (result.transactions.length === 0 || !s.ok) {
+      if (matched) {
+        const why = result.transactions.length === 0 ? 'keine Buchungen erkannt'
+          : !s.checked ? 'Anfangs- oder Endsaldo nicht erkannt (bei den bestätigten Auszügen vorhanden) – Layout geändert?' : s.message;
+        failures.push({ id: p.id, message: why || 'Saldo-Probe fehlgeschlagen' });
+      }
       continue;
     }
     const sample = await upsertSample(userId, hash, filename, layout, { parser_id: p.id, import_id: opts.importId });
@@ -326,7 +336,7 @@ async function createParser(userId: string, sampleId: number) {
     await prisma.pdfParser.update({
       where: { id: parser.id },
       data: {
-        name: draft.name, keywords: JSON.stringify(draft.keywords), script: draft.script, version: 1, model: draft.model,
+        name: draft.name, keywords: JSON.stringify(draft.keywords), anchors: JSON.stringify(draft.anchors), script: draft.script, version: 1, model: draft.model,
         cost_usd: { increment: draft.cost_usd }, history: JSON.stringify([]), progress: 'Skript wird geprüft…', updated_at: now(),
       },
     });
@@ -361,7 +371,7 @@ async function evaluate(script: string, version: number, samples: { id: number; 
         if (!equal) problem = d.summary;
       } else {
         summary = sc.ok ? `Saldo-Probe stimmt (${result.transactions.length} Buchungen), noch keine KI-Referenz` : (sc.message || 'Saldo nicht prüfbar');
-        if (sc.checked && !sc.ok) problem = sc.message;
+        if (!sc.ok) problem = sc.message;
         if (result.transactions.length === 0) problem = 'Keine Buchungen erkannt';
       }
     }
@@ -389,6 +399,7 @@ export async function improveParser(parserId: number, reason: string) {
     let model = parser.model;
     let cost = 0;
     const history = parseJson<any[]>(parser.history, []);
+    let anchors = parseJson<LayoutAnchor[]>(parser.anchors, []);
     const refs = outcomes.filter(o => o.reference).map(o => o.reference!);
 
     for (let round = 1; round <= MAX_REPAIR_ROUNDS && outcomes.some(o => !o.ok) && refs.length > 0; round++) {
@@ -397,7 +408,7 @@ export async function improveParser(parserId: number, reason: string) {
       const passing = outcomes.filter(o => o.ok).map(o => o.label);
       let draft;
       try {
-        draft = await repairScript(parser.userId, settings.scriptModel, script, failing, passing);
+        draft = await repairScript(parser.userId, settings.scriptModel, script, failing, passing, anchors);
       } catch (err: any) {
         await prisma.pdfParser.update({ where: { id: parserId }, data: { last_error: err.message } });
         break;
@@ -415,6 +426,7 @@ export async function improveParser(parserId: number, reason: string) {
         script = draft.script;
         version += 1;
         model = draft.model;
+        if (draft.anchors.length) anchors = draft.anchors;
         outcomes = next;
         reason = `Reparatur (${failing.length} abweichende Auszüge)`;
       }
@@ -423,6 +435,9 @@ export async function improveParser(parserId: number, reason: string) {
     for (const o of outcomes) {
       await prisma.pdfSample.update({ where: { id: o.sampleId }, data: { check_json: JSON.stringify(o.check) } });
     }
+    // Layout-Merkmale nur behalten, wenn sie auf allen korrekt gelesenen Auszügen zutreffen
+    const okLayouts = outcomes.filter(o => o.ok).map(o => o.layout);
+    if (okLayouts.length) anchors = pruneAnchors(anchors, okLayouts);
     const proofs = outcomes.filter(o => o.proof).length;
     const failing = outcomes.filter(o => !o.ok);
     parser = await prisma.pdfParser.findUniqueOrThrow({ where: { id: parserId } });
@@ -435,6 +450,7 @@ export async function improveParser(parserId: number, reason: string) {
       where: { id: parserId },
       data: {
         script, version, model, status,
+        anchors: JSON.stringify(anchors),
         history: JSON.stringify(history.slice(-10)),
         cost_usd: { increment: cost },
         busy: false, progress: null,
@@ -534,6 +550,7 @@ export function startRewrite(parserId: number) {
           data: {
             script: draft.script, version: parser.version + 1, model: draft.model, history: JSON.stringify(history.slice(-10)),
             keywords: draft.keywords.length ? JSON.stringify(draft.keywords) : parser.keywords,
+            ...(draft.anchors.length ? { anchors: JSON.stringify(draft.anchors) } : {}),
             cost_usd: { increment: draft.cost_usd }, updated_at: now(),
           },
         });

@@ -238,6 +238,12 @@ function PdfParserDialog({ id, onClose }: { id: number; onClose: () => void }) {
                 </button>
                 {showScript && <pre className="mt-2 text-[11px] leading-relaxed bg-surface-2 rounded-xl p-3 overflow-auto max-h-[50vh]"><code>{p.script}</code></pre>}
                 <div className="text-[11px] text-text-3 mt-1">Erkennung über: {p.keywords.length ? p.keywords.map(k => `„${k}“`).join(', ') : '–'} · läuft in einer Sandbox ohne Datei- und Netzzugriff</div>
+                <div className="text-[11px] text-text-3 mt-1">
+                  Layout-Merkmale: {p.anchors.length ? p.anchors.map((a, i) => (
+                    <span key={i}>{i > 0 && ' · '}<span title={`/${a.pattern}/${a.x_min != null || a.x_max != null ? ` bei x ${a.x_min ?? '…'}–${a.x_max ?? '…'} pt` : ''}`} className="underline decoration-dotted cursor-help">{a.description}</span></span>
+                  )) : 'keine'}
+                  <span className="block">Fehlt beim Import eines davon oder die Saldo-Probe, wird das Skript nicht benutzt und der Auszug von der KI gelesen („Layout geändert?“).</span>
+                </div>
               </section>
 
               {p.history.length > 0 && (

@@ -13,13 +13,13 @@ function line(page: number, y: number, items: [number, string][]): PdfLine {
   return { page, y, items: its, text: its.map(i => i.text).join('   ') };
 }
 
-function statement(month: number, opening: number, txs: FakeTx[]): { layout: PdfLayout; reference: ScriptResult } {
+function statement(month: number, opening: number, txs: FakeTx[], header = 'Bu-Tag'): { layout: PdfLayout; reference: ScriptResult } {
   const mm = String(month).padStart(2, '0');
   const fmt = (n: number) => Math.abs(n).toLocaleString('de-DE', { minimumFractionDigits: 2 }) + (n < 0 ? ' S' : ' H');
   const lines: PdfLine[] = [
     line(1, 40, [[60, 'Musterbank eG'], [380, `Kontoauszug ${month}/2025`]]),
     line(1, 60, [[60, 'IBAN DE00 1234 5678 0000 0000 00']]),
-    line(1, 90, [[60, 'Bu-Tag'], [110, 'Vorgang'], [480, 'Betrag']]),
+    line(1, 90, [[60, header], [110, 'Vorgang'], [480, 'Betrag']]),
     line(1, 100, [[200, `alter Kontostand vom 01.${mm}.2025`], [480, fmt(opening)]]),
   ];
   let y = 120;
@@ -64,6 +64,14 @@ const statements = [
   statement(4, 3407.1, [{ day: 2, text: 'Lastschrift', name: 'Versicherung', amount: -45 }, { day: 9, text: 'Kartenzahlung', name: 'Markt', amount: -63.27 }]),
   statement(5, 3298.83, [{ day: 5, text: 'Gutschrift', name: 'Erstattung', amount: 19.99 }, { day: 11, text: 'Lastschrift', name: 'Telefon', amount: -29.99 }, { day: 25, text: 'Gutschrift', name: 'Arbeitgeber', amount: 2500 }]),
   statement(6, 5788.83, [{ day: 1, text: 'Lastschrift', name: 'Miete', amount: -950 }]),
+  // Neues Layout derselben Bank: andere Spaltenüberschrift, das Skript liest trotzdem etwas Plausibles
+  statement(7, 4838.83, [{ day: 4, text: 'Lastschrift', name: 'Stadtwerke', amount: -80.5 }], 'Buchungstag'),
+];
+
+/** Layout-Merkmale, wie sie das Modell vorschlägt: eines trifft auf die Musterbank zu, eines nicht. */
+const ANCHORS = [
+  { pattern: '^Bu-Tag$', x_min: 55, x_max: 65, description: 'Spalte Bu-Tag links' },
+  { pattern: '^Soll$', x_min: 470, x_max: 490, description: 'Spalte Soll rechts' },
 ];
 
 // ── Mocks: Layout-Extraktion und KI ──────────────────────────────────────────
@@ -164,8 +172,8 @@ describe('Lernender PDF-Import', () => {
   it('lernt ein Skript, sammelt Beweise und liest nach Freischaltung ohne KI', async () => {
     await api().put('/api/settings/pdf-ai').send({ proofsRequired: 3 });
     modelsRead('openai/gpt-6-luna');
-    ai.write.mockResolvedValue({ script: BAD_SCRIPT, name: 'Musterbank Girokonto', keywords: ['Musterbank', 'Bu-Tag'], cost_usd: 0.01, model: 'coder' });
-    ai.repair.mockResolvedValue({ script: GOOD_SCRIPT, name: 'Musterbank Girokonto', keywords: ['Musterbank'], cost_usd: 0.01, model: 'coder' });
+    ai.write.mockResolvedValue({ script: BAD_SCRIPT, name: 'Musterbank Girokonto', keywords: ['Musterbank', 'Bu-Tag'], anchors: ANCHORS, cost_usd: 0.01, model: 'coder' });
+    ai.repair.mockResolvedValue({ script: GOOD_SCRIPT, name: 'Musterbank Girokonto', keywords: ['Musterbank'], anchors: [], cost_usd: 0.01, model: 'coder' });
 
     // Erster Auszug: Modelle einigen sich (2 von 3), Skript wird geschrieben und repariert
     const first = await readPdfForImport(USER, Buffer.from('0'), 'maerz.pdf', { aiAllowed: true });
@@ -179,6 +187,8 @@ describe('Lernender PDF-Import', () => {
     let list = (await api().get('/api/pdf-parsers')).body;
     expect(list.parsers).toHaveLength(1);
     expect(list.parsers[0]).toMatchObject({ name: 'Musterbank Girokonto', status: 'learning', version: 2, proofs: 1 });
+    // Nur Merkmale, die auf den korrekt gelesenen Auszügen zutreffen, bleiben
+    expect(list.parsers[0].anchors.map((a: any) => a.pattern)).toEqual(['^Bu-Tag$']);
     expect(ai.repair).toHaveBeenCalledTimes(1);
 
     // Freischalten geht erst mit genug Beweisen
@@ -250,10 +260,10 @@ describe('Lernender PDF-Import', () => {
   });
 
   it('„Mit KI nachprüfen“ prüft per Skript gelesene Auszüge nach und repariert bei Abweichung', async () => {
-    // Freigeschaltetes, aber fehlerhaftes Skript (Vorzeichen falsch, Saldo-Probe nicht prüfbar, weil Salden fehlen)
-    const noBalances = BAD_SCRIPT.replace('opening_balance: opening, closing_balance: closing', 'opening_balance: null, closing_balance: null');
+    // Freigeschaltetes, aber fehlerhaftes Skript: Saldo-Probe geht auf, das Jahr ist aber falsch
+    const wrongYear = GOOD_SCRIPT.replace('parseDate(d, year)', 'parseDate(d, year - 1)');
     const parser = await prisma.pdfParser.create({ data: {
-      userId: USER, name: 'Musterbank', keywords: JSON.stringify(['Musterbank']), script: noBalances, version: 1, status: 'active',
+      userId: USER, name: 'Musterbank', keywords: JSON.stringify(['Musterbank']), script: wrongYear, version: 1, status: 'active',
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     } });
     const r = await readPdfForImport(USER, Buffer.from('1'), 'april.pdf', { aiAllowed: false });
@@ -261,7 +271,7 @@ describe('Lernender PDF-Import', () => {
     expect(r.info.mode).toBe('script');
 
     modelsRead();
-    ai.repair.mockResolvedValue({ script: GOOD_SCRIPT, name: 'Musterbank', keywords: [], cost_usd: 0.01, model: 'coder' });
+    ai.repair.mockResolvedValue({ script: GOOD_SCRIPT, name: 'Musterbank', keywords: [], anchors: [], cost_usd: 0.01, model: 'coder' });
     startReverify(parser.id);
     await backgroundIdle();
     const detail = (await api().get(`/api/pdf-parsers/${parser.id}`)).body;
@@ -270,5 +280,36 @@ describe('Lernender PDF-Import', () => {
     expect(detail.status).toBe('active');
     expect(detail.history[0].version).toBe(1);
     expect(detail.samples[0].check).toMatchObject({ equal: true, current: true });
+  });
+  it('benutzt ein Skript nicht, wenn Layout-Merkmale fehlen (Layout geändert)', async () => {
+    const ts = new Date().toISOString();
+    const parser = await prisma.pdfParser.create({ data: {
+      userId: USER, name: 'Musterbank', keywords: JSON.stringify(['Musterbank']), anchors: JSON.stringify([ANCHORS[0]]),
+      script: GOOD_SCRIPT, version: 1, status: 'active', created_at: ts, updated_at: ts,
+    } });
+    // Bekanntes Layout: Merkmal vorhanden, Skript liest
+    const ok = await readPdfForImport(USER, Buffer.from('3'), 'juni.pdf', { aiAllowed: false });
+    expect(ok.needsConsent).toBeFalsy();
+
+    // Das Skript würde den neuen Auszug sogar mit stimmender Saldo-Probe lesen, das Merkmal fehlt aber
+    expect(saldoCheck(await runPdfScript(GOOD_SCRIPT, statements[4].layout)).ok).toBe(true);
+    const changed = await readPdfForImport(USER, Buffer.from('4'), 'juli.pdf', { aiAllowed: false });
+    expect(changed.needsConsent).toBe(true);
+    const p = (await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!;
+    expect(p.status).toBe('attention');
+    expect(p.last_error).toMatch(/Layout geändert\? Nicht gefunden: Spalte Bu-Tag links/);
+  });
+
+  it('verlangt die Saldo-Probe: ein Skript ohne Anfangs-/Endsaldo wird nicht benutzt', async () => {
+    const noBalances = GOOD_SCRIPT.replace('opening_balance: opening, closing_balance: closing', 'opening_balance: null, closing_balance: null');
+    const ts = new Date().toISOString();
+    const parser = await prisma.pdfParser.create({ data: {
+      userId: USER, name: 'Musterbank', keywords: JSON.stringify(['Musterbank']), script: noBalances, version: 1, status: 'active', created_at: ts, updated_at: ts,
+    } });
+    const r = await readPdfForImport(USER, Buffer.from('1'), 'april.pdf', { aiAllowed: false });
+    expect(r.needsConsent).toBe(true);
+    const p = (await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!;
+    expect(p.status).toBe('attention');
+    expect(p.last_error).toMatch(/Anfangs- oder Endsaldo nicht erkannt/);
   });
 });

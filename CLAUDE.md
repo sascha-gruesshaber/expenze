@@ -70,6 +70,7 @@ Modular parsers for bank statement import:
 - Every uploaded PDF is stored as a `PdfSample` (layout, not the file). Several ZDR models (`pdf_verify_models`, OpenRouter `provider.zdr`) read it independently; if ≥2 agree and the balance check passes, that is the sample's reference.
 - A coder model (`pdf_script_model`) writes one `PdfParser` script per bank layout and repairs it in a loop until it reproduces all references (no regressions, no hardcoded amounts). Each sample the current script reproduces exactly counts as a proof.
 - Status: `learning` → `ready` (proofs ≥ `pdf_proofs_required`) → `active` only by the user (Freischalten). Active parsers read PDFs without AI; every `pdf_spot_check_every`-th run is verified again; a failing check sets `attention`. "Mit KI nachprüfen & korrigieren" (`/pdf-parsers/:id/reverify`) re-verifies samples and repairs the script.
+- Layout-change detection: the coder also returns `anchors` (regex + optional x range, `parsers/pdfAnchors.ts`), pruned to those that hold on every correctly read sample. At import an active parser is only used if all anchors are present and the saldo check passes (proofs always had balances); otherwise the AI path reads the statement and the parser goes to `attention` ("Layout geändert?"). Scripts are asked to throw on unknown layouts.
 - Background work runs in-process (`background()`), `busy` flags are reset on startup. Tests mock `extractPdfLayout` and the pdfAi calls; never commit real statements.
 
 ## Key Conventions
