@@ -358,6 +358,8 @@ model PdfParser {
   cost_usd     Float       @default(0)
   runs         Int         @default(0) // Importe, die nur per Skript liefen
   activated_at String?
+  ai_until_day String?      // „Heute weiter mit KI“: bis einschließlich dieses Tages (YYYY-MM-DD) nicht nach der Vorlage fragen
+  ai_runs_left Int         @default(0) // „Noch 10 Importe mit KI“: so viele Importe noch per KI, dann wieder fragen
   created_at   String
   updated_at   String
   samples      PdfSample[]

@@ -1,7 +1,12 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { prisma } from './prisma.js';
-import { enqueueImport, kickWorker, getProgress, ATTENTION_STATUSES, ACTIVE_STATUSES, type StoredPreview } from './importManager.js';
+import {
+  enqueueImport, kickWorker, getProgress, resumeTemplateJobs, templateReason, AI_ONCE_REASON,
+  ATTENTION_STATUSES, ACTIVE_STATUSES, type StoredPreview,
+} from './importManager.js';
+import { activateParser, countProofs, todayLocal } from './pdfLearning.js';
+import { getPdfAiSettings } from './pdfAi.js';
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
@@ -16,11 +21,33 @@ const listSelect = {
   saldo_warning: true, ai_generated: true, error: true, consent_reason: true, matching_templates: true, file_size: true,
 } as const;
 
-function toDto(job: any) {
+const templateParserId = (job: { status: string; consent_reason: string | null }) =>
+  job.status === 'template_choice' && job.consent_reason?.startsWith('template:') ? Number(job.consent_reason.slice(9)) : null;
+
+interface TemplateInfo { parser_id: number; name: string; proofs: number; proofs_required: number; samples: number; version: number }
+
+/** Infos zu den Vorlagen, auf deren Entscheidung Importe warten (für die Rückfrage in der Warteschlange). */
+async function templateInfos(userId: string, parserIds: number[]) {
+  const ids = [...new Set(parserIds)];
+  const out = new Map<number, TemplateInfo>();
+  if (!ids.length) return out;
+  const settings = await getPdfAiSettings(userId);
+  const parsers = await prisma.pdfParser.findMany({ where: { userId, id: { in: ids } } });
+  const samples = await prisma.pdfSample.findMany({ where: { userId, parser_id: { in: ids } }, select: { parser_id: true, status: true, check_json: true } });
+  for (const p of parsers) {
+    const own = samples.filter(s => s.parser_id === p.id);
+    out.set(p.id, { parser_id: p.id, name: p.name, version: p.version, proofs: countProofs(p, own), proofs_required: settings.proofsRequired, samples: own.length });
+  }
+  return out;
+}
+
+function toDto(job: any, templates?: Map<number, TemplateInfo>) {
   const p = getProgress(job.id);
+  const tid = templateParserId(job);
   return {
     ...job,
     matching_templates: job.matching_templates ? JSON.parse(job.matching_templates) : null,
+    template_choice: tid !== null ? templates?.get(tid) ?? null : null,
     progress: p ?? null,
   };
 }
@@ -61,9 +88,19 @@ router.get('/imports', async (req: Request, res: Response) => {
       take: 200,
       select: listSelect,
     });
-    const attention = jobs.filter(j => (ATTENTION_STATUSES as string[]).includes(j.status)).length;
+    // Viele Auszüge, die auf dieselbe Vorlagen-Entscheidung warten, zählen als eine offene Frage
+    const asked = new Set(jobs.map(templateParserId).filter((x): x is number => x !== null));
+    // Geprüfte Vorlagen, die gerade nicht gefragt werden und auch nicht zurückgestellt sind: als Hinweis zeigen
+    const today = todayLocal();
+    const readyParsers = await prisma.pdfParser.findMany({ where: { userId, status: 'ready' }, select: { id: true, ai_until_day: true, ai_runs_left: true } });
+    const readyIds = readyParsers
+      .filter(p => !asked.has(p.id) && !(p.ai_until_day && p.ai_until_day >= today) && p.ai_runs_left === 0)
+      .map(p => p.id);
+    const templates = await templateInfos(userId, [...asked, ...readyIds]);
+    const templates_ready = readyIds.map(id => templates.get(id)).filter(Boolean);
+    const attention = jobs.filter(j => j.status !== 'template_choice' && (ATTENTION_STATUSES as string[]).includes(j.status)).length + asked.size + templates_ready.length;
     const active = jobs.filter(j => (ACTIVE_STATUSES as string[]).includes(j.status)).length;
-    res.json({ jobs: jobs.map(toDto), attention, active });
+    res.json({ jobs: jobs.map(j => toDto(j, templates)), attention, active, templates_ready });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -141,6 +178,48 @@ router.post('/imports/:id/consent', async (req: Request, res: Response) => {
   // Alle anderen Jobs, die auf Zustimmung warten, gleich mitnehmen
   await prisma.importLog.updateMany({ where: { userId, status: 'ai_consent' }, data: { status: 'queued', updated_at: now() } });
   kickWorker();
+  res.json({ success: true });
+});
+
+// Geprüfte PDF-Vorlage gefunden: Vorlage benutzen oder weiter per KI lesen
+router.post('/imports/:id/pdf-template', async (req: Request, res: Response) => {
+  const userId = getUserId(req);
+  const job = await findOwn(req);
+  if (!job) { res.status(404).json({ error: 'Import nicht gefunden' }); return; }
+  const parserId = templateParserId(job);
+  if (parserId === null) { res.status(409).json({ error: 'Dieser Import wartet nicht auf eine Vorlagen-Entscheidung' }); return; }
+  const parser = await prisma.pdfParser.findFirst({ where: { id: parserId, userId } });
+  const choice = String(req.body?.choice || '');
+  if (!parser) {
+    // Vorlage inzwischen gelöscht: einfach weiter per KI
+    await prisma.importLog.update({ where: { id: job.id }, data: { status: 'queued', consent_reason: AI_ONCE_REASON, updated_at: now() } });
+    kickWorker();
+    res.json({ success: true });
+    return;
+  }
+  switch (choice) {
+    case 'template':
+      await activateParser(parser.id);
+      break;
+    case 'ai_once':
+      // Nur dieser Auszug per KI, beim nächsten wird wieder gefragt
+      await prisma.importLog.update({ where: { id: job.id }, data: { status: 'queued', consent_reason: AI_ONCE_REASON, updated_at: now() } });
+      kickWorker();
+      res.json({ success: true });
+      return;
+    case 'ai_today':
+      await prisma.pdfParser.update({ where: { id: parser.id }, data: { ai_until_day: todayLocal(), updated_at: now() } });
+      break;
+    case 'ai_more': {
+      const n = Math.max(1, Math.min(100, Number(req.body?.count) || 10));
+      await prisma.pdfParser.update({ where: { id: parser.id }, data: { ai_runs_left: n, updated_at: now() } });
+      break;
+    }
+    default:
+      res.status(400).json({ error: 'Unbekannte Auswahl' });
+      return;
+  }
+  await resumeTemplateJobs(userId, parser.id);
   res.json({ success: true });
 });
 

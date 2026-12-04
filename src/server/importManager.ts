@@ -12,15 +12,30 @@ import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfL
 // Worker im Serverprozess abgearbeitet. Damit überlebt ein Import das Schließen
 // des Tabs und einen Server-Neustart.
 //
-//   queued ──parse──▶ conflict | ai_consent | needs_review | confirmed | error
+//   queued ──parse──▶ conflict | ai_consent | template_choice | needs_review | confirmed | error
+//   template_choice: eine geprüfte PDF-Vorlage passt; der Nutzer entscheidet Vorlage oder weiter KI
 //   confirmed ──import──▶ importing ──▶ done | error
 //   (jederzeit vor done) ──▶ discarded
 
 export type ImportStatus =
-  | 'queued' | 'parsing' | 'conflict' | 'ai_consent' | 'needs_review'
+  | 'queued' | 'parsing' | 'conflict' | 'ai_consent' | 'template_choice' | 'needs_review'
   | 'confirmed' | 'importing' | 'done' | 'error' | 'discarded';
 
-export const ATTENTION_STATUSES: ImportStatus[] = ['conflict', 'ai_consent', 'needs_review'];
+export const ATTENTION_STATUSES: ImportStatus[] = ['conflict', 'ai_consent', 'template_choice', 'needs_review'];
+
+/** consent_reason eines Jobs, der auf die Entscheidung zu einer PDF-Vorlage wartet */
+export const templateReason = (parserId: number) => `template:${parserId}`;
+/** consent_reason: diesen Auszug ohne Rückfrage per KI lesen */
+export const AI_ONCE_REASON = 'pdf_ai_once';
+
+/** Wartende Importe einer Vorlage wieder einreihen (nach Freischalten oder „weiter mit KI“). */
+export async function resumeTemplateJobs(userId: string, parserId: number) {
+  await prisma.importLog.updateMany({
+    where: { userId, status: 'template_choice', consent_reason: templateReason(parserId) },
+    data: { status: 'queued', consent_reason: null, updated_at: now() },
+  });
+  kickWorker();
+}
 export const ACTIVE_STATUSES: ImportStatus[] = ['queued', 'parsing', 'confirmed', 'importing'];
 
 export interface StoredPreview {
@@ -258,9 +273,13 @@ async function parseJob(jobId: number) {
     let pdfInfo: PdfReadInfo | undefined;
     if (ext === 'pdf') {
       // Freigeschaltetes Skript braucht keine KI; sonst lesen mehrere Modelle gegen (nur mit Zustimmung)
-      const read = await readPdfForImport(userId, buffer, filename, { aiAllowed, importId: jobId });
+      const read = await readPdfForImport(userId, buffer, filename, { aiAllowed, importId: jobId, skipTemplateQuestion: job.consent_reason === AI_ONCE_REASON });
       if (read.needsConsent) {
         await setJob(jobId, { status: 'ai_consent', consent_reason: 'pdf' });
+        return;
+      }
+      if (read.templateChoice) {
+        await setJob(jobId, { status: 'template_choice', consent_reason: templateReason(read.templateChoice.parser_id) });
         return;
       }
       pdfInfo = read.info;

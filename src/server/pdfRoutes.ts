@@ -2,7 +2,8 @@ import { Router, type Request, type Response } from 'express';
 import { prisma } from './prisma.js';
 import { OPENROUTER_BASE } from './ai.js';
 import { getPdfAiSettings, DEFAULT_SCRIPT_MODEL, DEFAULT_VERIFY_MODELS } from './pdfAi.js';
-import { startReverify, startRewrite, startRecheck } from './pdfLearning.js';
+import { startReverify, startRewrite, startRecheck, countProofs, activateParser } from './pdfLearning.js';
+import { resumeTemplateJobs } from './importManager.js';
 import { upsertSetting } from './sqlHelpers.js';
 
 const router = Router();
@@ -11,13 +12,7 @@ const now = () => new Date().toISOString();
 const parseJson = <T>(s: string | null | undefined, d: T): T => { try { return s ? JSON.parse(s) as T : d; } catch { return d; } };
 
 /** Zählt Beweise: bestätigte Auszüge, bei denen die aktuelle Skriptversion exakt die Referenz liefert. */
-function proofsOf(parser: { version: number }, samples: { status: string; check_json: string | null }[]) {
-  return samples.filter(s => {
-    if (s.status !== 'agreed') return false;
-    const c = parseJson<any>(s.check_json, null);
-    return c && c.version === parser.version && c.equal && c.saldo_ok;
-  }).length;
-}
+const proofsOf = countProofs;
 
 function sampleDto(s: any, parserVersion?: number) {
   const check = parseJson<any>(s.check_json, null);
@@ -93,14 +88,15 @@ router.get('/pdf-parsers/:id', async (req: Request, res: Response) => {
 router.post('/pdf-parsers/:id/activate', async (req: Request, res: Response) => {
   const p = await own(req);
   if (!p) { res.status(404).json({ error: 'Skript nicht gefunden' }); return; }
-  const settings = await getPdfAiSettings(p.userId);
   const samples = await prisma.pdfSample.findMany({ where: { parser_id: p.id } });
-  const proofs = proofsOf(p, samples);
-  if (proofs < settings.proofsRequired) {
-    res.status(400).json({ error: `Noch nicht genug Beweise (${proofs} von ${settings.proofsRequired})` });
+  // Früher freischalten geht (ab einem Beweis); die Schwelle bestimmt nur, ab wann wir beim Import nachfragen
+  if (countProofs(p, samples) < 1) {
+    res.status(400).json({ error: 'Das Skript hat noch keinen Beweis' });
     return;
   }
-  await prisma.pdfParser.update({ where: { id: p.id }, data: { status: 'active', activated_at: now(), last_error: null, updated_at: now() } });
+  await activateParser(p.id);
+  // Importe, die auf die Entscheidung zu dieser Vorlage warten, laufen jetzt per Skript weiter
+  await resumeTemplateJobs(p.userId, p.id);
   res.json({ ok: true });
 });
 

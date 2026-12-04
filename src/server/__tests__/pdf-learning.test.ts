@@ -178,7 +178,7 @@ describe('Lernender PDF-Import', () => {
     // Erster Auszug: Modelle einigen sich (2 von 3), Skript wird geschrieben und repariert
     const first = await readPdfForImport(USER, Buffer.from('0'), 'maerz.pdf', { aiAllowed: true });
     expect(first.needsConsent).toBeFalsy();
-    if (first.needsConsent) return;
+    if (first.needsConsent || first.templateChoice) throw new Error('erwartet ein gelesenes Ergebnis');
     expect(first.info.mode).toBe('consensus');
     expect(first.info.models?.filter(m => m.agreed)).toHaveLength(2);
     expect(first.result.transactions).toHaveLength(3);
@@ -191,10 +191,6 @@ describe('Lernender PDF-Import', () => {
     expect(list.parsers[0].anchors.map((a: any) => a.pattern)).toEqual(['^Bu-Tag$']);
     expect(ai.repair).toHaveBeenCalledTimes(1);
 
-    // Freischalten geht erst mit genug Beweisen
-    const early = await api().post(`/api/pdf-parsers/${list.parsers[0].id}/activate`);
-    expect(early.status).toBe(400);
-
     await readPdfForImport(USER, Buffer.from('1'), 'april.pdf', { aiAllowed: true });
     await backgroundIdle();
     await readPdfForImport(USER, Buffer.from('2'), 'mai.pdf', { aiAllowed: true });
@@ -203,13 +199,19 @@ describe('Lernender PDF-Import', () => {
     expect(list.parsers[0]).toMatchObject({ status: 'ready', proofs: 3, samples: 3 });
     expect(ai.write).toHaveBeenCalledTimes(1); // kein zweites Skript für dasselbe Layout
 
+    // Nächster Auszug: Die geprüfte Vorlage passt, der Nutzer wird gefragt statt wieder die KI zu bemühen
+    ai.extract.mockClear();
+    const question = await readPdfForImport(USER, Buffer.from('3'), 'juni.pdf', { aiAllowed: true });
+    expect(question.templateChoice?.parser_id).toBe(list.parsers[0].id);
+    expect(ai.extract).not.toHaveBeenCalled();
+
     const ok = await api().post(`/api/pdf-parsers/${list.parsers[0].id}/activate`);
     expect(ok.status).toBe(200);
 
     // Ab jetzt: nur Skript, keine KI – auch ohne KI-Zustimmung
     ai.extract.mockClear();
     const scripted = await readPdfForImport(USER, Buffer.from('3'), 'juni.pdf', { aiAllowed: false });
-    if (scripted.needsConsent) throw new Error('sollte per Skript gelesen werden');
+    if (scripted.needsConsent || scripted.templateChoice) throw new Error('erwartet ein gelesenes Ergebnis');
     expect(scripted.info.mode).toBe('script');
     expect(scripted.result.transactions).toHaveLength(1);
     expect(ai.extract).not.toHaveBeenCalled();
@@ -227,7 +229,7 @@ describe('Lernender PDF-Import', () => {
       userId: USER, name: 'Musterbank', keywords: '[]', script: GOOD_SCRIPT, version: 1, status: 'active', created_at: ts, updated_at: ts,
     } });
     const r = await readPdfForImport(USER, Buffer.from('1'), 'april.pdf', { aiAllowed: false });
-    if (r.needsConsent) throw new Error('sollte per Skript gelesen werden');
+    if (r.needsConsent || r.templateChoice) throw new Error('erwartet ein gelesenes Ergebnis');
     expect(r.info.parser?.id).toBe(right.id);
     expect((await prisma.pdfParser.findUnique({ where: { id: other.id } }))!.status).toBe('active');
 
@@ -251,7 +253,7 @@ describe('Lernender PDF-Import', () => {
     });
     await api().put('/api/settings/pdf-ai').send({ verifyModels: ['a/x', 'b/xy', 'c/xyz'] });
     const r = await readPdfForImport(USER, Buffer.from('0'), 'maerz.pdf', { aiAllowed: true });
-    if (r.needsConsent) return;
+    if (r.needsConsent || r.templateChoice) throw new Error('erwartet ein gelesenes Ergebnis');
     expect(r.info.mode).toBe('single');
     await backgroundIdle();
     expect(ai.write).not.toHaveBeenCalled();
@@ -267,7 +269,7 @@ describe('Lernender PDF-Import', () => {
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
     } });
     const r = await readPdfForImport(USER, Buffer.from('1'), 'april.pdf', { aiAllowed: false });
-    if (r.needsConsent) throw new Error('sollte per Skript gelesen werden');
+    if (r.needsConsent || r.templateChoice) throw new Error('erwartet ein gelesenes Ergebnis');
     expect(r.info.mode).toBe('script');
 
     modelsRead();
@@ -311,5 +313,117 @@ describe('Lernender PDF-Import', () => {
     const p = (await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!;
     expect(p.status).toBe('attention');
     expect(p.last_error).toMatch(/Anfangs- oder Endsaldo nicht erkannt/);
+  });
+  it('Freischalten geht schon ab einem Beweis, ohne Beweis nicht', async () => {
+    const ts = new Date().toISOString();
+    const parser = await prisma.pdfParser.create({ data: {
+      userId: USER, name: 'Musterbank', keywords: '[]', script: GOOD_SCRIPT, version: 1, status: 'learning', created_at: ts, updated_at: ts,
+    } });
+    expect((await api().post(`/api/pdf-parsers/${parser.id}/activate`)).status).toBe(400);
+    await prisma.pdfSample.create({ data: {
+      userId: USER, file_hash: 'h1', filename: 'maerz.pdf', layout_json: JSON.stringify(statements[0].layout), parser_id: parser.id,
+      status: 'agreed', reference_json: JSON.stringify(statements[0].reference),
+      check_json: JSON.stringify({ version: 1, equal: true, saldo_ok: true, summary: '', at: ts }), created_at: ts, updated_at: ts,
+    } });
+    expect((await api().post(`/api/pdf-parsers/${parser.id}/activate`)).status).toBe(200);
+    expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.status).toBe('active');
+  });
+});
+
+describe('Rückfrage beim Import, wenn eine geprüfte Vorlage passt', () => {
+  async function drain() {
+    const { drainWorker } = await import('../importManager.js');
+    await drainWorker();
+    await backgroundIdle();
+  }
+  async function jobs() {
+    const res = await api().get('/api/imports');
+    return res.body as { jobs: any[]; attention: number; templates_ready: any[] };
+  }
+  /** Geprüfte Vorlage mit 5 Beweisen (Standard-Schwelle) */
+  async function readyParser() {
+    const ts = new Date().toISOString();
+    const parser = await prisma.pdfParser.create({ data: {
+      userId: USER, name: 'Musterbank Girokonto', keywords: JSON.stringify(['Musterbank']), anchors: JSON.stringify([ANCHORS[0]]),
+      script: GOOD_SCRIPT, version: 1, status: 'ready', created_at: ts, updated_at: ts,
+    } });
+    for (let i = 0; i < 5; i++) {
+      const st = statements[i % 4];
+      await prisma.pdfSample.create({ data: {
+        userId: USER, file_hash: `beweis-${i}`, filename: `beweis-${i}.pdf`, layout_json: JSON.stringify(st.layout), parser_id: parser.id,
+        status: 'agreed', reference_json: JSON.stringify(st.reference),
+        check_json: JSON.stringify({ version: 1, equal: true, saldo_ok: true, summary: '', at: ts }), created_at: ts, updated_at: ts,
+      } });
+    }
+    return parser;
+  }
+
+  beforeEach(async () => {
+    await prisma.setting.create({ data: { userId: USER, key: 'ai_import_allowed', value: 'true' } });
+    modelsRead();
+  });
+
+  it('wartet auf die Entscheidung und liest nach „Vorlage benutzen“ alle wartenden Auszüge per Skript', async () => {
+    const parser = await readyParser();
+    // Ohne laufenden Import: Hinweis auf die bereite Vorlage
+    let list = await jobs();
+    expect(list.templates_ready).toMatchObject([{ parser_id: parser.id, proofs: 5, proofs_required: 5 }]);
+    expect(list.attention).toBe(1);
+
+    await api().post('/api/imports').attach('files', Buffer.from('2'), 'mai.pdf').attach('files', Buffer.from('3'), 'juni.pdf');
+    await drain();
+    list = await jobs();
+    expect(list.jobs.map(j => j.status)).toEqual(['template_choice', 'template_choice']);
+    expect(list.templates_ready).toEqual([]);
+    expect(list.attention).toBe(1); // eine Frage, nicht eine je Auszug
+    expect(list.jobs[0].template_choice).toMatchObject({ parser_id: parser.id, name: 'Musterbank Girokonto' });
+    expect(ai.extract).not.toHaveBeenCalled();
+
+    const res = await api().post(`/api/imports/${list.jobs[0].id}/pdf-template`).send({ choice: 'template' });
+    expect(res.status).toBe(200);
+    await drain();
+    list = await jobs();
+    expect(list.jobs.map(j => j.status)).toEqual(['needs_review', 'needs_review']);
+    expect(list.jobs.every(j => j.bank.startsWith('PDF-Skript'))).toBe(true);
+    expect(ai.extract).not.toHaveBeenCalled();
+    expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.status).toBe('active');
+  });
+
+  it('„Noch N Importe mit KI“ liest N Auszüge per KI und fragt dann wieder', async () => {
+    const parser = await readyParser();
+    await api().post('/api/imports').attach('files', Buffer.from('1'), 'april.pdf').attach('files', Buffer.from('2'), 'mai.pdf');
+    await drain();
+    let list = await jobs();
+    await api().post(`/api/imports/${list.jobs[0].id}/pdf-template`).send({ choice: 'ai_more', count: 1 });
+    await drain();
+    list = await jobs();
+    // Ältester Auszug (april) per KI, der nächste wartet wieder auf die Entscheidung
+    expect(list.jobs.map(j => [j.filename, j.status])).toEqual([['mai.pdf', 'template_choice'], ['april.pdf', 'needs_review']]);
+    expect(ai.extract).toHaveBeenCalled();
+    expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.ai_runs_left).toBe(0);
+  });
+
+  it('„Heute weiter mit KI“ fragt heute nicht mehr, „Nur diesen per KI“ nur für den einen Auszug', async () => {
+    const parser = await readyParser();
+    await api().post('/api/imports').attach('files', Buffer.from('1'), 'april.pdf');
+    await drain();
+    let list = await jobs();
+    await api().post(`/api/imports/${list.jobs[0].id}/pdf-template`).send({ choice: 'ai_once' });
+    await drain();
+    expect((await jobs()).jobs[0].status).toBe('needs_review');
+    expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.ai_until_day).toBeNull();
+
+    await api().post('/api/imports').attach('files', Buffer.from('2'), 'mai.pdf');
+    await drain();
+    list = await jobs();
+    expect(list.jobs[0].status).toBe('template_choice');
+    await api().post(`/api/imports/${list.jobs[0].id}/pdf-template`).send({ choice: 'ai_today' });
+    await drain();
+    await api().post('/api/imports').attach('files', Buffer.from('3'), 'juni.pdf');
+    await drain();
+    list = await jobs();
+    expect(list.jobs.map(j => j.status)).toEqual(['needs_review', 'needs_review', 'needs_review']);
+    expect(list.templates_ready).toEqual([]); // zurückgestellt: heute kein Hinweis mehr
+    expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.status).toBe('ready');
   });
 });
