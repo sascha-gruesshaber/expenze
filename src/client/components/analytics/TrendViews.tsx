@@ -4,6 +4,7 @@ import { Bar } from 'react-chartjs-2';
 import { Chart as ChartJS, BarElement, CategoryScale, LinearScale, Tooltip, Legend, LineElement, PointElement, LineController, BarController } from 'chart.js';
 import { useCategoryTrend } from '../../api/hooks';
 import { formatEUR } from '../../lib/format';
+import { ChartBox } from '../ChartBox';
 import { useFilters } from '../../lib/filterContext';
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend, LineElement, PointElement, LineController, BarController);
@@ -133,7 +134,7 @@ export function SavingsChart() {
         <div><div className="text-text-3 text-[11px] uppercase tracking-wider">Ø Sparquote</div><div className="text-[20px] font-heading font-bold text-accent">{avgRate === null ? '–' : `${avgRate} %`}</div></div>
         <div><div className="text-text-3 text-[11px] uppercase tracking-wider">Ø Überschuss</div><div className="text-[20px] font-heading font-bold text-text">{eur0(totals.reduce((s, t) => s + t.income - t.expenses, 0) / totals.length)}</div></div>
       </div>
-      <div className="h-[260px]">
+      <ChartBox className="h-[260px]">
         <Bar
           data={{
             labels: totals.map(t => label(t.month)),
@@ -167,7 +168,7 @@ export function SavingsChart() {
             },
           }}
         />
-      </div>
+      </ChartBox>
       <div className="mt-2 text-[12px] text-text-3">Sparquote = Anteil der Einnahmen, der nicht für Konsum ausgegeben wurde. Umbuchungen zwischen eigenen Konten zählen nicht.</div>
     </div>
   );
