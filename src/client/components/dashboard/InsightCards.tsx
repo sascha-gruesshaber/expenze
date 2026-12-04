@@ -43,7 +43,7 @@ const ANOMALY_ICON: Record<Anomaly['kind'], React.ReactNode> = {
   price_change: <ArrowUpRight size={14} className="text-exp-red" />,
 };
 
-export function ReviewCard({ month, account, latestDate, showAnomalies = true }: { month?: string; account?: string; latestDate?: string | null; showAnomalies?: boolean }) {
+export function ReviewCard({ month, running = false, account, latestDate, showAnomalies = true }: { month?: string; running?: boolean; account?: string; latestDate?: string | null; showAnomalies?: boolean }) {
   const { data: review, isLoading } = useMonthlyReview(month);
   const generate = useGenerateReview();
   const { data: anomalies } = useAnomalies(account);
@@ -52,7 +52,7 @@ export function ReviewCard({ month, account, latestDate, showAnomalies = true }:
 
   return (
     <Card
-      title={<span className="flex items-center gap-2"><Sparkles size={15} className="text-accent" /> Monatsrückblick</span>}
+      title={<span className="flex items-center gap-2"><Sparkles size={15} className="text-accent" /> {running ? 'Zwischenstand' : 'Monatsrückblick'}</span>}
       right={monthLabel(month)}
     >
       <div className="space-y-3">
@@ -85,13 +85,17 @@ export function ReviewCard({ month, account, latestDate, showAnomalies = true }:
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-border p-4 text-center">
-            <p className="text-[13px] text-text-3 mb-3">Lass dir den Monat in drei Sätzen erklären – mit dem, was auffällt, und einem konkreten Tipp.</p>
+            <p className="text-[13px] text-text-3 mb-3">
+              {running
+                ? 'Der Monat läuft noch. Lass dir den bisherigen Stand in drei Sätzen erklären.'
+                : `Lass dir den ${monthLabel(month)} in drei Sätzen erklären – mit dem, was auffällt, und einem konkreten Tipp.`}
+            </p>
             {key && !key.hasKey ? (
               <Link to="/settings" search={{} as any} className="text-[12px] text-accent underline">OpenRouter-Key in den Einstellungen hinterlegen</Link>
             ) : (
               <button onClick={() => month && generate.mutate(month)} disabled={generate.isPending || !month}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-accent text-white text-[13px] font-medium hover:bg-accent/90 disabled:opacity-50">
-                {generate.isPending ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Rückblick erstellen
+                {generate.isPending ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {running ? 'Zwischenstand erstellen' : 'Rückblick erstellen'}
               </button>
             )}
             {generate.error && <div className="text-[12px] text-exp-red mt-2">{(generate.error as Error).message}</div>}

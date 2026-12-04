@@ -113,6 +113,9 @@ router.post('/insights/review', handle(async (req, res) => {
 
   // Alles vorrechnen, damit das Modell nicht selbst rechnen muss
   const r0 = (n: number) => Math.round(n);
+  const running = ov.is_current && ov.progress < 1;
+  // Hochrechnen erst ab der Monatsmitte; nach wenigen Tagen ist sie bedeutungslos (2 Tage × 15 ≠ Monat)
+  const canProject = running && ov.progress >= 0.5;
   const saldo = ov.income - ov.expenses;
   const avgExpenses = ov.categories.reduce((s, c) => s + c.avg, 0);
   const projectedExpenses = ov.categories.reduce((s, c) => s + c.projected, 0);
@@ -122,13 +125,13 @@ router.post('/insights/review', handle(async (req, res) => {
 
   const facts = {
     monat: ov.month,
-    monat_abgeschlossen: !ov.is_current || ov.progress >= 1,
+    monat_abgeschlossen: !running,
     fortschritt_des_monats_prozent: r0(ov.progress * 100),
     einnahmen: r0(ov.income),
     ausgaben: r0(ov.expenses),
     saldo: r0(saldo),
     sparquote_prozent: ov.income > 0 ? r0((saldo / ov.income) * 100) : null,
-    ausgaben_hochrechnung_monatsende: ov.is_current && ov.progress < 1 ? r0(projectedExpenses) : null,
+    ausgaben_hochrechnung_monatsende: canProject ? r0(projectedExpenses) : null,
     ausgaben_schnitt_6_monate: r0(avgExpenses),
     vormonat: { einnahmen: r0(prev.income), ausgaben: r0(prev.expenses), saldo: r0(prev.income - prev.expenses) },
     kategorien: significant.map(c => ({
@@ -137,7 +140,7 @@ router.post('/insights/review', handle(async (req, res) => {
       schnitt_6_monate: r0(c.avg),
       abweichung_prozent: c.avg > 0 ? r0(((c.spent - c.avg) / c.avg) * 100) : null,
       budget: c.budget,
-      hochrechnung: ov.is_current && ov.progress < 1 ? r0(c.projected) : undefined,
+      hochrechnung: canProject ? r0(c.projected) : undefined,
     })),
     fixkosten_pro_monat: r0(fixed.reduce((s, r) => s + r.monthly_cost, 0)),
     fixkosten_top: fixed.slice(0, 6).map(r => ({ empfaenger: r.counterparty, betrag: r.amount, rhythmus: r.rhythm })),
@@ -148,7 +151,7 @@ router.post('/insights/review', handle(async (req, res) => {
 Nutze ausschließlich diese Fakten (Beträge in EUR, bereits gerechnet — rechne nicht selbst nach):
 ${JSON.stringify(facts, null, 1)}
 
-Ist der Monat nicht abgeschlossen, formuliere vorläufig („bisher“, „voraussichtlich“) und beziehe dich auf die Hochrechnung.
+Ist der Monat nicht abgeschlossen, ist das ein Zwischenstand: formuliere vorläufig („bisher“) und beziehe dich, falls vorhanden, auf die Hochrechnung. Ohne Hochrechnung keine Prognose fürs Monatsende und keine Wertung fehlender Einnahmen (Gehalt kommt oft erst später).
 Antworte als JSON:
 {"headline": "ein Satz mit der wichtigsten Erkenntnis, max. 90 Zeichen",
  "summary": "2–3 Sätze Gesamtbild: Saldo bzw. Sparquote, Vergleich zu Vormonat und Schnitt",
@@ -161,7 +164,7 @@ Beträge im Text im Format 1.234 € (ohne Nachkommastellen, außer unter 10 €
     ...Review.parse(raw),
     month: ov.month,
     generated_at: new Date().toISOString(),
-    preliminary: ov.is_current && ov.progress < 1,
+    preliminary: running,
     data_until: ov.latest_date,
   };
   await upsertSetting(reviewKey(ov.month), JSON.stringify(review), userId);

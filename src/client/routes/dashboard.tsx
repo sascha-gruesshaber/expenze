@@ -66,6 +66,13 @@ function DashboardPage() {
     search: { year: month.slice(0, 4), month: String(parseInt(month.slice(5))), ...(filters.account ? { account: filters.account } : {}) } as any,
   });
 
+  // Rückblick über den letzten abgeschlossenen Monat. Ein laufender Monat (z. B. am 4. Dezember) taugt nicht für einen
+  // Rückblick; ihn gibt es nur als „Zwischenstand“, wenn er oben ausgewählt ist.
+  const todayMonth = new Date().toLocaleDateString('sv-SE').slice(0, 7);
+  const overviewRunning = !!overview && overview.progress < 1 && overview.month >= todayMonth;
+  const reviewMonth = focusMonth ?? (overview ? (overviewRunning ? shiftMonth(overview.month, -1) : overview.month) : undefined);
+  const reviewRunning = overviewRunning && reviewMonth === overview?.month;
+
   const periodLabel = filters.year && filters.month ? 'im Monat' : filters.year ? `in ${filters.year}` : filters.dateFrom ? 'im Zeitraum' : 'gesamt';
 
   if (!filters.account && !summaryLoading && Number(summary?.stats?.total_transactions || 0) === 0) {
@@ -99,7 +106,7 @@ function DashboardPage() {
           <AreaChart data={chartData} onMonthClick={openMonth} />
         </Card>
         {/* Auffälligkeiten beziehen sich auf die letzten Wochen, also nur beim neuesten Monat zeigen */}
-        <ReviewCard month={overview?.month} account={filters.account} latestDate={overview?.latest_date} showAnomalies={!focusMonth || !!overview?.is_current} />
+        <ReviewCard month={reviewMonth} running={reviewRunning} account={filters.account} latestDate={overview?.latest_date} showAnomalies={!focusMonth || !!overview?.is_current} />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -118,4 +125,11 @@ function DashboardPage() {
       </div>
     </div>
   );
+}
+
+/** „2026-12“ um n Monate verschieben */
+function shiftMonth(month: string, n: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
 }
