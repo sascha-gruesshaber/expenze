@@ -24,7 +24,7 @@ function txSearch(params: Record<string, string | undefined>, account?: string) 
 
 export function Card({ title, right, children, className = '' }: { title: React.ReactNode; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <div className={`bg-surface rounded-2xl shadow-card p-5 md:p-6 flex flex-col ${className}`}>
+    <div className={`bg-surface rounded-2xl shadow-card p-5 md:p-6 flex flex-col min-w-0 ${className}`}>
       <div className="flex items-center justify-between gap-3 mb-4">
         <span className="font-heading font-semibold text-[15px] text-text">{title}</span>
         {right && <span className="text-[12px] text-text-3">{right}</span>}
