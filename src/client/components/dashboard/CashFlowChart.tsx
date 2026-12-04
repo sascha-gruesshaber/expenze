@@ -9,6 +9,7 @@ import {
   Tooltip,
 } from 'chart.js';
 import { fmt } from '../../lib/format';
+import { ChartBox } from '../ChartBox';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip);
 
@@ -35,7 +36,7 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
   });
 
   return (
-    <div className="h-[180px]">
+    <ChartBox className="h-[180px]">
       <Line
         data={{
           labels: data.map((r) => formatMonth(r.month)),
@@ -122,6 +123,6 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
           },
         }}
       />
-    </div>
+    </ChartBox>
   );
 }

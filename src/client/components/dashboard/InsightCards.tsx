@@ -9,6 +9,7 @@ import {
   type Anomaly, type CategoryMonthStat, type MonthOverview,
 } from '../../api/hooks';
 import { fmtDate, formatEUR } from '../../lib/format';
+import { ChartBox } from '../ChartBox';
 
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 export const monthLabel = (m?: string) => (m ? `${MONTHS[parseInt(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}` : '');
@@ -289,7 +290,7 @@ export function BalanceCard({ account }: { account?: string }) {
 
   return (
     <Card title="Kontostand" right={<span>{formatEUR(last.total, { decimals: 0 })} <span className={diff >= 0 ? 'text-accent' : 'text-exp-red'}>({formatEUR(diff, { sign: true, decimals: 0 })} seit {monthLabel(prev.month)})</span></span>}>
-      <div className="h-[220px]">
+      <ChartBox className="h-[220px]">
         <Line
           data={{
             labels: series.map(s => monthLabel(s.month).replace(/(\w{3})\w* (\d{2})(\d{2})/, '$1 $3')),
@@ -329,7 +330,7 @@ export function BalanceCard({ account }: { account?: string }) {
             },
           }}
         />
-      </div>
+      </ChartBox>
     </Card>
   );
 }
