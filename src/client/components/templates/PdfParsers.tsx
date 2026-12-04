@@ -9,8 +9,8 @@ import {
 import { useToast } from '../layout/Toast';
 
 const STATUS: Record<PdfParserStatus, { label: string; cls: string; hint: string }> = {
-  learning: { label: 'Lernt', cls: 'bg-exp-amber/10 text-exp-amber', hint: 'Sammelt Beweise: Jeder neue Auszug wird von mehreren KI-Modellen gelesen und mit dem Skript verglichen.' },
-  ready: { label: 'Bereit zur Freischaltung', cls: 'bg-exp-blue/10 text-exp-blue', hint: 'Genug Beweise gesammelt. Nach der Freischaltung liest das Skript Auszüge dieser Bank allein – ohne KI.' },
+  learning: { label: 'Lernt', cls: 'bg-exp-amber/10 text-exp-amber', hint: 'Sammelt Beweise: Jeder neue Auszug wird von mehreren KI-Modellen gelesen und mit dem Skript verglichen. Ab einem Beweis kannst du es schon freischalten.' },
+  ready: { label: 'Bereit zur Freischaltung', cls: 'bg-exp-blue/10 text-exp-blue', hint: 'Genug Beweise gesammelt. Beim nächsten Import eines Auszugs dieser Bank fragen wir, ob ab jetzt die Vorlage liest. Nach der Freischaltung liest das Skript Auszüge dieser Bank allein – ohne KI.' },
   active: { label: 'Aktiv · liest ohne KI', cls: 'bg-accent/10 text-accent', hint: 'Auszüge dieser Bank werden nur per Skript gelesen; nichts verlässt den Server. Stichproben prüfen weiter gegen.' },
   attention: { label: 'Prüfung nötig', cls: 'bg-exp-red/10 text-exp-red', hint: 'Das Skript passt bei mindestens einem Auszug nicht mehr (z. B. geändertes Layout). Betroffene Auszüge gehen wieder an die KI.' },
   disabled: { label: 'Aus', cls: 'bg-surface-2 text-text-3', hint: 'Wird nicht verwendet.' },
@@ -25,7 +25,7 @@ function StatusBadge({ status }: { status: PdfParserStatus }) {
   return <span title={s.hint} className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${s.cls}`}>{s.label}</span>;
 }
 
-function ProofDots({ proofs, required }: { proofs: number; required: number }) {
+export function ProofDots({ proofs, required }: { proofs: number; required: number }) {
   return (
     <span className="inline-flex items-center gap-1" title={`${proofs} von ${required} Beweisen`}>
       {Array.from({ length: Math.max(required, Math.min(proofs, 10)) }, (_, i) => (
@@ -43,7 +43,7 @@ export function PdfParserSection() {
   const { toast } = useToast();
   const [openId, setOpenId] = useState<number | null>(null);
   const parsers = data?.parsers ?? [];
-  const required = data?.proofs_required ?? 3;
+  const required = data?.proofs_required ?? 5;
   const disputed = (data?.unassigned ?? []).filter(s => s.status === 'disputed');
 
   const run = (p: PdfParserSummary, a: 'activate' | 'reverify', msg: string) =>
@@ -55,7 +55,7 @@ export function PdfParserSection() {
       <p className="text-[12px] text-text-3 mb-3 max-w-2xl leading-relaxed">
         Für jedes Bank-Layout schreibt die KI ein Skript, das Auszüge ohne KI liest. Jeder hochgeladene Auszug wird zusätzlich von
         mehreren Modellen unabhängig gelesen; stimmen mindestens zwei überein und liefert das Skript exakt dasselbe, zählt das als Beweis.
-        Freischalten kannst du ein Skript, sobald es genug Beweise hat.
+        Ab {required} Beweisen fragen wir beim nächsten Import, ob ab jetzt die Vorlage liest; freischalten kannst du schon ab einem Beweis.
       </p>
 
       {parsers.length === 0 ? (
@@ -90,12 +90,15 @@ export function PdfParserSection() {
               {!p.busy && p.last_error && <div className="mt-3 text-[12px] text-exp-red flex gap-1.5"><AlertTriangle size={13} className="shrink-0 mt-0.5" />{p.last_error}</div>}
 
               <div className="mt-3 flex flex-wrap gap-2">
-                {p.status === 'ready' && (
+                {(p.status === 'ready' || (p.status === 'learning' && p.proofs >= 1)) && (
                   <button
                     onClick={() => run(p, 'activate', `${p.name} freigeschaltet – Auszüge dieser Bank werden jetzt ohne KI gelesen`)}
-                    className="px-3 py-1.5 rounded-lg bg-accent text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                    className={p.status === 'ready'
+                      ? 'px-3 py-1.5 rounded-lg bg-accent text-white text-[12px] font-medium inline-flex items-center gap-1.5'
+                      : 'px-3 py-1.5 rounded-lg border border-accent/40 text-accent text-[12px] font-medium inline-flex items-center gap-1.5 hover:bg-accent/5'}
+                    title={p.status === 'ready' ? undefined : `Erst ${p.proofs} von ${required} Beweisen – du kannst trotzdem schon freischalten`}
                   >
-                    <Unlock size={13} /> Freischalten
+                    <Unlock size={13} /> {p.status === 'ready' ? 'Freischalten' : 'Schon jetzt freischalten'}
                   </button>
                 )}
                 <button
@@ -214,8 +217,8 @@ function PdfParserDialog({ id, onClose }: { id: number; onClose: () => void }) {
               {!p.busy && p.last_error && <div className="text-[12px] text-exp-red">{p.last_error}</div>}
 
               <div className="flex flex-wrap gap-2">
-                {p.status === 'ready' && (
-                  <button onClick={() => act('activate', 'Freigeschaltet')} className="px-3 py-1.5 rounded-lg bg-accent text-white text-[12px] font-medium inline-flex items-center gap-1.5"><Unlock size={13} /> Freischalten</button>
+                {(p.status === 'ready' || (p.status === 'learning' && p.proofs >= 1)) && (
+                  <button onClick={() => act('activate', 'Freigeschaltet')} className="px-3 py-1.5 rounded-lg bg-accent text-white text-[12px] font-medium inline-flex items-center gap-1.5"><Unlock size={13} /> {p.status === 'ready' ? 'Freischalten' : 'Schon jetzt freischalten'}</button>
                 )}
                 {(p.status === 'active' || p.status === 'attention') && (
                   <button onClick={() => act('deactivate', 'Zurück in der Lernphase – Auszüge gehen wieder an die KI')} className="px-3 py-1.5 rounded-lg border border-border text-[12px] text-text-2 hover:bg-surface-2 inline-flex items-center gap-1.5"><Lock size={13} /> Zurück in die Lernphase</button>
@@ -328,7 +331,7 @@ export function PdfAiSettingsSection() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="block">
-            <span className="text-[12px] text-text font-medium">Beweise bis zur Freischaltung</span>
+            <span className="text-[12px] text-text font-medium">Beweise, ab denen wir beim Import nachfragen</span>
             <input type="number" min={1} max={10} defaultValue={data.proofsRequired} onBlur={(e) => Number(e.target.value) !== data.proofsRequired && persist({ proofsRequired: Number(e.target.value) })} className={selectCls + ' mt-1'} />
           </label>
           <label className="block">

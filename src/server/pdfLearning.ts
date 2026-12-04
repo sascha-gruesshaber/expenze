@@ -157,49 +157,72 @@ export async function verifyLayout(userId: string, layout: PdfLayout, models: st
 // ── Import-Einstieg ──────────────────────────────────────────────────
 
 export type PdfImportRead =
-  | { needsConsent: true }
-  | { needsConsent?: false; result: ScriptResult; info: PdfReadInfo };
+  | { needsConsent: true; templateChoice?: undefined }
+  | { needsConsent?: false; templateChoice: { parser_id: number; name: string } }
+  | { needsConsent?: false; templateChoice?: undefined; result: ScriptResult; info: PdfReadInfo };
+
+/** Beweise der aktuellen Skript-Version: bestätigte Auszüge, die das Skript exakt und mit stimmender Saldo-Probe liest. */
+export function countProofs(parser: { version: number }, samples: { status: string; check_json: string | null }[]) {
+  return samples.filter(s => {
+    if (s.status !== 'agreed') return false;
+    const c = parseJson<any>(s.check_json, null);
+    return c && c.version === parser.version && c.equal && c.saldo_ok;
+  }).length;
+}
+
+/** Heutiges Datum (YYYY-MM-DD) in der Zeitzone des Nutzers, für „Heute weiter mit KI“. */
+export function todayLocal(d = new Date()): string {
+  return d.toLocaleDateString('sv-SE', { timeZone: process.env.TZ || 'Europe/Berlin' });
+}
+
+type ParserTry =
+  | { ok: true; result: ScriptResult; saldo: ReturnType<typeof saldoCheck> }
+  | { ok: false; message: string };
+
+/**
+ * Skript auf einen Auszug anwenden. Brauchbar nur, wenn alle Layout-Merkmale vorkommen, Buchungen erkannt werden und
+ * die Saldo-Probe aufgeht (geprüfte Skripte haben sie bei jedem Beweis bestanden; fehlt sie, hat sich vermutlich das
+ * Layout geändert).
+ */
+async function tryParser(p: { script: string; anchors: string | null }, layout: PdfLayout): Promise<ParserTry> {
+  const missing = missingAnchors(parseJson<LayoutAnchor[]>(p.anchors, []), layout);
+  if (missing.length) return { ok: false, message: `Layout geändert? Nicht gefunden: ${missing.map(a => a.description).join(', ')}` };
+  let result: ScriptResult;
+  try {
+    result = await runPdfScript(p.script, layout);
+  } catch (err: any) {
+    return { ok: false, message: err.message };
+  }
+  const s = saldoCheck(result);
+  if (result.transactions.length === 0) return { ok: false, message: 'keine Buchungen erkannt' };
+  if (!s.ok) return { ok: false, message: (!s.checked ? 'Anfangs- oder Endsaldo nicht erkannt (bei den bestätigten Auszügen vorhanden) – Layout geändert?' : s.message) || 'Saldo-Probe fehlgeschlagen' };
+  return { ok: true, result, saldo: s };
+}
 
 /**
  * Auszug für einen Import lesen. Nutzt ein freigeschaltetes Skript, wenn möglich; sonst die Gegenprüfung
  * durch die Modelle (nur mit KI-Zustimmung). Stößt das Lernen im Hintergrund an.
  */
-export async function readPdfForImport(userId: string, buffer: Buffer, filename: string, opts: { aiAllowed: boolean; importId?: number }): Promise<PdfImportRead> {
+export async function readPdfForImport(userId: string, buffer: Buffer, filename: string, opts: { aiAllowed: boolean; importId?: number; skipTemplateQuestion?: boolean }): Promise<PdfImportRead> {
   const layout = await extractPdfLayout(buffer);
   const text = layoutToText(layout);
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
   const settings = await getPdfAiSettings(userId);
 
-  // 1) Freigeschaltete Skripte. Zuerst die, deren Erkennungsbegriffe passen. Benutzt wird ein Skript nur, wenn alle
-  //    Layout-Merkmale vorkommen und die Saldo-Probe aufgeht (freigeschaltete Skripte haben sie bei jedem Beweis
-  //    bestanden; fehlt sie jetzt, hat sich vermutlich das Layout geändert).
+  // 1) Freigeschaltete Skripte. Zuerst die, deren Erkennungsbegriffe passen; fremde nur, wenn sie den Auszug
+  //    einwandfrei lesen (siehe tryParser).
   const active = await prisma.pdfParser.findMany({ where: { userId, status: 'active' }, orderBy: { updated_at: 'desc' } });
   const ranked = active
     .map(p => ({ p, matched: keywordsMatch(parseJson<string[]>(p.keywords, []), text) }))
     .sort((a, b) => Number(b.matched) - Number(a.matched));
   const failures: { id: number; message: string }[] = [];
   for (const { p, matched } of ranked) {
-    const missing = missingAnchors(parseJson<LayoutAnchor[]>(p.anchors, []), layout);
-    if (missing.length) {
-      if (matched) failures.push({ id: p.id, message: `Layout geändert? Nicht gefunden: ${missing.map(a => a.description).join(', ')}` });
+    const t = await tryParser(p, layout);
+    if (!t.ok) {
+      if (matched) failures.push({ id: p.id, message: t.message });
       continue;
     }
-    let result: ScriptResult;
-    try {
-      result = await runPdfScript(p.script, layout);
-    } catch (err: any) {
-      if (matched) failures.push({ id: p.id, message: err.message });
-      continue;
-    }
-    const s = saldoCheck(result);
-    if (result.transactions.length === 0 || !s.ok) {
-      if (matched) {
-        const why = result.transactions.length === 0 ? 'keine Buchungen erkannt'
-          : !s.checked ? 'Anfangs- oder Endsaldo nicht erkannt (bei den bestätigten Auszügen vorhanden) – Layout geändert?' : s.message;
-        failures.push({ id: p.id, message: why || 'Saldo-Probe fehlgeschlagen' });
-      }
-      continue;
-    }
+    const { result, saldo: s } = t;
     const sample = await upsertSample(userId, hash, filename, layout, { parser_id: p.id, import_id: opts.importId });
     const runs = p.runs + 1;
     await prisma.pdfParser.update({ where: { id: p.id }, data: { runs, updated_at: now() } });
@@ -224,9 +247,25 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
     return { result, info: { mode: 'consensus', sample_id: known.id, saldo_ok: saldoCheck(result).ok, models: parseJson<Verification[]>(known.verifications, []).map(v => ({ model: v.model, agreed: !!v.agreed, error: v.error })) } };
   }
 
+  // 2) Geprüfte, aber noch nicht freigeschaltete Vorlage passt: den Nutzer fragen, ob ab jetzt die Vorlage liest
+  //    (außer er hat „heute weiter mit KI“ oder „noch N Importe mit KI“ gewählt).
+  if (!opts.skipTemplateQuestion) {
+    const ready = await prisma.pdfParser.findMany({ where: { userId, status: 'ready' }, orderBy: { updated_at: 'desc' } });
+    for (const p of ready) {
+      if (!keywordsMatch(parseJson<string[]>(p.keywords, []), text)) continue;
+      if (!(await tryParser(p, layout)).ok) continue;
+      if (p.ai_until_day && p.ai_until_day >= todayLocal()) break;
+      if (p.ai_runs_left > 0) {
+        await prisma.pdfParser.update({ where: { id: p.id }, data: { ai_runs_left: { decrement: 1 } } });
+        break;
+      }
+      return { templateChoice: { parser_id: p.id, name: p.name } };
+    }
+  }
+
   if (!opts.aiAllowed) return { needsConsent: true };
 
-  // 2) Gegenprüfung durch mehrere Modelle
+  // 3) Gegenprüfung durch mehrere Modelle
   const v = await verifyLayout(userId, layout, settings.verifyModels);
   const result = v.consensus ?? v.single;
   if (!result) {
@@ -562,6 +601,14 @@ export function startRewrite(parserId: number) {
       return;
     }
     await improveParser(parserId, 'neu geschrieben');
+  });
+}
+
+/** Skript freischalten: ab jetzt liest es Auszüge dieses Layouts ohne KI. */
+export async function activateParser(parserId: number) {
+  await prisma.pdfParser.update({
+    where: { id: parserId },
+    data: { status: 'active', activated_at: now(), last_error: null, ai_until_day: null, ai_runs_left: 0, updated_at: now() },
   });
 }
 

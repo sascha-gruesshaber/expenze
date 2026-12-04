@@ -284,8 +284,11 @@ export interface ImportLogEntry {
 // ── Import-Jobs (serverseitig) ──────────────────────────────────────
 
 export type ImportJobStatus =
-  | 'queued' | 'parsing' | 'conflict' | 'ai_consent' | 'needs_review'
+  | 'queued' | 'parsing' | 'conflict' | 'ai_consent' | 'template_choice' | 'needs_review'
   | 'confirmed' | 'importing' | 'done' | 'error' | 'discarded';
+
+/** Entscheidung, wenn eine geprüfte PDF-Vorlage passt */
+export type PdfTemplateChoice = 'template' | 'ai_once' | 'ai_today' | 'ai_more';
 
 export interface ImportJob {
   id: number;
@@ -302,8 +305,10 @@ export interface ImportJob {
   saldo_warning: string | null;
   ai_generated: boolean;
   error: string | null;
-  consent_reason: 'pdf' | 'csv' | null;
+  consent_reason: string | null;
   matching_templates: { id: string; name: string }[] | null;
+  /** Status template_choice: die passende, geprüfte PDF-Vorlage */
+  template_choice: { parser_id: number; name: string; version: number; proofs: number; proofs_required: number; samples: number } | null;
   file_size: number | null;
   progress: { processed: number; total: number } | null;
 }
@@ -341,6 +346,8 @@ export interface ImportJobDetail extends ImportJob {
 
 export interface ImportJobList {
   jobs: ImportJob[];
+  /** Geprüfte PDF-Vorlagen, die auf Freischaltung warten (ohne offene Rückfrage im Import) */
+  templates_ready: NonNullable<ImportJob['template_choice']>[];
   attention: number;
   active: number;
 }
@@ -400,6 +407,10 @@ export function useImportActions() {
     consent: useMutation({
       mutationFn: (id: number) => apiPost(`/imports/${id}/consent`, {}),
       onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ['aiImportSetting'] }); },
+    }),
+    pdfTemplate: useMutation({
+      mutationFn: ({ id, choice, count }: { id: number; choice: PdfTemplateChoice; count?: number }) => apiPost(`/imports/${id}/pdf-template`, { choice, count }),
+      onSuccess: () => { refresh(); qc.invalidateQueries({ queryKey: ['pdfParsers'] }); },
     }),
     retry: useMutation({ mutationFn: (id: number) => apiPost(`/imports/${id}/retry`, {}), ...opts }),
     remove: useMutation({
@@ -1365,6 +1376,8 @@ export function usePdfParserAction() {
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['pdfParsers'] });
       qc.invalidateQueries({ queryKey: ['pdfParser'] });
+      // Freischalten setzt wartende Importe fort
+      qc.invalidateQueries({ queryKey: ['imports'] });
     },
   });
 }

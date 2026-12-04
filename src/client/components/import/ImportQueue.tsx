@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { CheckCircle2, XCircle, Loader2, AlertTriangle, Eye, FileText, ChevronDown, ChevronRight, Brain, Pencil, Check, Zap, RotateCcw, Trash2 } from 'lucide-react';
+import { CheckCircle2, XCircle, Loader2, AlertTriangle, Eye, FileText, ChevronDown, ChevronRight, Brain, Pencil, Check, Zap, RotateCcw, Trash2, Sparkles } from 'lucide-react';
 import { useImportJob, useImportActions, useImportAutoApprove, useSetImportAutoApprove, type ImportJob } from '../../api/hooks';
 import { BankLogo } from '../BankLogo';
 import { formatEUR } from '../../lib/format';
+import { ProofDots } from '../templates/PdfParsers';
 
 function formatFileSize(bytes: number | null): string {
   if (!bytes) return '';
@@ -15,7 +16,17 @@ function formatFileSize(bytes: number | null): string {
 export function ImportQueue({ jobs }: { jobs: ImportJob[] }) {
   const { data: auto } = useImportAutoApprove();
   const setAuto = useSetImportAutoApprove();
-  const attention = jobs.filter(j => ['needs_review', 'conflict', 'ai_consent'].includes(j.status)).length;
+  // Viele Auszüge, die auf dieselbe Vorlagen-Entscheidung warten, sind eine Frage
+  const templateQuestions = new Set(jobs.filter(j => j.status === 'template_choice').map(j => j.template_choice?.parser_id)).size;
+  const attention = jobs.filter(j => ['needs_review', 'conflict', 'ai_consent'].includes(j.status)).length + templateQuestions;
+  // Die Rückfrage nur beim ersten wartenden Auszug je Vorlage zeigen
+  const askOn = new Set<number>();
+  const seen = new Set<number | undefined>();
+  for (const j of jobs) {
+    if (j.status !== 'template_choice' || seen.has(j.template_choice?.parser_id)) continue;
+    seen.add(j.template_choice?.parser_id);
+    askOn.add(j.id);
+  }
   const running = jobs.filter(j => ['queued', 'parsing', 'confirmed', 'importing'].includes(j.status)).length;
 
   return (
@@ -42,7 +53,7 @@ export function ImportQueue({ jobs }: { jobs: ImportJob[] }) {
         </button>
       </div>
       <div className="divide-y divide-border">
-        {jobs.map((job, i) => <JobCard key={job.id} job={job} index={i} />)}
+        {jobs.map((job, i) => <JobCard key={job.id} job={job} index={i} ask={askOn.has(job.id)} waiting={jobs.filter(j => j.status === 'template_choice' && j.template_choice?.parser_id === job.template_choice?.parser_id).length} />)}
       </div>
     </div>
   );
@@ -54,7 +65,7 @@ const STATUS_TEXT: Partial<Record<ImportJob['status'], string>> = {
   confirmed: 'Wird gleich importiert…',
 };
 
-function JobCard({ job, index }: { job: ImportJob; index: number }) {
+function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; ask: boolean; waiting: number }) {
   const actions = useImportActions();
   const [open, setOpen] = useState(true);
   const isPdf = job.filename.toLowerCase().endsWith('.pdf');
@@ -70,6 +81,7 @@ function JobCard({ job, index }: { job: ImportJob; index: number }) {
           {job.status === 'conflict' && <AlertTriangle size={18} className="text-exp-amber" />}
           {job.status === 'needs_review' && <Eye size={18} className="text-exp-blue" />}
           {job.status === 'ai_consent' && <Brain size={18} className="text-exp-amber" />}
+          {job.status === 'template_choice' && <Sparkles size={18} className="text-accent" />}
         </div>
 
         <button
@@ -89,6 +101,7 @@ function JobCard({ job, index }: { job: ImportJob; index: number }) {
             {job.status === 'error' && <span className="text-exp-red">{job.error}</span>}
             {job.status === 'conflict' && <span className="text-exp-amber">Mehrere Vorlagen passen. Welche ist richtig?</span>}
             {job.status === 'ai_consent' && <span className="text-exp-amber">KI-Analyse erforderlich: Zustimmung benötigt</span>}
+            {job.status === 'template_choice' && <span className="text-accent">{ask ? 'Vorlage erkannt – wie soll es weitergehen?' : 'Wartet auf deine Entscheidung zur Vorlage (oben)'}</span>}
             {job.status === 'needs_review' && (
               <span className="text-exp-blue">
                 {(job.total ?? 0) - (job.duplicates ?? 0)} neue Buchungen
@@ -133,6 +146,8 @@ function JobCard({ job, index }: { job: ImportJob; index: number }) {
           ))}
         </div>
       )}
+
+      {job.status === 'template_choice' && ask && job.template_choice && <TemplateChoiceCard job={job} waiting={waiting} />}
 
       {job.status === 'ai_consent' && (
         <div className="ml-8 mt-2 border border-exp-amber/30 rounded-xl bg-exp-amber/5 p-4">
@@ -323,6 +338,42 @@ function Stat({ label, value, className = 'text-text' }: { label: string; value:
     <div>
       <div className="text-text-3 mb-0.5">{label}</div>
       <div className={`font-medium tabular-nums ${className}`}>{value}</div>
+    </div>
+  );
+}
+
+/** Geprüfte PDF-Vorlage passt: Vorlage benutzen oder weiter per KI lesen. */
+function TemplateChoiceCard({ job, waiting }: { job: ImportJob; waiting: number }) {
+  const actions = useImportActions();
+  const t = job.template_choice!;
+  const pending = actions.pdfTemplate.isPending;
+  const choose = (choice: 'template' | 'ai_once' | 'ai_today' | 'ai_more') => actions.pdfTemplate.mutate({ id: job.id, choice, count: choice === 'ai_more' ? 10 : undefined });
+  const btn = 'text-[12px] font-medium px-3 py-1.5 rounded-lg border border-border-2 text-text-2 hover:bg-surface-2 transition-colors disabled:opacity-50';
+  return (
+    <div className="ml-8 mt-2 border border-accent/30 rounded-xl bg-accent/5 p-4">
+      <div className="flex items-start gap-3 mb-3">
+        <Sparkles size={18} className="text-accent shrink-0 mt-0.5" />
+        <div className="text-[12px] text-text-2 leading-relaxed">
+          <div className="text-[13px] font-medium text-text">Vorlage erkannt: {t.name}</div>
+          <div className="mt-1">
+            Das Skript hat {t.proofs} Auszüge genau so gelesen wie die KI-Modelle (Saldo-Probe stimmt).
+            Mit der Vorlage werden {waiting > 1 ? `die ${waiting} wartenden Auszüge` : 'Auszüge dieser Bank'} ohne KI gelesen: schneller, kostenlos, nichts verlässt den Server.
+          </div>
+          <div className="mt-2"><ProofDots proofs={t.proofs} required={t.proofs_required} /></div>
+          <div className="text-text-3 mt-2">
+            Unsicher? Lass noch ein paar Auszüge von der KI lesen; jeder weitere Auszug prüft und verbessert die Vorlage.
+            Jeder 10. Import mit Vorlage wird ohnehin von der KI gegengeprüft.
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button disabled={pending} onClick={() => choose('template')} className="text-[12px] font-medium px-4 py-1.5 rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-50">
+          Vorlage benutzen
+        </button>
+        <button disabled={pending} onClick={() => choose('ai_more')} className={btn} title="Die nächsten 10 Auszüge per KI lesen, danach wieder fragen">Noch 10 Importe mit KI</button>
+        <button disabled={pending} onClick={() => choose('ai_today')} className={btn} title="Heute nicht mehr fragen, alle Auszüge per KI lesen">Heute weiter mit KI</button>
+        <button disabled={pending} onClick={() => choose('ai_once')} className={btn} title="Nur diesen Auszug per KI lesen, beim nächsten wieder fragen">Nur diesen mit KI</button>
+      </div>
     </div>
   );
 }

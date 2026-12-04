@@ -14,7 +14,7 @@ import { sanitizeAnchors, type LayoutAnchor } from './parsers/pdfAnchors.js';
 /** Voreinstellung: drei günstige ZDR-Modelle, die in Tests alle vier Beispiel-Auszüge exakt gelesen haben (unterschiedliche Modelle, damit Fehler unabhängig sind). */
 export const DEFAULT_VERIFY_MODELS = ['google/gemini-3.1-flash-lite', 'google/gemma-4-31b-it', 'openai/gpt-6-luna'];
 export const DEFAULT_SCRIPT_MODEL = 'openai/gpt-6-luna';
-export const DEFAULT_PROOFS_REQUIRED = 3;
+export const DEFAULT_PROOFS_REQUIRED = 5;
 export const DEFAULT_SPOT_CHECK_EVERY = 5;
 
 export interface PdfAiSettings {
