@@ -32,7 +32,10 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
   }
 
   return (
-    <div className="h-[280px] xl:h-auto xl:flex-1 xl:min-h-[280px] relative">
+    // Das Diagramm liegt absolut im Rahmen: Die Canvas-Größe wirkt so nicht auf das Layout zurück
+    // (sonst kann die Grid-Spalte nicht mehr schmaler werden und die Seite scrollt seitlich).
+    <div className="h-[280px] xl:h-auto xl:flex-1 xl:min-h-[280px] relative min-w-0">
+      <div className="absolute inset-0">
       <Line
         data={{
           labels: data.map((r) => formatMonth(r.month, new Set(data.map(d => d.month.slice(0, 4))).size > 1)),
@@ -145,6 +148,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
           },
         }}
       />
+      </div>
     </div>
   );
 }

@@ -90,7 +90,8 @@ function DashboardPage() {
         <TrendStatCard label="Fixkosten pro Monat" value={recurring?.monthly_total ?? 0} color="blue" icon={<Repeat size={20} />} />
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-4">
+      {/* minmax(0,…): Spalten dürfen schmaler werden als die zuletzt gezeichnete Diagrammbreite */}
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-4">
         <Card
           title={<span className="flex items-center gap-2.5"><BarChart3 size={16} className="text-text-3" /> Einnahmen vs. Ausgaben</span>}
           right={`${chartData.length} Monate · Klick öffnet die Buchungen`}
@@ -109,7 +110,7 @@ function DashboardPage() {
         </Card>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[repeat(auto-fit,minmax(440px,1fr))] gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-[repeat(auto-fit,minmax(min(440px,100%),1fr))] gap-4">
         <Card title="Netto-Cashflow" right="Monatlich + kumuliert">
           <CashFlowChart data={chartData} />
         </Card>
