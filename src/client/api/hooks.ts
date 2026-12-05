@@ -165,6 +165,10 @@ export interface Transaction {
   category_source?: 'rule' | 'ai' | 'user' | 'import' | null;
   category_locked?: boolean | number;
   is_transfer?: boolean | number;
+  /** Eigenes Gegenkonto der Umbuchung (auch Konto ohne Auszüge) */
+  transfer_account_id?: number | null;
+  transfer_account_name?: string | null;
+  transfer_account_type?: string | null;
   import_id?: number | null;
 }
 
@@ -208,7 +212,7 @@ export function useTransactionPage(q: TransactionQuery) {
 export function useUpdateTransaction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: number; category?: string; note?: string | null; is_transfer?: boolean; category_locked?: boolean }) =>
+    mutationFn: ({ id, ...data }: { id: number; category?: string; note?: string | null; is_transfer?: boolean; category_locked?: boolean; transfer_account_id?: number | null }) =>
       apiPatch<Transaction>(`/transactions/${id}`, data),
     onSuccess: () => invalidateTransactionData(qc),
   });
@@ -221,6 +225,8 @@ export interface TxSnapshot {
   category_source: string | null;
   category_locked: boolean;
   is_transfer: boolean;
+  transfer_account_id?: number | null;
+  transfer_locked?: boolean;
 }
 
 export function useBulkUpdateTransactions() {
@@ -378,7 +384,7 @@ export function useImportJob(id: number | null) {
 }
 
 export function invalidateTransactionData(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'categoryOverview', 'insights', 'suggestions']) {
+  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'accountGroups', 'categoryOverview', 'insights', 'suggestions', 'flows', 'flowAnalysis']) {
     qc.invalidateQueries({ queryKey: [key] });
   }
 }
@@ -532,6 +538,25 @@ export interface Account {
   created_at: string | null;
   transaction_count: number;
   group_id: number | null;
+  /** Konto ohne Auszüge: keine eigenen Buchungen, Bewegungen aus den Gegenbuchungen */
+  is_virtual: boolean;
+  match_rules: MatchRules;
+  anchor_balance: number | null;
+  anchor_date: string | null;
+  /** Aktueller Stand: letzter Saldo aus den Auszügen bzw. Stichtagswert plus Flüsse */
+  balance: number | null;
+  balance_date: string | null;
+  /** Buchungen anderer Konten, die dieses Konto als Gegenkonto haben */
+  linked_count: number;
+}
+
+/** Woran Buchungen anderer Konten ein Konto als Gegenseite erkennen */
+export interface MatchRules { ibans: string[]; names: string[] }
+
+export interface AccountInput {
+  name?: string; account_type?: string; bank?: string; is_active?: boolean; iban?: string; account_number?: string;
+  bic?: string; holder?: string; currency?: string; notes?: string;
+  match_rules?: Partial<MatchRules>; anchor_balance?: number | null; anchor_date?: string | null;
 }
 
 export interface AccountGroupMember {
@@ -650,15 +675,17 @@ export function useUpdateCategory() {
 export function useUpdateAccount() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: number; name?: string; account_type?: string; bank?: string; is_active?: boolean; iban?: string; account_number?: string; bic?: string; holder?: string; currency?: string; notes?: string }) =>
-      apiPatch<Account>(`/accounts/${id}`, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['summary'] });
-      qc.invalidateQueries({ queryKey: ['monthly'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-    },
+    mutationFn: ({ id, ...data }: { id: number } & AccountInput) => apiPatch<Account>(`/accounts/${id}`, data),
+    onSuccess: () => invalidateTransactionData(qc),
+  });
+}
+
+/** Konto ohne Auszüge anlegen; `linked` = Zahl der dabei zugeordneten Buchungen. */
+export function useCreateAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: AccountInput & { name: string }) => apiPost<Account & { linked: number }>('/accounts', data),
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -666,13 +693,7 @@ export function useDeleteAccount() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => apiDelete<{ success: boolean }>(`/accounts/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['summary'] });
-      qc.invalidateQueries({ queryKey: ['monthly'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -1290,7 +1311,7 @@ export function useDeleteChatThread() {
 export interface CategoryTrend {
   months: string[];
   rows: { category: string; values: number[]; total: number; avg: number; last: number; delta_pct: number | null }[];
-  totals: { month: string; income: number; expenses: number; savings: number; surplus: number; savings_rate: number | null }[];
+  totals: { month: string; income: number; expenses: number; savings: number; rental: number; surplus: number; savings_rate: number | null }[];
 }
 
 export function useCategoryTrend(account?: string, months = 12, until?: string) {
@@ -1298,6 +1319,62 @@ export function useCategoryTrend(account?: string, months = 12, until?: string) 
   return useQuery<CategoryTrend>({
     queryKey: ['insights', 'trend', qs],
     queryFn: () => apiFetch(`/insights/trend${qs}`),
+  });
+}
+
+// ── Geldflüsse zwischen eigenen Konten ──────────────────────────────
+
+export type Zone = 'checking' | 'savings' | 'investment' | 'rental';
+
+export interface FlowAccount {
+  id: number; name: string; bank: string; zone: Zone; is_virtual: boolean; is_active: boolean;
+  /** Zuflüsse von und Abflüsse zu eigenen Konten im Zeitraum */
+  in: number; out: number; net: number;
+  /** Eigene Buchungen des Kontos mit der Außenwelt (Zinsen, Miete, Raten); nur bei Konten mit Auszügen */
+  ext_in: number; ext_out: number;
+  balance: number | null; balance_date: string | null;
+}
+
+export interface FlowMonth {
+  month: string; income: number; expenses: number;
+  saved_accounts: number; saved_category: number; rental: number; rest: number;
+  saved: number; savings_rate: number | null;
+  by_account: Record<string, number>;
+}
+
+export interface FlowSummary {
+  from: string | null; to: string | null; latest_date: string | null;
+  income: number; expenses: number;
+  /** total = Einnahmen − Ausgaben − Zuschuss Vermietung = accounts + category + rest */
+  saved: { total: number; accounts: number; category: number; rest: number };
+  savings_rate: number | null;
+  rental: { net: number; income: number; expenses: number; categories: { category: string; total: number }[] };
+  income_categories: { category: string; total: number }[];
+  expense_categories: { category: string; total: number }[];
+  accounts: FlowAccount[];
+  months: FlowMonth[];
+}
+
+export function useFlowSummary(filters: { year?: string; month?: string; dateFrom?: string; dateTo?: string }) {
+  const params = new URLSearchParams();
+  for (const k of ['year', 'month', 'dateFrom', 'dateTo'] as const) if (filters[k]) params.set(k, filters[k]!);
+  const qs = params.toString();
+  return useQuery<FlowSummary>({
+    queryKey: ['flows', 'summary', qs],
+    queryFn: () => apiFetch(`/flows${qs ? `?${qs}` : ''}`),
+  });
+}
+
+export interface AccountCandidate {
+  key: string; name: string; iban: string | null; count: number; out: number; in: number;
+  first_date: string | null; last_date: string | null; categories: string[];
+}
+
+/** Gegenkonten aus den Buchungen, die eigene Konten sein könnten. */
+export function useAccountCandidates() {
+  return useQuery<{ items: AccountCandidate[] }>({
+    queryKey: ['flows', 'candidates'],
+    queryFn: () => apiFetch('/flows/candidates'),
   });
 }
 

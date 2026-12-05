@@ -3,7 +3,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { parseFile, detectTemplates } from './parser.js';
 import { invalidateTemplateCache } from './parsers/registry.js';
 import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
-import { detectTransfers } from './insights.js';
+import { detectTransfers, promoteImportedVirtualAccounts } from './flows.js';
 import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfLearning.js';
 
 // ── Import-Jobs ──────────────────────────────────────────────────────
@@ -441,6 +441,7 @@ async function importJob(jobId: number) {
       preview_json: null,
     });
 
+    await promoteImportedVirtualAccounts(userId);
     await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));
   } catch (err: any) {
     console.error(`[Import ${jobId}] Import fehlgeschlagen:`, err);

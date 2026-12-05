@@ -126,6 +126,13 @@ model BankAccount {
   currency       String        @default("EUR")
   notes          String?
   created_at     String?
+  // true = Konto ohne Auszüge: keine eigenen Buchungen, seine Bewegungen ergeben sich aus den Gegenbuchungen
+  is_virtual     Boolean       @default(false)
+  // Woran Buchungen anderer Konten dieses Konto als Gegenseite erkennen: JSON {"ibans": [], "names": []}
+  match_rules    String?
+  // Bekannter Kontostand am Ende eines Stichtags; mit den Flüssen ergibt sich daraus der Stand an jedem Tag
+  anchor_balance Float?
+  anchor_date    String?
   userId         String?
   user           User?         @relation(fields: [userId], references: [id])
   group_id       Int?
@@ -170,6 +177,10 @@ model Transaction {
   category_locked     Boolean      @default(false)
   // true = Transfer zwischen eigenen Konten (automatisch erkannt oder manuell)
   is_transfer         Boolean      @default(false)
+  // Eigenes Gegenkonto der Umbuchung (auch ein Konto ohne Auszüge); null = unbekannt
+  transfer_account_id Int?
+  // true = Umbuchung/Gegenkonto vom Nutzer festgelegt; die automatische Erkennung ändert sie nicht mehr
+  transfer_locked     Boolean      @default(false)
   note                String?
 
   @@unique([hash, account_id], map: "sqlite_autoindex_transactions_1")
@@ -178,6 +189,7 @@ model Transaction {
   @@index([category])
   @@index([import_id])
   @@index([counterparty])
+  @@index([transfer_account_id])
   @@map("transactions")
 }
 

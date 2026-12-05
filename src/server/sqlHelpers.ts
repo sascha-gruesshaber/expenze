@@ -1,4 +1,5 @@
 import { prisma } from './prisma.js';
+import { NON_EVERYDAY_TYPES } from './flows.js';
 
 // Convert BigInt values from Prisma $queryRaw to plain numbers
 export function serialize<T>(data: T): T {
@@ -69,8 +70,9 @@ export function accountFilterSql(params: any[], query: Record<string, string | u
     params.push(parseInt(account_id));
   } else {
     sql += ' AND a.is_active = 1';
+    // Standard: nur Alltagskonten; Rücklage, Anlage und Vermietung sind eigene Zonen (siehe flows.ts)
     if (include_savings !== 'true') {
-      sql += " AND a.account_type != 'savings'";
+      sql += ` AND a.account_type NOT IN (${NON_EVERYDAY_TYPES.map(t => `'${t}'`).join(', ')})`;
     }
   }
   return sql;

@@ -29,6 +29,7 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
 
   const title =
     location.pathname === '/analytics' ? 'Finanzanalyse' :
+    location.pathname === '/flows' ? 'Geldflüsse' :
     location.pathname === '/chat' ? 'KI-Assistent' :
     location.pathname === '/transactions' ? 'Transaktionen' :
     location.pathname === '/import' ? 'Import' :
@@ -59,15 +60,18 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
 
   const { data: groups = [] } = useAccountGroups();
 
-  const activeAccounts = accounts.filter(a => a.is_active !== false);
+  // Konten ohne Auszüge haben keine eigenen Buchungen und lassen sich nicht filtern
+  const activeAccounts = accounts.filter(a => a.is_active !== false && !a.is_virtual);
   const activeGroups = groups.filter(g => g.is_active);
   const ungroupedActive = activeAccounts.filter(a => !a.group_id);
-  const checkingAccounts = ungroupedActive.filter(a => a.account_type !== 'savings' && a.account_type !== 'investment');
+  const checkingAccounts = ungroupedActive.filter(a => !['savings', 'investment', 'rental'].includes(a.account_type));
   const savingsAccounts = ungroupedActive.filter(a => a.account_type === 'savings');
   const investmentAccounts = ungroupedActive.filter(a => a.account_type === 'investment');
+  const rentalAccounts = ungroupedActive.filter(a => a.account_type === 'rental');
   const checkingGroups = activeGroups.filter(g => g.account_type === 'checking');
   const savingsGroups = activeGroups.filter(g => g.account_type === 'savings');
   const investmentGroups = activeGroups.filter(g => g.account_type === 'investment');
+  const rentalGroups = activeGroups.filter(g => g.account_type === 'rental');
 
   // Build display label for period
   const periodLabel = useMemo(() => {
@@ -124,7 +128,8 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
           label={periodLabel}
           hasFilter={!!hasFilter}
         />
-        {activeAccounts.length > 0 && (
+        {/* Geldflüsse gelten immer über alle Konten */}
+        {activeAccounts.length > 0 && location.pathname !== '/flows' && (
           <AccountPicker
             filters={filters}
             setFilters={setFilters}
@@ -134,6 +139,8 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
             checkingGroups={checkingGroups}
             savingsGroups={savingsGroups}
             investmentGroups={investmentGroups}
+            rentalAccounts={rentalAccounts}
+            rentalGroups={rentalGroups}
             label={accountLabel}
             selectedBank={selectedBank}
           />
@@ -412,11 +419,13 @@ interface AccountPickerProps {
   checkingGroups: { id: number; name: string; accounts: { id: number }[]; transaction_count: number }[];
   savingsGroups: { id: number; name: string; accounts: { id: number }[]; transaction_count: number }[];
   investmentGroups: { id: number; name: string; accounts: { id: number }[]; transaction_count: number }[];
+  rentalAccounts: { id: number; name: string; bank: string; account_type: string }[];
+  rentalGroups: { id: number; name: string; accounts: { id: number }[]; transaction_count: number }[];
   label: string;
   selectedBank: string | null;
 }
 
-function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts, investmentAccounts, checkingGroups, savingsGroups, investmentGroups, label, selectedBank }: AccountPickerProps) {
+function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts, investmentAccounts, checkingGroups, savingsGroups, investmentGroups, rentalAccounts, rentalGroups, label, selectedBank }: AccountPickerProps) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -432,6 +441,7 @@ function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts,
   const hasChecking = checkingAccounts.length > 0 || checkingGroups.length > 0;
   const hasSavings = savingsAccounts.length > 0 || savingsGroups.length > 0;
   const hasInvestment = investmentAccounts.length > 0 || investmentGroups.length > 0;
+  const hasRental = rentalAccounts.length > 0 || rentalGroups.length > 0;
 
   return (
     <div className="relative" ref={ref}>
@@ -476,7 +486,7 @@ function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts,
               active={filters.account === 'all'}
               onClick={() => select('all')}
               label="Alle Konten"
-              sub="Inkl. Sparkonten & Depots"
+              sub="Inkl. Sparkonten, Depots & Mietkonten"
             />
           </div>
 
@@ -560,6 +570,37 @@ function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts,
                   />
                 ))}
                 {investmentAccounts.map(a => (
+                  <AccountOption
+                    key={a.id}
+                    active={filters.account === String(a.id)}
+                    onClick={() => select(String(a.id))}
+                    label={a.name}
+                    sub={a.bank}
+                    bank={a.bank}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          {hasRental && (
+            <>
+              <div className="h-px bg-border mx-2" />
+              <div className="px-3 pt-2.5 pb-1">
+                <span className="text-[10px] font-semibold text-text-3 uppercase tracking-wider">Mietkonten</span>
+              </div>
+              <div className="px-2 pb-2">
+                {rentalGroups.map(g => (
+                  <AccountOption
+                    key={`group-${g.id}`}
+                    active={filters.account === `group:${g.id}`}
+                    onClick={() => select(`group:${g.id}`)}
+                    label={g.name}
+                    sub={`Gruppe · ${g.accounts.length} Konten`}
+                    isGroup
+                  />
+                ))}
+                {rentalAccounts.map(a => (
                   <AccountOption
                     key={a.id}
                     active={filters.account === String(a.id)}

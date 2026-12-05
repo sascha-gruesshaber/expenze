@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { X, ArrowLeftRight, Filter, Lock, Unlock } from 'lucide-react';
-import { useUpdateTransaction, type Transaction } from '../../api/hooks';
+import { X, ArrowLeftRight, Filter, Lock, Unlock, Plus } from 'lucide-react';
+import { useUpdateTransaction, useAccounts, type Transaction } from '../../api/hooks';
+import { NewAccountDialog } from '../accounts/NewAccountDialog';
+import { TYPE_LABELS, ZONE_LABELS, zoneOf } from '../../lib/zones';
 import { fmt, fmtDate } from '../../lib/format';
 import { CategoryTag } from './CategoryTag';
 import { SourceIcon } from './TransactionTable';
@@ -22,6 +24,11 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const update = useUpdateTransaction();
   const { toast } = useToast();
   const [note, setNote] = useState('');
+  const { data: accounts = [] } = useAccounts();
+  const [newAccount, setNewAccount] = useState(false);
+  // Solange der Dialog „Konto anlegen“ offen ist, gehören Esc und Tab ihm
+  const dialogOpen = useRef(false);
+  dialogOpen.current = newAccount;
 
   const panelRef = useRef<HTMLDivElement>(null);
   const noteRef = useRef({ id: 0, saved: '', value: '' });
@@ -54,6 +61,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
     const previous = document.activeElement as HTMLElement | null;
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (dialogOpen.current) return;
       if (e.key === 'Escape') closeRef.current();
       if (e.key === 'Tab' && panelRef.current) {
         const focusables = panelRef.current.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])');
@@ -71,6 +79,21 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   if (!tx) return null;
   const isTransfer = !!Number(tx.is_transfer);
   const locked = !!Number(tx.category_locked);
+  const outgoing = tx.direction !== 'credit';
+  const counter = accounts.find(a => a.id === tx.transfer_account_id);
+  const ownZone = zoneOf(accounts.find(a => a.id === tx.account_id)?.account_type);
+  /** Was die Umbuchung bedeutet, aus den Zonen beider Konten */
+  const meaning = (() => {
+    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Mit Gegenkonto erscheint sie unter „Geldflüsse“.';
+    const other = zoneOf(counter.account_type);
+    if (ownZone === other) return `Beide Konten gehören zu „${ZONE_LABELS[other]}“: neutral.`;
+    const [from, to] = outgoing ? [ownZone, other] : [other, ownZone];
+    if (to === 'rental') return 'Zuschuss zur Vermietung: weder Ausgabe noch Sparen.';
+    if (from === 'rental') return 'Geld aus der Vermietung zurück: mindert den Zuschuss.';
+    if (from === 'checking') return to === 'investment' ? 'Zählt als Sparen (Anlage).' : 'Zählt als Sparen (Rücklage).';
+    if (to === 'checking') return 'Entnahme aus dem Ersparten: mindert das Gesparte im Zeitraum.';
+    return 'Umschichtung zwischen Rücklage und Anlage: das Gesparte bleibt gleich.';
+  })();
 
   const rows: [string, React.ReactNode][] = [
     ['Buchungstag', fmtDate(tx.bu_date)],
@@ -88,6 +111,12 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Buchungsdetails">
+      {newAccount && (
+        <NewAccountDialog
+          preset={{ name: tx.counterparty || '', iban: tx.counterparty_iban, matchName: tx.counterparty_iban ? '' : tx.counterparty }}
+          onClose={() => setNewAccount(false)}
+        />
+      )}
       <div className="absolute inset-0 bg-black/30" onClick={close} />
       <div ref={panelRef} tabIndex={-1} className="relative w-full max-w-md h-full bg-surface shadow-card-hover overflow-y-auto animate-fade-slide-up outline-hidden">
         <div className="px-6 py-5 border-b border-border flex items-start justify-between gap-3">
@@ -148,7 +177,29 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
                 className="accent-accent"
               />
             </label>
-            <div className="text-[11px] text-text-3">Umbuchungen zählen in Auswertungen weder als Einnahme noch als Ausgabe.</div>
+            <div className="mt-1">
+              <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1.5">{outgoing ? 'Geht an eigenes Konto' : 'Kommt von eigenem Konto'}</div>
+              <select
+                value={tx.transfer_account_id ?? ''}
+                onChange={(e) => e.target.value
+                  ? save({ id: tx.id, transfer_account_id: Number(e.target.value) }, 'Gegenkonto gesetzt')
+                  : save({ id: tx.id, transfer_account_id: null }, 'Gegenkonto entfernt')}
+                className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent cursor-pointer"
+              >
+                <option value="">{isTransfer ? 'Gegenkonto unbekannt' : 'Kein eigenes Konto'}</option>
+                {accounts.filter(a => a.id !== tx.account_id).map(a => (
+                  <option key={a.id} value={a.id}>{a.name} ({TYPE_LABELS[a.account_type] || a.account_type})</option>
+                ))}
+              </select>
+              {!counter && (
+                <button onClick={() => setNewAccount(true)} className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-accent hover:underline">
+                  <Plus size={12} /> „{tx.counterparty || 'Empfänger'}“ als eigenes Konto anlegen
+                </button>
+              )}
+            </div>
+            <div className="text-[11px] text-text-3 mt-2">
+              {isTransfer ? meaning : 'Umbuchungen zählen in Auswertungen weder als Einnahme noch als Ausgabe.'}
+            </div>
           </section>
 
           <section>

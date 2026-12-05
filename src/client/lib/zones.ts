@@ -1,0 +1,49 @@
+import type { Zone } from '../api/hooks';
+
+/** Kontotyp → Bezeichnung des Kontos */
+export const TYPE_LABELS: Record<string, string> = {
+  checking: 'Girokonto',
+  savings: 'Sparkonto',
+  investment: 'Depot',
+  rental: 'Mietkonto',
+};
+
+/** Zone, zu der ein Kontotyp gehört (siehe src/server/flows.ts) */
+export const ZONE_LABELS: Record<Zone, string> = {
+  checking: 'Alltag',
+  savings: 'Rücklage',
+  investment: 'Anlage',
+  rental: 'Vermietung',
+};
+
+export const TYPE_OPTIONS = [
+  { value: 'checking', label: 'Girokonto (Alltag)' },
+  { value: 'savings', label: 'Sparkonto, Tagesgeld (Rücklage)' },
+  { value: 'investment', label: 'Depot, Sparplan (Anlage)' },
+  { value: 'rental', label: 'Mietkonto (Vermietung)' },
+];
+
+/** Was eine Überweisung vom Alltag auf ein Konto dieser Zone bedeutet */
+export const ZONE_MEANING: Record<Zone, string> = {
+  checking: 'Umbuchungen zwischen Alltagskonten sind neutral.',
+  savings: 'Was hierhin fließt, ist gespart. Was zurückkommt, mindert das Gesparte.',
+  investment: 'Was hierhin fließt, ist angelegt. Was zurückkommt, mindert das Gesparte.',
+  rental: 'Was hierhin fließt, ist ein Zuschuss zur Vermietung: weder Konsum noch Sparen.',
+};
+
+export const zoneOf = (type: string | null | undefined): Zone =>
+  (type === 'savings' || type === 'investment' || type === 'rental' ? type : 'checking');
+
+export const ZONE_COLORS: Record<Zone, string> = {
+  checking: '#A8A29E',
+  savings: '#4A7AE5',
+  investment: '#7C5CDB',
+  rental: '#D4930D',
+};
+
+/** Betrag aus deutscher oder englischer Schreibweise („10.000,50“, „10000.5“); NaN bei Unsinn. */
+export function parseAmount(input: string): number {
+  const s = input.replace(/[€\s]/g, '').replace(/−/g, '-');
+  if (!s) return NaN;
+  return Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s);
+}

@@ -1,5 +1,5 @@
 import { Link, useLocation } from '@tanstack/react-router';
-import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, LogOut, MessageCircle, Settings, PanelLeftClose, PanelLeft, X, Sparkles } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, LogOut, MessageCircle, Settings, PanelLeftClose, PanelLeft, X, Sparkles, PiggyBank } from 'lucide-react';
 import { useSummary, useImportJobs, useSuggestions } from '../../api/hooks';
 import { fmtDate } from '../../lib/format';
 import { useSession, authClient } from '../../lib/auth';
@@ -13,6 +13,7 @@ const navSections = [
     items: [
       { to: '/dashboard' as const, icon: LayoutDashboard, label: 'Dashboard' },
       { to: '/analytics' as const, icon: BarChart2, label: 'Analyse' },
+      { to: '/flows' as const, icon: PiggyBank, label: 'Geldflüsse' },
       { to: '/chat' as const, icon: MessageCircle, label: 'KI-Assistent' },
     ],
   },

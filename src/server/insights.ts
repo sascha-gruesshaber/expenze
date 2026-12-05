@@ -1,80 +1,7 @@
 import { prisma } from './prisma.js';
+import { NON_EVERYDAY_TYPES, virtualBalancesByMonth, zoneFlowsByMonth } from './flows.js';
 
 const DAY = 24 * 60 * 60 * 1000;
-
-// ── Umbuchungen zwischen eigenen Konten ─────────────────────────────
-
-/**
- * Markiert Buchungen zwischen eigenen (Nicht-Spar-)Konten als Umbuchung:
- *  1. Gegenpartei-IBAN ist ein eigenes Konto, oder
- *  2. Lastschrift auf Konto A und Gutschrift gleicher Höhe auf Konto B innerhalb von ±3 Tagen.
- * Sparkonten bleiben außen vor: Überweisungen dorthin zählen bewusst als Sparen.
- * Gesperrte (vom Nutzer gesetzte) Kategorien werden nicht verändert.
- */
-export async function detectTransfers(userId: string): Promise<number> {
-  const accounts = await prisma.bankAccount.findMany({
-    where: { userId },
-    select: { id: true, iban: true, account_type: true },
-  });
-  const nonSavings = accounts.filter(a => a.account_type !== 'savings');
-  if (nonSavings.length < 2) return 0;
-
-  const ownIbans = new Map<string, number>();
-  for (const a of nonSavings) if (a.iban) ownIbans.set(a.iban.replace(/\s/g, '').toUpperCase(), a.id);
-  const accountIds = nonSavings.map(a => a.id);
-
-  const candidates = await prisma.transaction.findMany({
-    where: { account_id: { in: accountIds }, is_transfer: false },
-    select: { id: true, account_id: true, amount: true, direction: true, bu_date: true, counterparty_iban: true, category_locked: true },
-  });
-
-  const toMark = new Set<number>();
-
-  // 1. IBAN-Treffer
-  for (const tx of candidates) {
-    const cp = tx.counterparty_iban?.replace(/\s/g, '').toUpperCase();
-    if (cp && ownIbans.has(cp) && ownIbans.get(cp) !== tx.account_id) toMark.add(tx.id);
-  }
-
-  // 2. Paare gleicher Höhe
-  const credits = new Map<number, typeof candidates>();
-  for (const tx of candidates) {
-    if (tx.direction !== 'credit' || !tx.bu_date) continue;
-    const cents = Math.round((tx.amount || 0) * 100);
-    const list = credits.get(cents) || [];
-    list.push(tx);
-    credits.set(cents, list);
-  }
-  const usedCredits = new Set<number>();
-  for (const debit of candidates) {
-    if (debit.direction !== 'debit' || !debit.bu_date) continue;
-    const cents = Math.round((debit.amount || 0) * 100);
-    if (cents < 100) continue; // Kleinstbeträge sind zu mehrdeutig
-    const t = Date.parse(debit.bu_date);
-    // nächstgelegene passende Gutschrift auf einem anderen eigenen Konto
-    const match = (credits.get(cents) || [])
-      .filter(c => !usedCredits.has(c.id) && c.account_id !== debit.account_id && Math.abs(Date.parse(c.bu_date!) - t) <= 3 * DAY)
-      .sort((a, b) => Math.abs(Date.parse(a.bu_date!) - t) - Math.abs(Date.parse(b.bu_date!) - t))[0];
-    if (match) {
-      usedCredits.add(match.id);
-      toMark.add(debit.id);
-      toMark.add(match.id);
-    }
-  }
-
-  if (toMark.size === 0) return 0;
-  const ids = [...toMark];
-  const transferCat = await prisma.category.findFirst({ where: { userId, category_type: 'transfer' }, orderBy: { id: 'asc' } });
-
-  await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { is_transfer: true } });
-  if (transferCat) {
-    await prisma.transaction.updateMany({
-      where: { id: { in: ids }, category_locked: false },
-      data: { category: transferCat.name, category_source: 'rule' },
-    });
-  }
-  return ids.length;
-}
 
 // ── Gemeinsame Helfer ───────────────────────────────────────────────
 
@@ -105,10 +32,11 @@ export interface Scope { accountIds?: number[]; includeSavings?: boolean }
 
 function accountWhere(userId: string, scope?: Scope) {
   if (scope?.accountIds?.length) return { userId, id: { in: scope.accountIds } };
-  return { userId, is_active: true, ...(scope?.includeSavings ? {} : { account_type: { not: 'savings' } }) };
+  // Standard: nur Alltagskonten; Rücklage, Anlage und Vermietung sind eigene Zonen (siehe flows.ts)
+  return { userId, is_active: true, ...(scope?.includeSavings ? {} : { account_type: { notIn: NON_EVERYDAY_TYPES } }) };
 }
 
-/** Buchungen für Auswertungen: aktive Girokonten (bzw. Filter), keine Umbuchungen, keine Transfer-Kategorien. */
+/** Buchungen für Auswertungen: aktive Alltagskonten (bzw. Filter), keine Umbuchungen, keine Transfer-Kategorien. */
 async function analysisTransactions(userId: string, sinceIso?: string, scope?: Scope): Promise<Tx[]> {
   const transferCats = (await prisma.category.findMany({ where: { userId, category_type: 'transfer' }, select: { name: true } })).map(c => c.name);
   return prisma.transaction.findMany({
@@ -478,6 +406,15 @@ export async function balanceHistory(userId: string, scope?: Scope) {
     mm.set(endRow.account_id!, endRow.balance_after!); // Tage kommen sortiert, der spätere gewinnt
     months.set(mk, mm);
   }
+  // Konten ohne Auszüge: Stand aus Stichtagswert und Flüssen
+  for (const v of await virtualBalancesByMonth(userId, scope?.accountIds)) {
+    names.set(v.id, v.name);
+    for (const [mk, balance] of v.months) {
+      const mm = months.get(mk) || new Map<number, number>();
+      mm.set(v.id, balance);
+      months.set(mk, mm);
+    }
+  }
   const last = new Map<number, number>();
   const series = [...months.keys()].sort().map(month => {
     for (const [id, b] of months.get(month)!) last.set(id, b);
@@ -492,7 +429,8 @@ export async function balanceHistory(userId: string, scope?: Scope) {
 
 /**
  * Netto-Ausgaben je Kategorie und Monat (Erstattungen abgezogen) sowie Einnahmen,
- * Ausgaben, Sparen und Sparquote je Monat. Endet beim Monat der neuesten Buchung.
+ * Ausgaben, Sparen (Sparkategorien plus Netto-Zuflüsse auf Spar- und Anlagekonten), Zuschuss zur
+ * Vermietung und Sparquote je Monat. Endet beim Monat der neuesten Buchung.
  */
 export async function categoryTrend(userId: string, monthCount = 12, scope?: Scope, until?: string) {
   const latest = until || (await latestDataDate(userId, scope))?.slice(0, 7);
@@ -537,18 +475,24 @@ export async function categoryTrend(userId: string, monthCount = 12, scope?: Sco
     return { category, values, total: round2(values.reduce((a, b) => a + b, 0)), avg, last, delta_pct: avg > 0 ? Math.round(((last - avg) / avg) * 100) : null };
   }).filter(r => r.total > 0).sort((a, b) => b.total - a.total);
 
+  // Flüsse auf eigene Spar-, Anlage- und Mietkonten gelten kontenübergreifend: nur ohne Kontofilter
+  const zoneFlows = scope?.accountIds?.length ? new Map<string, { saved: number; rental: number }>() : await zoneFlowsByMonth(userId);
+
   const totals = months.map((month, i) => {
     const expenses = rows.reduce((s, r) => s + r.values[i], 0);
-    const saved = Math.max(0, savings[i]);
-    const surplus = income[i] - expenses - saved;
+    const flow = zoneFlows.get(month) || { saved: 0, rental: 0 };
+    // Netto: Entnahmen vom Sparkonto mindern das Gesparte (auch unter null)
+    const saved = savings[i] + flow.saved;
+    const surplus = income[i] - expenses - saved - flow.rental;
     return {
       month,
       income: round2(income[i]),
       expenses: round2(expenses),
       savings: round2(saved),
+      rental: round2(flow.rental),
       surplus: round2(surplus),
-      // Sparquote: was nicht konsumiert wurde (explizit gespart + Überschuss), bezogen auf die Einnahmen
-      savings_rate: income[i] > 0 ? Math.round(((income[i] - expenses) / income[i]) * 100) : null,
+      // Sparquote: was weder konsumiert noch in die Vermietung gesteckt wurde, bezogen auf die Einnahmen
+      savings_rate: income[i] > 0 ? Math.round(((income[i] - expenses - flow.rental) / income[i]) * 100) : null,
     };
   });
   return { months, rows, totals };

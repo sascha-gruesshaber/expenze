@@ -6,6 +6,7 @@ import { useCategoryTrend } from '../../api/hooks';
 import { formatEUR } from '../../lib/format';
 import { ChartBox } from '../ChartBox';
 import { useFilters } from '../../lib/filterContext';
+import { keepGlobalSearch } from '../../lib/urlState';
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend, LineElement, PointElement, LineController, BarController);
 
@@ -140,7 +141,8 @@ export function SavingsChart() {
             labels: totals.map(t => label(t.month)),
             datasets: [
               { type: 'bar' as const, label: 'Konsum', data: totals.map(t => t.expenses), backgroundColor: 'rgba(220,89,68,0.7)', stack: 'out', borderRadius: 4 },
-              { type: 'bar' as const, label: 'Gespart (Sparkategorien)', data: totals.map(t => t.savings), backgroundColor: 'rgba(74,122,229,0.7)', stack: 'out', borderRadius: 4 },
+              { type: 'bar' as const, label: 'Auf Spar- und Anlagekonten (netto)', data: totals.map(t => t.savings), backgroundColor: 'rgba(74,122,229,0.7)', stack: 'out', borderRadius: 4 },
+              ...(totals.some(t => t.rental) ? [{ type: 'bar' as const, label: 'Zuschuss Vermietung', data: totals.map(t => t.rental), backgroundColor: 'rgba(212,147,13,0.7)', stack: 'out', borderRadius: 4 }] : []),
               { type: 'bar' as const, label: 'Übrig', data: totals.map(t => Math.max(0, t.surplus)), backgroundColor: 'rgba(13,147,115,0.35)', stack: 'out', borderRadius: 4 },
               { type: 'line' as const, label: 'Sparquote', data: totals.map(t => t.savings_rate), borderColor: '#0D9373', backgroundColor: '#0D9373', yAxisID: 'rate', tension: 0.3, pointRadius: 2 } as any,
             ],
@@ -169,7 +171,10 @@ export function SavingsChart() {
           }}
         />
       </ChartBox>
-      <div className="mt-2 text-[12px] text-text-3">Sparquote = Anteil der Einnahmen, der nicht für Konsum ausgegeben wurde. Umbuchungen zwischen eigenen Konten zählen nicht.</div>
+      <div className="mt-2 text-[12px] text-text-3">
+        Sparquote = Anteil der Einnahmen, der weder ausgegeben noch in die Vermietung gesteckt wurde. Entnahmen vom Sparkonto mindern das Gesparte.{' '}
+        <Link to="/flows" search={keepGlobalSearch as any} className="text-accent hover:underline">Geldflüsse ansehen</Link>
+      </div>
     </div>
   );
 }

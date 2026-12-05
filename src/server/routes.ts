@@ -14,6 +14,8 @@ import { suggestionRouter } from './categorySuggestions.js';
 import { insightRouter } from './insightRoutes.js';
 import { chatThreadRouter } from './chatThreads.js';
 import { pdfRouter } from './pdfRoutes.js';
+import { flowRouter } from './flowRoutes.js';
+import { ZONES, accountStates, detectTransfers, parseMatchRules, serializeMatchRules, unlinkAccount } from './flows.js';
 import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
 
 const router = Router();
@@ -27,6 +29,7 @@ router.use(suggestionRouter);
 router.use(insightRouter);
 router.use(chatThreadRouter);
 router.use(pdfRouter);
+router.use(flowRouter);
 
 function getUserId(req: Request): string {
   return (req as any).userId;
@@ -204,7 +207,7 @@ router.get('/categories', async (req: Request, res: Response) => {
   }
 });
 
-// List all bank accounts with transaction counts (user-scoped)
+// List all bank accounts with transaction counts, current balance and linked transfers (user-scoped)
 router.get('/accounts', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
@@ -213,11 +216,62 @@ router.get('/accounts', async (req: Request, res: Response) => {
       include: { _count: { select: { transactions: true } } },
       orderBy: { created_at: 'desc' },
     });
+    const states = await accountStates(userId);
     res.json(accounts.map(a => ({
       ...a,
+      match_rules: parseMatchRules(a.match_rules),
       transaction_count: a._count.transactions,
+      ...states.get(a.id),
       _count: undefined,
     })));
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Stichtagswert aus dem Body: beide Felder zusammen oder beide leer. */
+function anchorFromBody(body: any): { anchor_balance: number | null; anchor_date: string | null } | { error: string } | undefined {
+  if (body.anchor_balance === undefined && body.anchor_date === undefined) return undefined;
+  const empty = (v: unknown) => v === null || v === undefined || v === '';
+  if (empty(body.anchor_balance) && empty(body.anchor_date)) return { anchor_balance: null, anchor_date: null };
+  const balance = Number(body.anchor_balance);
+  if (empty(body.anchor_balance) || !Number.isFinite(balance)) return { error: 'Kontostand zum Stichtag fehlt' };
+  if (!ISO_DATE.test(String(body.anchor_date || ''))) return { error: 'Stichtag bitte als Datum angeben' };
+  return { anchor_balance: balance, anchor_date: String(body.anchor_date) };
+}
+
+// Konto ohne Auszüge anlegen: Bewegungen ergeben sich aus den Gegenbuchungen der anderen Konten
+router.post('/accounts', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const { name, bank, account_type, iban, match_rules } = req.body || {};
+    if (!String(name || '').trim()) return res.status(400).json({ error: 'Name erforderlich' });
+    if (account_type !== undefined && !ZONES.includes(account_type)) return res.status(400).json({ error: 'Unbekannter Kontotyp' });
+    const anchor = anchorFromBody(req.body || {});
+    if (anchor && 'error' in anchor) return res.status(400).json({ error: anchor.error });
+    const cleanIban = String(iban || '').replace(/\s/g, '').toUpperCase() || null;
+    if (cleanIban) {
+      const taken = (await prisma.bankAccount.findMany({ where: { userId, iban: { not: null } }, select: { name: true, iban: true } }))
+        .find(a => a.iban!.replace(/\s/g, '').toUpperCase() === cleanIban);
+      if (taken) return res.status(409).json({ error: `Diese IBAN gehört schon zum Konto „${taken.name}“` });
+    }
+    const account = await prisma.bankAccount.create({
+      data: {
+        name: String(name).trim(),
+        bank: String(bank || '').trim() || 'Ohne Bank',
+        account_type: account_type || 'savings',
+        iban: cleanIban,
+        is_virtual: true,
+        match_rules: serializeMatchRules(match_rules),
+        ...(anchor || {}),
+        created_at: new Date().toISOString(),
+        userId,
+      },
+    });
+    const linked = await detectTransfers(userId);
+    res.json({ ...account, match_rules: parseMatchRules(account.match_rules), linked });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -231,7 +285,7 @@ router.patch('/accounts/:id', async (req: Request, res: Response) => {
     const existing = await prisma.bankAccount.findFirst({ where: { id, userId } });
     if (!existing) return res.status(404).json({ error: 'Konto nicht gefunden' });
 
-    const { name, account_type, bank, is_active, iban, account_number, bic, holder, currency, notes } = req.body;
+    const { name, account_type, bank, is_active, iban, account_number, bic, holder, currency, notes, match_rules } = req.body;
     const data: any = {};
     if (name !== undefined) data.name = name;
     if (account_type !== undefined) data.account_type = account_type;
@@ -243,9 +297,18 @@ router.patch('/accounts/:id', async (req: Request, res: Response) => {
     if (holder !== undefined) data.holder = holder || null;
     if (currency !== undefined) data.currency = currency;
     if (notes !== undefined) data.notes = notes || null;
+    if (match_rules !== undefined) data.match_rules = serializeMatchRules(match_rules);
+    const anchor = anchorFromBody(req.body || {});
+    if (anchor && 'error' in anchor) return res.status(400).json({ error: anchor.error });
+    Object.assign(data, anchor || {});
 
     const account = await prisma.bankAccount.update({ where: { id }, data });
-    res.json(account);
+    // Geänderte IBAN oder Erkennungsregeln: automatische Verknüpfungen neu bestimmen
+    if (account.iban !== existing.iban || account.match_rules !== existing.match_rules) {
+      await unlinkAccount(id);
+      await detectTransfers(userId);
+    }
+    res.json({ ...account, match_rules: parseMatchRules(account.match_rules) });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -259,8 +322,11 @@ router.delete('/accounts/:id', async (req: Request, res: Response) => {
     const existing = await prisma.bankAccount.findFirst({ where: { id, userId } });
     if (!existing) return res.status(404).json({ error: 'Konto nicht gefunden' });
 
+    // Buchungen anderer Konten, die hierher zeigten, sind danach keine Umbuchungen mehr
+    await unlinkAccount(id, true);
     await prisma.transaction.deleteMany({ where: { account_id: id } });
     await prisma.bankAccount.delete({ where: { id } });
+    await detectTransfers(userId);
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
