@@ -12,8 +12,7 @@ const transporter = smtpConfigured
   ? nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port: parseInt(process.env.SMTP_PORT || '587'),
-      // Optional: TLS-Servername (SNI), wenn das Zertifikat des Mailservers nicht
-      // auf SMTP_HOST lautet (z. B. Plesk: Host plesk.onl1.eu, Zertifikat gruesshaber.eu)
+      // Für Mailserver, deren Zertifikat auf einen anderen Namen als SMTP_HOST ausgestellt ist
       ...(process.env.SMTP_TLS_SERVERNAME
         ? { tls: { servername: process.env.SMTP_TLS_SERVERNAME } }
         : {}),

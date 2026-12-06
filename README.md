@@ -103,6 +103,7 @@ All settings are environment variables, read from `.env` (see [.env.template](.e
 | `BETTER_AUTH_TRUSTED_ORIGINS` | no | Further allowed origins, comma-separated |
 | `DATABASE_URL` | no | SQLite file, default `file:./data/banking.db` (Docker: `file:/app/data/banking.db`) |
 | `PORT` | no | Port in production, default `3000` |
+| `TZ` | no | Time zone for "today", default `Europe/Berlin` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | no | Mail server for login links; without it links are printed to the log |
 | `SMTP_TLS_SERVERNAME` | no | TLS server name (SNI) if the mail server certificate does not match `SMTP_HOST` |
 | `AUTH_DISABLE_SIGNUP` | no | `true`: login links only for existing users, no new sign-ups |

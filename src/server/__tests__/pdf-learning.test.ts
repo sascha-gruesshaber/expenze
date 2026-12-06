@@ -428,7 +428,7 @@ describe('Rückfrage beim Import, wenn eine geprüfte Vorlage passt', () => {
 });
 
 describe('Seitenwechsel im Buchungstext', () => {
-  const kopf = 'Raiffeisenbank Unteres Zusamtal eG 86647 Buttenwiesen BLZ 720 691 79 VR-NetKonto und EUR-Konto Kontonummer';
+  const kopf = 'Beispielbank Musterstadt eG 12345 Musterstadt BLZ 000 000 00 Girokonto und EUR-Konto Kontonummer';
 
   it('entfernt Übertrag, Seitenkopf und Übertrag der nächsten Seite', async () => {
     const { stripPageBreak, validateResult } = await import('../parsers/pdfScript.js');
