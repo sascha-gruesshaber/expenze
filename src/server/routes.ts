@@ -270,7 +270,7 @@ router.post('/accounts', async (req: Request, res: Response) => {
         userId,
       },
     });
-    const linked = await detectTransfers(userId);
+    const linked = await detectTransfers(userId, account.id);
     res.json({ ...account, match_rules: parseMatchRules(account.match_rules), linked });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -306,7 +306,7 @@ router.patch('/accounts/:id', async (req: Request, res: Response) => {
     // Geänderte IBAN oder Erkennungsregeln: automatische Verknüpfungen neu bestimmen
     if (account.iban !== existing.iban || account.match_rules !== existing.match_rules) {
       await unlinkAccount(id);
-      await detectTransfers(userId);
+      await detectTransfers(userId, id);
     }
     res.json({ ...account, match_rules: parseMatchRules(account.match_rules) });
   } catch (err: any) {
@@ -322,7 +322,7 @@ router.delete('/accounts/:id', async (req: Request, res: Response) => {
     const existing = await prisma.bankAccount.findFirst({ where: { id, userId } });
     if (!existing) return res.status(404).json({ error: 'Konto nicht gefunden' });
 
-    // Buchungen anderer Konten, die hierher zeigten, sind danach keine Umbuchungen mehr
+    // Buchungen anderer Konten, die hierher zeigten, bleiben Umbuchungen, aber ohne Gegenkonto
     await unlinkAccount(id, true);
     await prisma.transaction.deleteMany({ where: { account_id: id } });
     await prisma.bankAccount.delete({ where: { id } });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { ChevronDown, EyeOff } from 'lucide-react';
-import { useIgnoreCandidate, type AccountCandidate } from '../../api/hooks';
+import { useAssignCandidate, useIgnoreCandidate, useReleaseCandidate, type Account, type AccountCandidate } from '../../api/hooks';
 import { fmtDate, formatEUR } from '../../lib/format';
 import { useToast } from '../layout/Toast';
 import type { NewAccountPreset } from './NewAccountDialog';
@@ -8,12 +9,14 @@ import type { NewAccountPreset } from './NewAccountDialog';
 const SHOWN = 8;
 
 /**
- * Vorschläge für eigene Konten: Empfänger, an die Spar- oder Umbuchungen gehen. Jede Zeile lässt sich
- * aufklappen (letzte Buchungen) und ausblenden, wenn es kein eigenes Konto ist.
+ * Vorschläge für eigene Konten: Empfänger, an die Umbuchungen ohne Gegenkonto gehen. Je Vorschlag:
+ * als neues Konto anlegen, einem vorhandenen Konto zuordnen, „Keine Umbuchung“ (die Buchungen zählen
+ * wieder normal) oder ausblenden. Aufgeklappt stehen die letzten Buchungen und der Weg zu allen.
  */
-export function CandidateList({ items, ignored, onCreate }: {
+export function CandidateList({ items, ignored, accounts, onCreate }: {
   items: AccountCandidate[];
   ignored: { key: string; name: string }[];
+  accounts: Account[];
   onCreate: (preset: NewAccountPreset) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
@@ -23,17 +26,29 @@ export function CandidateList({ items, ignored, onCreate }: {
 
   if (items.length === 0 && ignored.length === 0) return null;
 
+  const release = useReleaseCandidate();
+  const assign = useAssignCandidate();
+  const busy = ignore.isPending || release.isPending || assign.isPending;
+  const onError = (e: unknown) => toast((e as Error).message, 'error');
+  const n = (count: number) => `${count} ${count === 1 ? 'Buchung' : 'Buchungen'}`;
+
   const hide = (c: AccountCandidate) =>
-    ignore.mutate({ key: c.key, name: c.name, ignored: true }, { onSuccess: () => toast(`„${c.name}“ ausgeblendet`) });
+    ignore.mutate({ key: c.key, name: c.name, ignored: true }, { onSuccess: () => toast(`„${c.name}“ ausgeblendet`), onError });
+  const noTransfer = (c: AccountCandidate) =>
+    release.mutate(c.key, { onSuccess: (r) => toast(`${n(r.released)} zählen wieder als normale Buchung`), onError });
+  const assignTo = (c: AccountCandidate, accountId: number) => {
+    const account = accounts.find(a => a.id === accountId);
+    assign.mutate({ key: c.key, account_id: accountId }, { onSuccess: (r) => toast(`${n(r.linked)} „${account?.name ?? 'Konto'}“ zugeordnet`), onError });
+  };
 
   return (
     <div className="bg-surface rounded-2xl shadow-card border border-border p-5">
       <div className="font-heading font-semibold text-[15px] text-text">Sind das eigene Konten?</div>
       <div className="text-[12px] text-text-3 mt-0.5 mb-3">
         Diese Buchungen sind als Umbuchung markiert, haben aber noch kein Gegenkonto und zählen deshalb nirgends mit.
-        Als eigenes Konto angelegt, zählen sie als Geldfluss dorthin: Du siehst, wie viel hinein- und wieder
-        herausgeflossen ist. Ist es keine Umbuchung, öffne die Buchungen und entferne das Häkchen. Ein Klick auf die
-        Zeile zeigt die letzten Buchungen.
+        Als eigenes Konto angelegt oder einem Konto zugeordnet, zählen sie als Geldfluss dorthin. Mit „Keine
+        Umbuchung“ zählen sie wieder als normale Einnahme oder Ausgabe. Ein Klick auf die Zeile zeigt die letzten
+        Buchungen und weitere Möglichkeiten.
       </div>
 
       {items.length === 0 ? (
@@ -70,13 +85,12 @@ export function CandidateList({ items, ignored, onCreate }: {
                   </button>
                   <div className="flex items-center justify-end gap-2 shrink-0">
                     <button
-                      onClick={() => hide(c)}
-                      disabled={ignore.isPending}
-                      title="Kein eigenes Konto: Vorschlag ausblenden"
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium text-text-3 hover:text-text hover:bg-surface-2 disabled:opacity-40 transition-colors"
+                      onClick={() => noTransfer(c)}
+                      disabled={busy}
+                      title="Die Buchungen zählen wieder als normale Einnahme oder Ausgabe"
+                      className="px-3 py-1.5 rounded-lg text-[12px] font-medium text-text-3 hover:text-text hover:bg-surface-2 disabled:opacity-40 transition-colors"
                     >
-                      <EyeOff size={14} />
-                      Ausblenden
+                      Keine Umbuchung
                     </button>
                     <button
                       onClick={() => onCreate({ name: c.name, iban: c.iban, matchName: c.iban ? '' : c.name })}
@@ -106,11 +120,36 @@ export function CandidateList({ items, ignored, onCreate }: {
                         </div>
                       ))}
                     </div>
-                    {c.count > c.recent.length && (
-                      <div className="px-3 py-2 text-[11px] text-text-3 border-t border-border">
-                        Die letzten {c.recent.length} von {c.count} Buchungen
-                      </div>
-                    )}
+                    <div className="px-3 py-2 border-t border-border flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px]">
+                      <Link
+                        to="/transactions"
+                        search={{ transfer: 'open', search: c.iban || c.name, account: 'all' } as any}
+                        className="text-accent hover:underline"
+                      >
+                        {c.count > c.recent.length ? `Alle ${c.count} Buchungen ansehen` : 'In der Buchungsliste ansehen'}
+                      </Link>
+                      {accounts.length > 0 && (
+                        <select
+                          value=""
+                          disabled={busy}
+                          onChange={(e) => e.target.value && assignTo(c, Number(e.target.value))}
+                          aria-label="Vorhandenem Konto zuordnen"
+                          className="max-w-full rounded-lg border border-border bg-surface px-2 py-1 text-[12px] text-text-2 disabled:opacity-40"
+                        >
+                          <option value="">Vorhandenem Konto zuordnen …</option>
+                          {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
+                      )}
+                      <button
+                        onClick={() => hide(c)}
+                        disabled={busy}
+                        title="Vorschlag ausblenden: Die Buchungen bleiben Umbuchungen ohne Gegenkonto und zählen nirgends mit"
+                        className="flex items-center gap-1.5 text-text-3 hover:text-text disabled:opacity-40 transition-colors sm:ml-auto"
+                      >
+                        <EyeOff size={14} />
+                        Ausblenden
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -120,7 +159,7 @@ export function CandidateList({ items, ignored, onCreate }: {
       )}
       {items.length > SHOWN && (
         <div className="pt-2 text-[11px] text-text-3">
-          {items.length - SHOWN} weitere {items.length - SHOWN === 1 ? 'Vorschlag rückt' : 'Vorschläge rücken'} nach, sobald du oben welche anlegst oder ausblendest.
+          {items.length - SHOWN === 1 ? '1 weiterer Vorschlag rückt' : `${items.length - SHOWN} weitere Vorschläge rücken`} nach, sobald du oben welche anlegst oder ausblendest.
         </div>
       )}
 

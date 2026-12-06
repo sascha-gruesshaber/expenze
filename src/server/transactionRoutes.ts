@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from './prisma.js';
 import { serialize, ensureCategoryExists, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
-import { releaseRecategorizedTransfers } from './flows.js';
+import { detectTransfers, releaseRecategorizedTransfers, releaseTwins } from './flows.js';
 
 const router = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -17,7 +17,7 @@ const SORTS: Record<string, string> = {
  * Gemeinsamer Filter für Liste, Summen und Export.
  * Query-Parameter: year, month, dateFrom, dateTo, account_id, group_id, include_savings,
  * direction, category, search (Empfänger, Beschreibung, Zweck, IBAN), min, max (Beträge),
- * source (rule|ai|user|none), transfer (only|exclude), import_id, locked (0|1), not_category
+ * source (rule|ai|user|none), transfer (only|exclude|open = ohne Gegenkonto), import_id, locked (0|1), not_category
  */
 export async function buildTransactionFilter(q: Record<string, string | undefined>, userId: string) {
   const params: any[] = [];
@@ -49,6 +49,7 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
   else if (q.source) { where += ' AND t.category_source = ?'; params.push(q.source); }
   if (q.transfer === 'only') where += ' AND t.is_transfer = 1';
   if (q.transfer === 'exclude') where += ' AND t.is_transfer = 0';
+  if (q.transfer === 'open') where += ' AND t.is_transfer = 1 AND t.transfer_account_id IS NULL';
   if (q.import_id) { where += ' AND t.import_id = ?'; params.push(parseInt(q.import_id)); }
   if (q.locked === '0' || q.locked === '1') { where += ' AND t.category_locked = ?'; params.push(parseInt(q.locked)); }
   if (q.not_category) { where += " AND COALESCE(t.category, '') != ?"; params.push(q.not_category); }
@@ -157,6 +158,11 @@ router.patch('/transactions/:id', async (req: Request, res: Response) => {
       Object.assign(data, { is_transfer: false, transfer_locked: true });
     }
     const updated = await prisma.transaction.update({ where: { id }, data });
+    // Verknüpfung aufgehoben oder umgehängt: Die automatisch verknüpfte Gegenbuchung gehört dazu
+    const unlinked = tx.transfer_account_id != null && updated.transfer_account_id !== tx.transfer_account_id;
+    if (unlinked) await releaseTwins([tx], !updated.is_transfer);
+    // Gegenkonto von Hand gesetzt: das Gegenstück auf dem anderen Konto gleich mitverknüpfen
+    if (updated.transfer_account_id != null && updated.transfer_account_id !== tx.transfer_account_id) await detectTransfers(userId);
     res.json(updated);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -196,9 +202,19 @@ router.post('/transactions/bulk', async (req: Request, res: Response) => {
     }
     if (Object.keys(data).length === 0) { res.status(400).json({ error: 'Keine Änderung angegeben' }); return; }
     const result = await prisma.transaction.updateMany({ where: { id: { in: ownIds } }, data });
+    // „Keine Umbuchung“ für verknüpfte Buchungen: die automatisch verknüpften Gegenbuchungen fallen mit weg
+    let twins: Awaited<ReturnType<typeof releaseTwins>> = [];
+    if (is_transfer === false) {
+      const linked = await prisma.transaction.findMany({
+        where: { id: { in: own.filter(t => t.transfer_account_id != null).map(t => t.id) } },
+        select: { id: true, account_id: true, amount: true, direction: true, bu_date: true },
+      });
+      const target = new Map(own.map(t => [t.id, t.transfer_account_id]));
+      twins = await releaseTwins(linked.map(t => ({ ...t, transfer_account_id: target.get(t.id) ?? null })), true);
+    }
     // Eine Kategorie von Hand hebt die Markierung auf, solange kein Gegenkonto dranhängt
     if (category && typeof is_transfer !== 'boolean') await releaseRecategorizedTransfers(userId, ownIds);
-    res.json({ success: true, updated: result.count, previous: own });
+    res.json({ success: true, updated: result.count, previous: [...own, ...twins] });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -212,12 +228,16 @@ router.post('/transactions/restore', async (req: Request, res: Response) => {
     if (!Array.isArray(items) || items.length === 0) { res.status(400).json({ error: 'Nichts wiederherzustellen' }); return; }
     const own = new Set((await prisma.transaction.findMany({ where: { id: { in: items.map(i => Number(i.id)) }, account: { userId } }, select: { id: true } })).map(t => t.id));
     const valid = items.filter(i => own.has(Number(i.id)));
+    // Gegenkonto nur übernehmen, wenn es (noch) ein eigenes Konto ist; sonst bleibt die Umbuchung offen
+    const accounts = new Set((await prisma.bankAccount.findMany({ where: { userId }, select: { id: true } })).map(a => a.id));
+    const counter = (i: { is_transfer: boolean; transfer_account_id?: number | null }) =>
+      i.is_transfer && typeof i.transfer_account_id === 'number' && accounts.has(i.transfer_account_id) ? i.transfer_account_id : null;
     await prisma.$transaction(valid.map(i => prisma.transaction.update({
       where: { id: Number(i.id) },
       data: {
         category: i.category, category_source: i.category_source, category_locked: !!i.category_locked, is_transfer: !!i.is_transfer,
         // ältere Snapshots kennen Gegenkonto und Festlegung noch nicht: dann unverändert lassen
-        ...(i.transfer_account_id !== undefined ? { transfer_account_id: i.transfer_account_id } : {}),
+        ...(i.transfer_account_id !== undefined ? { transfer_account_id: counter(i) } : {}),
         ...(i.transfer_locked !== undefined ? { transfer_locked: !!i.transfer_locked } : {}),
       },
     })));

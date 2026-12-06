@@ -70,10 +70,12 @@ export function serializeMatchRules(input: unknown): string | null {
  *  3. Abgang auf Konto A und Zugang gleicher Höhe auf Konto B innerhalb von ±3 Tagen,
  *  4. Gegenstück gleicher Höhe (±5 Tage) zu einer Buchung, die schon diesem Konto zugeordnet ist.
  * Die Kategorie bleibt unberührt: Umbuchungen zählen in keiner Auswertung nach Kategorie.
- * Vom Nutzer festgelegte Buchungen (transfer_locked) bleiben unverändert.
+ * Vom Nutzer festgelegte Buchungen (transfer_locked) bleiben unverändert. Ausnahme `forAccount`: Wurde
+ * dieses Konto gerade angelegt oder seine Erkennung geändert, bekommen auch von Hand markierte Umbuchungen
+ * ohne Gegenkonto das Konto, wenn IBAN oder Name passen. Sonst blieben sie für immer offen.
  * Liefert die Zahl der neu verknüpften Buchungen.
  */
-export async function detectTransfers(userId: string): Promise<number> {
+export async function detectTransfers(userId: string, forAccount?: number): Promise<number> {
   const accounts = await prisma.bankAccount.findMany({
     where: { userId },
     select: { id: true, iban: true, is_virtual: true, match_rules: true, account_type: true },
@@ -104,6 +106,18 @@ export async function detectTransfers(userId: string): Promise<number> {
     let target = cp ? byIban.get(cp) : undefined;
     if (target === undefined && tx.counterparty) target = byName.get(normName(tx.counterparty));
     if (target !== undefined && target !== tx.account_id) link.set(tx.id, target);
+  }
+  if (forAccount !== undefined) {
+    const lockedOpen = await prisma.transaction.findMany({
+      where: { account_id: { in: real.map(a => a.id) }, is_transfer: true, transfer_account_id: null, transfer_locked: true },
+      select: { id: true, account_id: true, counterparty: true, counterparty_iban: true },
+    });
+    for (const tx of lockedOpen) {
+      const cp = tx.counterparty_iban ? normIban(tx.counterparty_iban) : '';
+      let target = cp ? byIban.get(cp) : undefined;
+      if (target === undefined && tx.counterparty) target = byName.get(normName(tx.counterparty));
+      if (target === forAccount && target !== tx.account_id) link.set(tx.id, target);
+    }
   }
 
   // 3. Paare gleicher Höhe zwischen Konten mit Auszügen
@@ -241,14 +255,62 @@ export async function migrateTransferCategories(userId: string) {
 }
 
 /**
- * Löst die Verknüpfungen zu einem Konto. Ohne includeLocked bleiben vom Nutzer gesetzte bestehen
- * (für geänderte Erkennungsregeln), mit includeLocked alle (Konto wird gelöscht).
+ * Löst die Verknüpfungen zu einem Konto.
+ *  - Geänderte Erkennung (deleting = false): Die automatischen Verknüpfungen in beide Richtungen fallen
+ *    weg und werden gleich neu bestimmt; vom Nutzer gesetzte bleiben.
+ *  - Konto wird gelöscht (deleting = true): Alle Buchungen, die dorthin zeigten, bleiben Umbuchungen,
+ *    aber ohne Gegenkonto. So zählen sie nicht plötzlich als Ausgabe und erscheinen als Vorschlag.
  */
-export async function unlinkAccount(accountId: number, includeLocked = false) {
+export async function unlinkAccount(accountId: number, deleting = false) {
+  if (deleting) {
+    await prisma.transaction.updateMany({
+      where: { transfer_account_id: accountId },
+      data: { transfer_account_id: null, transfer_locked: false },
+    });
+    return;
+  }
   await prisma.transaction.updateMany({
-    where: { transfer_account_id: accountId, ...(includeLocked ? {} : { transfer_locked: false }) },
-    data: { transfer_account_id: null, is_transfer: false, ...(includeLocked ? { transfer_locked: false } : {}) },
+    where: {
+      transfer_locked: false,
+      OR: [{ transfer_account_id: accountId }, { account_id: accountId, transfer_account_id: { not: null } }],
+    },
+    data: { transfer_account_id: null, is_transfer: false },
   });
+}
+
+const TWIN_WINDOW = 5 * DAY;
+
+/**
+ * Hebt der Nutzer eine verknüpfte Umbuchung auf, gehört die automatisch verknüpfte Gegenbuchung auf dem
+ * anderen Konto dazu: Sonst zählte der Betrag als Ausgabe und zugleich als Umbuchung. `lock` hält die
+ * Gegenbuchung dauerhaft heraus („keine Umbuchung“). Liefert den vorherigen Zustand für „Rückgängig“.
+ */
+export async function releaseTwins(
+  rows: { id: number; account_id: number | null; transfer_account_id: number | null; amount: number | null; direction: string | null; bu_date: string | null }[],
+  lock: boolean,
+) {
+  const previous: { id: number; category: string | null; category_source: string | null; category_locked: boolean; is_transfer: boolean; transfer_account_id: number | null; transfer_locked: boolean }[] = [];
+  const taken = new Set(rows.map(r => r.id));
+  for (const r of rows) {
+    if (r.transfer_account_id == null || r.account_id == null || !r.bu_date) continue;
+    const t = Date.parse(r.bu_date);
+    const twins = await prisma.transaction.findMany({
+      where: {
+        account_id: r.transfer_account_id, transfer_account_id: r.account_id, is_transfer: true, transfer_locked: false,
+        direction: r.direction === 'debit' ? 'credit' : 'debit', bu_date: { not: null }, id: { notIn: [...taken] },
+      },
+      select: { id: true, amount: true, bu_date: true, category: true, category_source: true, category_locked: true, is_transfer: true, transfer_account_id: true, transfer_locked: true },
+    });
+    const twin = twins
+      .filter(x => cents(x.amount) === cents(r.amount) && Math.abs(Date.parse(x.bu_date!) - t) <= TWIN_WINDOW)
+      .sort((a, b) => Math.abs(Date.parse(a.bu_date!) - t) - Math.abs(Date.parse(b.bu_date!) - t))[0];
+    if (!twin) continue;
+    taken.add(twin.id);
+    const { amount: _a, bu_date: _d, ...snapshot } = twin;
+    previous.push(snapshot);
+    await prisma.transaction.update({ where: { id: twin.id }, data: { is_transfer: false, transfer_account_id: null, transfer_locked: lock } });
+  }
+  return previous;
 }
 
 /** Ein Konto ohne Auszüge, in das importiert wurde, ist ab dann ein normales Konto. */
@@ -696,4 +758,43 @@ export async function accountCandidates(userId: string) {
   const ignored = await ignoredCandidates(userId);
   const hidden = new Set(ignored.map(c => c.key));
   return { items: all.filter(c => !hidden.has(c.key)).slice(0, 30), ignored };
+}
+
+/** Die offenen Umbuchungen hinter einem Vorschlag (gleiche Gruppierung wie accountCandidates). */
+async function candidateTransactions(userId: string, key: string) {
+  const txs = await prisma.transaction.findMany({
+    where: { account: { userId, is_virtual: false }, is_transfer: true, transfer_account_id: null },
+    select: { id: true, account_id: true, counterparty: true, counterparty_iban: true },
+  });
+  return txs.filter(t => {
+    const iban = t.counterparty_iban ? normIban(t.counterparty_iban) : null;
+    const name = (t.counterparty || '').trim();
+    return key === (iban ? `iban:${iban}` : name ? `name:${normName(name)}` : null);
+  });
+}
+
+/** „Keine Umbuchung“: Die Buchungen des Vorschlags werden wieder normale Buchungen und bleiben es. */
+export async function releaseCandidate(userId: string, key: string): Promise<number> {
+  const ids = (await candidateTransactions(userId, key)).map(t => t.id);
+  if (!ids.length) return 0;
+  const r = await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { is_transfer: false, transfer_locked: true } });
+  return r.count;
+}
+
+/**
+ * „Gehört zu Konto X“: Die Buchungen des Vorschlags bekommen ein vorhandenes Konto als Gegenkonto, und
+ * IBAN bzw. Name wandern in dessen Erkennung, damit künftige Buchungen gleich dort landen.
+ * Liefert die Zahl der zugeordneten Buchungen oder null, wenn das Konto nicht dem Nutzer gehört.
+ */
+export async function assignCandidate(userId: string, key: string, accountId: number): Promise<number | null> {
+  const account = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
+  if (!account) return null;
+  const rules = parseMatchRules(account.match_rules);
+  const value = key.slice(key.indexOf(':') + 1);
+  if (key.startsWith('iban:')) rules.ibans.push(value); else rules.names.push(value);
+  await prisma.bankAccount.update({ where: { id: accountId }, data: { match_rules: serializeMatchRules(rules) } });
+  const ids = (await candidateTransactions(userId, key)).filter(t => t.account_id !== accountId).map(t => t.id);
+  if (ids.length) await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { transfer_account_id: accountId } });
+  await detectTransfers(userId, accountId);
+  return ids.length;
 }

@@ -26,7 +26,7 @@ const LABELS: Record<string, (v: string) => string> = {
   min: (v) => `ab ${v} €`,
   max: (v) => `bis ${v} €`,
   source: (v) => ({ user: 'von dir gesetzt', ai: 'von der KI', rule: 'durch Regel', none: 'unbestimmt' }[v] || v),
-  transfer: (v) => (v === 'only' ? 'nur Umbuchungen' : 'ohne Umbuchungen'),
+  transfer: (v) => ({ only: 'nur Umbuchungen', open: 'Umbuchungen ohne Gegenkonto' }[v] || 'ohne Umbuchungen'),
   import_id: () => 'aus einem Import',
 };
 
@@ -148,7 +148,7 @@ function TransactionsPage() {
             <span className="text-accent tabular-nums">Einnahmen {formatEUR(head.income)}</span>
             <span className="text-exp-red tabular-nums">Ausgaben {formatEUR(head.expenses)}</span>
             <span className={`tabular-nums font-medium ${net >= 0 ? 'text-accent' : 'text-exp-red'}`}>Saldo {formatEUR(net, { sign: true })}</span>
-            {!!head.transfers && f.transfer !== 'only' && (
+            {!!head.transfers && f.transfer !== 'only' && f.transfer !== 'open' && (
               <span className="text-text-3 text-[12px]" title="Umbuchungen zwischen eigenen Konten zählen nicht als Einnahmen oder Ausgaben">
                 davon {head.transfers} Umbuchung{head.transfers === 1 ? '' : 'en'} (nicht in den Summen)
               </span>

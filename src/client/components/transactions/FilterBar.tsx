@@ -126,6 +126,7 @@ export function FilterBar({ value, onChange, categories, exportHref }: FilterBar
             <option value="">Mit Umbuchungen</option>
             <option value="exclude">Ohne Umbuchungen</option>
             <option value="only">Nur Umbuchungen</option>
+            <option value="open">Umbuchungen ohne Gegenkonto</option>
           </select>
         </div>
       )}

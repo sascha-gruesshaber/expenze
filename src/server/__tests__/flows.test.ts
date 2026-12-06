@@ -124,8 +124,26 @@ describe('Konto ohne Auszüge', () => {
     await api().patch(`/api/accounts/${acc.id}`).send({ iban: TAGESGELD });
     expect(await prisma.transaction.count({ where: { transfer_account_id: acc.id } })).toBe(4);
 
+    // Gelöschtes Konto: Die Buchungen bleiben Umbuchungen ohne Gegenkonto und werden nicht zu Ausgaben
     await api().delete(`/api/accounts/${acc.id}`);
-    expect(await prisma.transaction.count({ where: { OR: [{ is_transfer: true }, { transfer_account_id: { not: null } }] } })).toBe(0);
+    expect(await prisma.transaction.count({ where: { transfer_account_id: { not: null } } })).toBe(0);
+    expect(await prisma.transaction.count({ where: { is_transfer: true } })).toBe(4);
+    expect((await api().get('/api/flows/candidates')).body.items).toHaveLength(1);
+  });
+
+  it('verknüpft von Hand markierte Umbuchungen, sobald das passende Konto angelegt wird', async () => {
+    const giro = await seedGiro();
+    const rows = await prisma.transaction.findMany({ where: { account_id: giro.id, category: 'Sparen' } });
+    await api().post('/api/transactions/bulk').send({ ids: rows.map(r => r.id), is_transfer: true });
+    expect(await prisma.transaction.count({ where: { is_transfer: true, transfer_locked: true, transfer_account_id: null } })).toBe(4);
+
+    // Ein normaler Lauf lässt sie in Ruhe, das neue Konto mit dieser IBAN bekommt sie
+    await seedAccount({ name: 'Anderes', iban: 'DE77777777777777777777' });
+    expect(await detectTransfers('test-user-id')).toBe(0);
+    const { body: acc } = await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
+    expect(acc.linked).toBe(4);
+    expect(await prisma.transaction.count({ where: { transfer_account_id: acc.id } })).toBe(4);
+    expect((await api().get('/api/flows/candidates')).body.items).toHaveLength(0);
   });
 });
 
@@ -215,6 +233,50 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
     expect(await state(bleibt.id)).toMatchObject({ is_transfer: true, transfer_locked: false });
   });
 
+  it('nimmt die Gegenbuchung mit, wenn eine verknüpfte Umbuchung aufgehoben wird', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE22222222222222222222', account_type: 'savings' });
+    const ab = await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich' });
+    const zu = await seedTransaction(spar.id, { bu_date: '2025-01-03', amount: 500, direction: 'credit', counterparty: 'Ich' });
+    const get = (id: number) => prisma.transaction.findUniqueOrThrow({ where: { id } });
+    expect(await detectTransfers('test-user-id')).toBe(2);
+
+    // Einzeln: beide Seiten sind danach normale Buchungen und bleiben es
+    await api().patch(`/api/transactions/${ab.id}`).send({ is_transfer: false });
+    expect(await get(zu.id)).toMatchObject({ is_transfer: false, transfer_account_id: null, transfer_locked: true });
+    expect(await detectTransfers('test-user-id')).toBe(0);
+    expect((await api().get('/api/flows')).body.saved.accounts).toBe(0);
+
+    // Sammelaktion mit Rückgängig: beide Seiten kommen zurück
+    await prisma.transaction.updateMany({ data: { transfer_locked: false } });
+    expect(await detectTransfers('test-user-id')).toBe(2);
+    const bulk = await api().post('/api/transactions/bulk').send({ ids: [ab.id], is_transfer: false });
+    expect(bulk.body.previous).toHaveLength(2);
+    expect(await get(zu.id)).toMatchObject({ is_transfer: false, transfer_account_id: null });
+    await api().post('/api/transactions/restore').send({ items: bulk.body.previous });
+    expect(await get(ab.id)).toMatchObject({ is_transfer: true, transfer_account_id: spar.id });
+    expect(await get(zu.id)).toMatchObject({ is_transfer: true, transfer_account_id: giro.id, transfer_locked: false });
+  });
+
+  it('stellt bei „Rückgängig“ kein fremdes oder gelöschtes Gegenkonto wieder her', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
+    const tx = await seedTransaction(giro.id, { amount: 500 });
+    const item = { id: tx.id, category: 'Sonstiges', category_source: null, category_locked: false, is_transfer: true, transfer_account_id: 999999, transfer_locked: false };
+    await api().post('/api/transactions/restore').send({ items: [item] });
+    expect(await prisma.transaction.findUniqueOrThrow({ where: { id: tx.id } })).toMatchObject({ is_transfer: true, transfer_account_id: null });
+  });
+
+  it('trifft bei einer leeren oder unbekannten Kontogruppe nichts', async () => {
+    const giro = await seedAccount({ name: 'Giro' });
+    await seedTransaction(giro.id, { amount: 50 });
+    const group = await prisma.accountGroup.create({ data: { name: 'Leer', userId: 'test-user-id' } });
+    for (const gid of [group.id, 'quatsch']) {
+      expect((await api().get(`/api/transactions/page?group_id=${gid}`)).body.total).toBe(0);
+    }
+    const bulk = await api().post('/api/transactions/bulk').send({ filter: { group_id: String(group.id) }, category: 'Falsch' });
+    expect(bulk.body.updated).toBe(0);
+  });
+
   it('lässt vom Nutzer festgelegte Buchungen in Ruhe', async () => {
     const giro = await seedGiro();
     const { body: acc } = await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
@@ -295,5 +357,27 @@ describe('Vorschläge für eigene Konten', () => {
     const back = (await api().get('/api/flows/candidates')).body;
     expect(back.items).toHaveLength(1);
     expect(back.ignored).toEqual([]);
+  });
+
+  it('macht aus einem Vorschlag wieder normale Buchungen oder ordnet ihn einem vorhandenen Konto zu', async () => {
+    const giro = await seedGiro();
+    await prisma.transaction.updateMany({ where: { category: 'Sparen' }, data: { is_transfer: true } });
+    const key = (await api().get('/api/flows/candidates')).body.items[0].key;
+
+    // Zuordnen: Buchungen bekommen das Konto, die IBAN steht danach in dessen Erkennung
+    const depot = await seedAccount({ name: 'Depot', iban: 'DE66666666666666666666', account_type: 'investment' });
+    expect((await api().post('/api/flows/candidates/assign').send({ key, account_id: 999999 })).status).toBe(404);
+    expect((await api().post('/api/flows/candidates/assign').send({ key, account_id: depot.id })).body.linked).toBe(4);
+    expect(await prisma.transaction.count({ where: { account_id: giro.id, transfer_account_id: depot.id } })).toBe(4);
+    expect((await prisma.bankAccount.findUniqueOrThrow({ where: { id: depot.id } })).match_rules).toContain(TAGESGELD);
+    expect((await api().get('/api/flows/candidates')).body.items).toHaveLength(0);
+
+    // Keine Umbuchung: zählt wieder als Ausgabe und bleibt es
+    await prisma.bankAccount.update({ where: { id: depot.id }, data: { match_rules: null } });
+    await prisma.transaction.updateMany({ where: { category: 'Sparen' }, data: { transfer_account_id: null } });
+    expect((await api().post('/api/flows/candidates/release').send({ key })).body.released).toBe(4);
+    expect(await prisma.transaction.count({ where: { is_transfer: true } })).toBe(0);
+    expect(await detectTransfers('test-user-id')).toBe(0);
+    expect((await api().get('/api/transactions/page?transfer=open')).body.total).toBe(0);
   });
 });
