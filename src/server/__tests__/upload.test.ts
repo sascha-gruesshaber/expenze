@@ -247,7 +247,8 @@ describe('Upload-Skript', () => {
     { kind: 'powershell', usable: has('pwsh'), command: (file: string, folder?: string) => ['pwsh', '-NoProfile', '-File', file, ...(folder ? ['-Ordner', folder] : [])] },
   ];
 
-  describe.each(SHELLS.filter(s => s.usable))('läuft als $kind gegen den Server', (shell) => {
+  // Großzügige Frist: PowerShell braucht auf einem kalten Rechner mehrere Sekunden je Start
+  describe.each(SHELLS.filter(s => s.usable))('läuft als $kind gegen den Server', { timeout: 60_000 }, (shell) => {
     let server: Server;
     let baseUrl = '';
     let dir = '';
