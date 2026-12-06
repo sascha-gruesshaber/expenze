@@ -43,6 +43,9 @@ router.post('/', upload.array('files'), async (req, res) => {
   res.json({ results });
 });
 
+// Hier ist Schluss: Nichts unter /api/upload erreicht die Routen hinter der Anmeldung
+router.use(() => { throw new HttpError(404, 'Diese Adresse gibt es nicht.'); });
+
 router.use(errorHandler);
 
 export default router;

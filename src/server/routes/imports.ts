@@ -272,7 +272,10 @@ router.delete('/imports/:id', async (req, res) => {
     where, select: { id: true, account_id: true, transfer_account_id: true, amount: true, direction: true, bu_date: true },
   });
   const deleted = await prisma.transaction.deleteMany({ where });
-  await prisma.importLog.delete({ where: { id: job.id } });
+  // Der Import verschwindet aus dem Verlauf. Mit Datei-Hash bleibt er als verworfen stehen: So reicht das
+  // Upload-Skript die Datei nicht von selbst noch einmal ein. Im Browser lässt sie sich jederzeit neu hochladen
+  if (job.file_hash) await prisma.importLog.update({ where: { id: job.id }, data: { status: 'discarded', updated_at: now() } });
+  else await prisma.importLog.delete({ where: { id: job.id } });
   // Die Originaldatei geht mit, außer ein anderer abgeschlossener Import derselben Datei hält sie noch
   await releaseDocument(userId, job.file_hash);
   await releaseTwins(going.filter(t => t.transfer_account_id != null), false, true);

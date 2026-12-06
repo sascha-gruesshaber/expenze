@@ -113,7 +113,9 @@ router.get('/archive/:id/file', async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (doc.kind === 'pdf' && req.query.download !== '1') {
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(name)}`);
+    // encodeURIComponent lässt ' ( ) * stehen; in filename* (RFC 5987) müssen auch sie kodiert sein
+    const encoded = encodeURIComponent(name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encoded}`);
   } else {
     // Alles außer PDF nur als Download: Bankdateien werden nicht im Browser dargestellt
     res.attachment(name);

@@ -251,9 +251,9 @@ async function resolveAccountInMemory(
 // ── Job anlegen ──────────────────────────────────────────────────────
 
 /**
- * Der jüngste Import dieser Datei (gleicher SHA-256), egal in welchem Zustand: Auch was verworfen wurde oder
- * fehlschlug, soll der automatische Upload nicht jede Woche neu einreichen. Ein rückgängig gemachter Import
- * ist gelöscht und zählt nicht mehr.
+ * Der jüngste Import dieser Datei (gleicher SHA-256), egal in welchem Zustand: Auch was verworfen, rückgängig
+ * gemacht wurde oder fehlschlug, soll der automatische Upload nicht von selbst noch einmal einreichen.
+ * Ein rückgängig gemachter Import bleibt dafür als „discarded“ stehen.
  */
 export function findImportByHash(userId: string, hash: string) {
   return prisma.importLog.findFirst({ where: { userId, file_hash: hash }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
@@ -499,7 +499,23 @@ async function importJob(jobId: number) {
       await prisma.transaction.deleteMany({ where: { import_id: jobId } });
       return;
     }
-    // Vor dem Verwerfen der Rohdaten: Originaldatei ins Archiv. Scheitert das, bleibt der Import trotzdem gültig
+    const fileHash = job.file_hash ?? (job.file_data ? sha256(Buffer.from(job.file_data)) : null);
+    await setJob(jobId, {
+      status: 'done',
+      imported_at: now(),
+      records_imported: imported,
+      records_skipped: transactions.length - imported,
+      duplicates,
+      bank: override || job.bank,
+      file_hash: fileHash,
+      // Rohdaten nach erfolgreichem Import verwerfen (die Datei geht gleich ins Archiv)
+      file_data: null,
+      preview_json: null,
+    });
+
+    // Originaldatei ins Archiv – erst jetzt, wo der Import abgeschlossen ist: So hält immer ein Import den Eintrag,
+    // und was gleichzeitig rückgängig gemacht oder zurückgesetzt wird, räumt archiveImport selbst wieder ab.
+    // Scheitert das Archivieren, bleibt der Import trotzdem gültig
     if (job.file_data) {
       try {
         let docAccount: number | null = [...perAccount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -509,24 +525,13 @@ async function importJob(jobId: number) {
           docAccount = twin?.account_id ?? null;
         }
         await archiveImport({
-          userId, importId: jobId, filename: job.filename || 'import', data: job.file_data, fileHash: job.file_hash,
-          dates: transactions.map(tx => tx.bu_date), statement: preview.statement, accountId: docAccount,
+          userId, importId: jobId, filename: job.filename || 'import', data: job.file_data, fileHash,
+          dates: transactions.map(tx => tx.bu_date), statement: preview.statement, accountId: docAccount, imported,
         });
       } catch (err) {
         console.error(`[Import ${jobId}] Archivieren fehlgeschlagen:`, err);
       }
     }
-    await setJob(jobId, {
-      status: 'done',
-      imported_at: now(),
-      records_imported: imported,
-      records_skipped: transactions.length - imported,
-      duplicates,
-      bank: override || job.bank,
-      // Rohdaten nach erfolgreichem Import verwerfen (die Datei liegt jetzt im Archiv)
-      file_data: null,
-      preview_json: null,
-    });
 
     await promoteImportedVirtualAccounts(userId);
     await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));

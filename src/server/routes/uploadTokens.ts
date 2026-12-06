@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../prisma.js';
 import { MAX_TOKENS_PER_USER, newToken } from '../uploadTokens.js';
-import { SCRIPT_FILES, cleanBaseUrl, cleanFolder, cleanScriptKind, renderUploadScript } from '../uploadScript.js';
+import { LINE_BREAKS, SCRIPT_FILES, cleanBaseUrl, cleanFolder, cleanScriptKind, renderUploadScript } from '../uploadScript.js';
 import { HttpError, nowIso } from '../util.js';
 import { idParam } from './http.js';
 
@@ -17,7 +17,7 @@ router.get('/upload-tokens', async (req, res) => {
 // Token anlegen. Body: name, base_url, folder, kind (bash | powershell).
 // Antwort: das Token im Klartext (nur dieses eine Mal) und das fertige Skript dazu
 router.post('/upload-tokens', async (req, res) => {
-  const name = String(req.body?.name ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  const name = String(req.body?.name ?? '').replace(LINE_BREAKS, ' ').replace(/\s+/g, ' ').trim();
   if (!name || name.length > 40) throw new HttpError(400, 'Gib dem Token einen Namen (höchstens 40 Zeichen).');
   const baseUrl = cleanBaseUrl(req.body?.base_url);
   const folder = cleanFolder(req.body?.folder);

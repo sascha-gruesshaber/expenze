@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from 'vites
 import express from 'express';
 import request from 'supertest';
 import { execFileSync, spawn, spawnSync } from 'child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { tmpdir } from 'os';
@@ -133,7 +133,7 @@ describe('Upload per Token', () => {
     expect(row.last_used_at).not.toBeNull();
   });
 
-  it('reicht Verworfenes nicht noch einmal ein, Rückgängiggemachtes schon', async () => {
+  it('reicht weder Verworfenes noch Rückgängiggemachtes noch einmal ein', async () => {
     const { secret } = await createToken();
     const file = Buffer.from(csv('03'));
     const hash = sha256(file);
@@ -147,15 +147,19 @@ describe('Upload per Token', () => {
     expect((await api().get(`/api/upload/known/${hash}`).set(bearer(secret))).status).toBe(200);
     expect((await send()).body.results[0].status).toBe('known');
 
-    // Im Browser geht es weiterhin; nach „rückgängig“ ist der Import gelöscht und die Datei wieder unbekannt
+    // Im Browser geht es weiterhin. Auch nach „rückgängig“ bleibt die Datei für das Skript bekannt:
+    // Sonst käme sie beim nächsten Lauf von selbst wieder
     const web = await api().post('/api/imports').attach('files', file, 'a.csv');
     const webId = web.body.jobs[0].id as number;
     await drain();
     await api().post(`/api/imports/${webId}/confirm`).send({});
     await drain();
-    await prisma.importLog.deleteMany({ where: { id } });
+    expect(await prisma.transaction.count()).toBe(1);
     expect((await api().delete(`/api/imports/${webId}`)).status).toBe(200);
-    expect((await api().get(`/api/upload/known/${hash}`).set(bearer(secret))).status).toBe(404);
+    expect(await prisma.transaction.count()).toBe(0);
+    expect((await api().get('/api/imports')).body.jobs).toEqual([]);
+    expect((await api().get(`/api/upload/known/${hash}`).set(bearer(secret))).status).toBe(200);
+    expect((await send()).body.results[0].status).toBe('known');
   });
 
   it('nimmt nur Dateiformate an, die der Import lesen kann', async () => {
@@ -165,6 +169,14 @@ describe('Upload per Token', () => {
     expect(res.body.error).toContain('notiz.txt');
     expect((await api().post('/api/upload').set(bearer(secret))).status).toBe(400);
     expect(await prisma.importLog.count()).toBe(0);
+  });
+
+  it('lässt unter /api/upload nichts zu den Routen hinter der Anmeldung durch', async () => {
+    const { secret } = await createToken();
+    for (const path of ['/api/upload/known/', '/api/upload/transactions', '/api/upload/known/abc/def']) {
+      expect((await api().get(path).set(bearer(secret))).status, path).toBe(404);
+      expect((await api().get(path)).status, path).toBe(401);
+    }
   });
 
   it('öffnet mit einem Upload-Token keine Route hinter der Anmeldung', async () => {
@@ -300,6 +312,26 @@ describe('Upload-Skript', () => {
       expect(third.out).toContain('expenze: 1 neu hochgeladen, 2 schon bekannt, 0 Fehler');
       expect(await prisma.importLog.count()).toBe(3);
       expect((await prisma.uploadToken.findUniqueOrThrow({ where: { id: token.id } })).uploads).toBe(3);
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it.skipIf(shell.kind !== 'bash' || process.getuid?.() === 0)('überspringt eine unlesbare Datei, lädt den Rest und folgt einem Ordner, der nur ein Verweis ist', async () => {
+      const folder = join(dir, 'auszuege');
+      mkdirSync(folder);
+      writeFileSync(join(folder, 'a.csv'), csv('03'));
+      writeFileSync(join(folder, 'gesperrt.csv'), csv('04'));
+      chmodSync(join(folder, 'gesperrt.csv'), 0o000);
+      writeFileSync(join(folder, 'mit\\backslash.csv'), csv('05'));
+      symlinkSync(folder, join(dir, 'verweis'));
+      const { script } = await createScript('NAS', join(dir, 'verweis'));
+
+      const res = await run(script);
+      expect(res.out).toContain('expenze: 2 neu hochgeladen, 0 schon bekannt, 1 Fehler');
+      expect(res.err).toContain('nicht lesbar');
+      expect(res.err).toContain('gesperrt.csv');
+      expect(res.status).toBe(1);
+      expect(await prisma.importLog.count()).toBe(2);
+      chmodSync(join(folder, 'gesperrt.csv'), 0o600);
       rmSync(dir, { recursive: true, force: true });
     });
 

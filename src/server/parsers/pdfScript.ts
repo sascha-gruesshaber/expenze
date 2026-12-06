@@ -135,7 +135,7 @@ const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** Angaben zum Auszug bereinigen: einzeiliger Titel mit Buchstaben, höchstens 80 Zeichen; Zeitraum nur vollständig. */
 export function cleanStatement(v: any): StatementInfo {
   const s = v && typeof v === 'object' ? v : {};
-  let title: string | null = typeof s.title === 'string' ? s.title.replace(/\s+/g, ' ').trim().slice(0, 80).trim() : null;
+  let title: string | null = typeof s.title === 'string' ? s.title.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).trim() : null;
   if (!title || title.length < 3 || !/\p{L}/u.test(title)) title = null;
   const day = (d: unknown) => (typeof d === 'string' && ISO_DAY.test(d) && !isNaN(Date.parse(d)) ? d : null);
   const from = day(s.from), to = day(s.to);

@@ -98,7 +98,7 @@ export function describeDocument(kind: DocumentKind, dates: (string | null | und
 
 /** Namensteil ohne Zeichen, die Windows, macOS oder ZIP-Programme nicht mögen. */
 export function safeName(s: string, max = 80): string {
-  return s.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, '-').replace(/\s+/g, ' ').trim().replace(/^[.\s-]+|[.\s]+$/g, '').slice(0, max).trim();
+  return s.replace(/\p{Cf}/gu, '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]+/g, '-').replace(/\s+/g, ' ').trim().replace(/^[.\s-]+|[.\s]+$/g, '').slice(0, max).trim();
 }
 
 interface NamedDocument { title: string; filename: string; kind: string; period_to: string | null; account?: { name: string } | null }
@@ -130,11 +130,16 @@ export interface ArchiveInput {
   fileHash?: string | null;
   /** Buchungstage aller Buchungen der Datei (auch der Dubletten) */
   dates: (string | null)[];
+  /** Buchungen, die dieser Import neu angelegt hat (0 = nur Dubletten) */
+  imported: number;
   statement?: StatementInfo | null;
   accountId: number | null;
 }
 
-/** Datei eines abgeschlossenen Imports ins Archiv legen. Dieselbe Datei (gleicher Hash) gibt es dort nur einmal. */
+/**
+ * Datei eines abgeschlossenen Imports ins Archiv legen (der Import steht schon auf „done“, sein file_hash ist gesetzt).
+ * Dieselbe Datei (gleicher Hash) gibt es dort nur einmal.
+ */
 export async function archiveImport(a: ArchiveInput): Promise<void> {
   const kind = kindOf(a.filename);
   if (!kind) return;
@@ -144,37 +149,77 @@ export async function archiveImport(a: ArchiveInput): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   // Erst daneben schreiben, dann umbenennen: Im Archiv liegt nie eine halbe Datei
   const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, buffer);
-  await fs.rename(tmp, file);
+  try {
+    await fs.writeFile(tmp, buffer);
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw err;
+  }
 
-  const meta = describeDocument(kind, a.dates, a.statement);
-  const existing = await prisma.document.findUnique({ where: { userId_file_hash: { userId: a.userId, file_hash } } });
-  if (!existing) {
-    await prisma.document.create({
-      data: {
-        userId: a.userId, file_hash, filename: a.filename, file_size: buffer.length, kind, ...meta,
-        account_id: a.accountId, tx_count: a.dates.length, import_id: a.importId, created_at: nowIso(),
-      },
+  try {
+    const meta = describeDocument(kind, a.dates, a.statement);
+    const existing = await prisma.document.findUnique({ where: { userId_file_hash: { userId: a.userId, file_hash } } });
+    if (!existing) {
+      await prisma.document.create({
+        data: {
+          userId: a.userId, file_hash, filename: a.filename, file_size: buffer.length, kind, ...meta,
+          account_id: a.accountId, tx_count: a.dates.length, import_id: a.importId, created_at: nowIso(),
+        },
+      });
+    } else {
+      // Noch einmal importiert: Angaben auffrischen, aber einen im Dokument gelesenen Titel nicht durch einen gebildeten ersetzen
+      const keepTitle = existing.title_from_document && !meta.title_from_document;
+      // Der Eintrag zeigt auf den Import, an dem die Buchungen hängen: Einer, der nur Dubletten fand, löst ihn nicht ab
+      const keepImport = a.imported === 0 && existing.import_id != null
+        && await prisma.importLog.count({ where: { id: existing.import_id, userId: a.userId, status: 'done' } }) > 0;
+      await prisma.document.update({
+        where: { id: existing.id },
+        data: {
+          filename: a.filename, file_size: buffer.length, kind,
+          ...(keepTitle ? {} : { title: meta.title, title_from_document: meta.title_from_document }),
+          period_from: meta.period_from, period_to: meta.period_to,
+          account_id: a.accountId ?? existing.account_id, tx_count: a.dates.length,
+          ...(keepImport ? {} : { import_id: a.importId }),
+        },
+      });
+    }
+  } catch (err) {
+    // Ohne Eintrag (z. B. Benutzerkonto währenddessen gelöscht) darf auch die Datei nicht liegen bleiben
+    await dropUnlisted(a.userId, file_hash, file);
+    throw err;
+  }
+  // Wurde der Import währenddessen rückgängig gemacht oder alles zurückgesetzt, geht die Datei gleich wieder
+  await releaseDocument(a.userId, file_hash);
+  await dropUnlisted(a.userId, file_hash, file);
+}
+
+/** Datei entfernen, zu der es keinen Archiv-Eintrag gibt; ein dadurch leerer Nutzerordner geht mit. */
+async function dropUnlisted(userId: string, file_hash: string, file: string): Promise<void> {
+  const listed = await prisma.document.count({ where: { userId, file_hash } }).catch(() => 0);
+  if (listed) return;
+  await fs.rm(file, { force: true }).catch(err => console.error('[Archiv] Datei nicht gelöscht:', err.message));
+  await fs.rmdir(path.dirname(file)).catch(() => {});
+}
+
+/**
+ * Nach dem Rückgängigmachen eines Imports: Gibt es keinen abgeschlossenen Import der Datei mehr, geht sie aus dem
+ * Archiv. Sonst zeigt der Eintrag danach auf den verbliebenen Import mit den meisten Buchungen.
+ */
+export async function releaseDocument(userId: string, fileHash: string | null): Promise<void> {
+  if (!fileHash) return;
+  const rest = await prisma.importLog.findMany({
+    where: { userId, file_hash: fileHash, status: 'done' },
+    orderBy: [{ records_imported: 'desc' }, { id: 'asc' }],
+    select: { id: true },
+  });
+  if (rest.length) {
+    await prisma.document.updateMany({
+      where: { userId, file_hash: fileHash, OR: [{ import_id: null }, { import_id: { notIn: rest.map(r => r.id) } }] },
+      data: { import_id: rest[0].id },
     });
     return;
   }
-  // Noch einmal importiert: Angaben auffrischen, aber einen im Dokument gelesenen Titel nicht durch einen gebildeten ersetzen
-  const keepTitle = existing.title_from_document && !meta.title_from_document;
-  await prisma.document.update({
-    where: { id: existing.id },
-    data: {
-      filename: a.filename, file_size: buffer.length, kind,
-      ...(keepTitle ? {} : { title: meta.title, title_from_document: meta.title_from_document }),
-      period_from: meta.period_from, period_to: meta.period_to,
-      account_id: a.accountId ?? existing.account_id, tx_count: a.dates.length, import_id: a.importId,
-    },
-  });
-}
-
-/** Nach dem Rückgängigmachen eines Imports: Gibt es keinen abgeschlossenen Import der Datei mehr, geht sie aus dem Archiv. */
-export async function releaseDocument(userId: string, fileHash: string | null): Promise<void> {
-  if (!fileHash) return;
-  if (await prisma.importLog.count({ where: { userId, file_hash: fileHash, status: 'done' } })) return;
   const doc = await prisma.document.findUnique({ where: { userId_file_hash: { userId, file_hash: fileHash } } });
   if (!doc) return;
   await prisma.document.delete({ where: { id: doc.id } });

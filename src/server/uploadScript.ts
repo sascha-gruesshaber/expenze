@@ -14,6 +14,9 @@ export function cleanScriptKind(raw: unknown): ScriptKind {
   throw new HttpError(400, 'Unbekannte Skript-Art.');
 }
 
+/** Steuerzeichen und alles, was irgendwo als Zeilenende gilt: darf weder in einen Kommentar noch in einen Pfad. */
+export const LINE_BREAKS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+
 /** Text in einfachen Anführungszeichen für die Shell: darin wird nichts ausgewertet. */
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -34,7 +37,7 @@ export function cleanBaseUrl(raw: unknown): string {
 /** Ordner aus der Eingabe; leer = Vorgabe des Skripts („Kontoauszuege“ im Heimatverzeichnis). */
 export function cleanFolder(raw: unknown): string {
   const folder = String(raw ?? '').trim();
-  if (folder.length > 300 || /[\u0000-\u001f\u007f]/.test(folder)) throw new HttpError(400, 'Der Ordner ist ungültig.');
+  if (folder.length > 300 || new RegExp(LINE_BREAKS.source).test(folder)) throw new HttpError(400, 'Der Ordner ist ungültig.');
   return folder;
 }
 
@@ -74,23 +77,30 @@ ORDNER=@@FOLDER@@
 MAX_BYTES=$((20 * 1024 * 1024))
 
 command -v curl >/dev/null 2>&1 || { echo "expenze: curl fehlt" >&2; exit 2; }
-if command -v sha256sum >/dev/null 2>&1; then hash_of() { sha256sum "$1" | cut -d' ' -f1; }
-elif command -v shasum >/dev/null 2>&1; then hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
-elif command -v openssl >/dev/null 2>&1; then hash_of() { openssl dgst -sha256 -r "$1" | cut -d' ' -f1; }
+if command -v sha256sum >/dev/null 2>&1; then hash_of() { sha256sum < "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then hash_of() { shasum -a 256 < "$1" | cut -d' ' -f1; }
+elif command -v openssl >/dev/null 2>&1; then hash_of() { openssl dgst -sha256 -r < "$1" | cut -d' ' -f1; }
 else echo "expenze: sha256sum, shasum oder openssl fehlt" >&2; exit 2
 fi
 [ -d "$ORDNER" ] || { echo "expenze: Ordner nicht gefunden: $ORDNER" >&2; exit 2; }
 
+# Der Schrägstrich hinter dem Ordner (ganz unten bei find) lässt auch einen Ordner zu, der nur ein Verweis ist.
 # Anfrage an expenze. Ausgabe: Antworttext, in der letzten Zeile der HTTP-Status (000 = nicht erreichbar)
 anfrage() { curl -sS --max-time 300 -w '\n%{http_code}' -H "Authorization: Bearer $EXPENZE_TOKEN" "$@" || printf '\n000'; }
 
 neu=0; bekannt=0; fehler=0
 while IFS= read -r -d '' datei; do
-  if [ "$(wc -c < "$datei")" -gt "$MAX_BYTES" ]; then
+  # Der Hash kommt aus einer Pipe, deren Fehler nicht ankäme: Es zählt, ob am Ende ein SHA-256 dasteht
+  groesse=$( { wc -c < "$datei"; } 2>/dev/null ) || groesse=0
+  hash=$( { hash_of "$datei"; } 2>/dev/null )
+  if ! [[ $hash =~ ^[0-9a-f]{64}$ ]]; then
+    echo "nicht lesbar: $datei" >&2; fehler=$((fehler + 1))
+    continue
+  fi
+  if [ "$groesse" -gt "$MAX_BYTES" ]; then
     echo "übersprungen (größer als 20 MB): $datei" >&2
     continue
   fi
-  hash=$(hash_of "$datei") || { echo "nicht lesbar: $datei" >&2; fehler=$((fehler + 1)); continue; }
 
   antwort=$(anfrage "$EXPENZE_URL/api/upload/known/$hash")
   status=$(printf '%s' "$antwort" | tail -n 1)
@@ -111,7 +121,7 @@ while IFS= read -r -d '' datei; do
   else
     fehler=$((fehler + 1)); echo "Fehler ($status) bei $datei: $(printf '%s' "$antwort" | sed '$d')" >&2
   fi
-done < <(find "$ORDNER" -type f \( -iname '*.pdf' -o -iname '*.csv' -o -iname '*.sta' -o -iname '*.mta' -o -iname '*.xml' \) \
+done < <(find "$ORDNER/" -type f \( -iname '*.pdf' -o -iname '*.csv' -o -iname '*.sta' -o -iname '*.mta' -o -iname '*.xml' \) \
   ! -name '.*' ! -path '*/@eaDir/*' ! -path '*/#recycle/*' -print0)
 
 echo "expenze: $neu neu hochgeladen, $bekannt schon bekannt, $fehler Fehler"
@@ -149,7 +159,8 @@ $client.Timeout = [TimeSpan]::FromMinutes(5)
 $client.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue -ArgumentList 'Bearer', $ExpenzeToken
 
 $endungen = '.pdf', '.csv', '.sta', '.mta', '.xml'
-$dateien = @(Get-ChildItem -LiteralPath $Ordner -Recurse -File | Where-Object {
+# Unterordner ohne Zugriff (z. B. „System Volume Information“) werden ausgelassen, statt den Lauf zu beenden
+$dateien = @(Get-ChildItem -LiteralPath $Ordner -Recurse -File -ErrorAction SilentlyContinue | Where-Object {
   ($endungen -contains $_.Extension.ToLower()) -and (-not $_.Name.StartsWith('.')) -and ($_.FullName -notmatch '[\\/](@eaDir|#recycle)[\\/]')
 })
 
@@ -218,7 +229,7 @@ export function renderUploadScript(o: { kind?: ScriptKind; baseUrl: string; toke
   const powershell = o.kind === 'powershell';
   const quote = powershell ? psq : shq;
   const values: Record<string, string> = {
-    NAME: o.tokenName.replace(/[\u0000-\u001f\u007f]/g, ' '),
+    NAME: o.tokenName.replace(LINE_BREAKS, ' '),
     DATE: new Date().toISOString().slice(0, 10),
     URL: quote(o.baseUrl),
     TOKEN: quote(o.token),

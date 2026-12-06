@@ -35,8 +35,11 @@ function saveTextFile(name: string, text: string) {
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
+  // Im Dokument und mit späterem Freigeben: Manche Browser brechen den Download sonst ab
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -201,6 +204,10 @@ export function UploadTab() {
         <p className="text-[13px] text-text-2 leading-relaxed mb-3 max-w-2xl">
           Hochgeladene Auszüge erscheinen im <Link to="/import" className="text-accent hover:underline">Import</Link> und warten dort auf deine
           Bestätigung. Dateien in bekanntem Format, die ohne KI gelesen werden, kann expenze direkt übernehmen.
+        </p>
+        <p className="text-[13px] text-text-2 leading-relaxed mb-3 max-w-2xl">
+          Der erste Lauf lädt alles hoch, was im Ordner liegt; schon vorhandene Buchungen erkennt expenze als Dubletten. Jede Datei kommt
+          nur einmal: Was du verwirfst oder rückgängig machst, schickt das Skript nicht noch einmal. Lade es dann von Hand im Import hoch.
         </p>
         <button
           onClick={() => setAuto.mutate(!auto?.enabled)}

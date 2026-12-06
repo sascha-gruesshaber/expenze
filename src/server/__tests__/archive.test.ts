@@ -27,7 +27,7 @@ vi.mock('../pdfAi.js', async (orig) => {
   return { ...actual, extractWithModel: ai.extract, writeScript: vi.fn(async () => { throw new Error('kein Skript im Test'); }) };
 });
 
-import { archiveRoot, describeDocument, downloadName, safeName, zipEntryName } from '../archive.js';
+import { archiveImport, archiveRoot, describeDocument, downloadName, safeName, zipEntryName } from '../archive.js';
 import { cleanStatement } from '../parsers/pdfScript.js';
 import { backgroundIdle } from '../pdfLearning.js';
 import { ZipWriter } from '../zip.js';
@@ -143,10 +143,13 @@ describe('Titel und Zeitraum', () => {
     expect(cleanStatement({ title: '12/2026', from: '2026-03-31', to: '2026-03-01' })).toEqual({ title: null, from: null, to: null });
     expect(cleanStatement({ title: 'x'.repeat(200), from: '31.03.2026', to: '2026-03-31' }).title).toHaveLength(80);
     expect(cleanStatement(undefined)).toEqual({ title: null, from: null, to: null });
+    // Unsichtbare Richtungs- und Steuerzeichen könnten einen Namen anders aussehen lassen, als er ist
+    expect(cleanStatement({ title: 'Konto\u202eauszug\u0085 3' }).title).toBe('Konto auszug 3');
   });
 
   it('baut Dateinamen ohne Zeichen, die im Dateisystem stören', () => {
     expect(safeName('Konto: A/B "x" <1>?')).toBe('Konto- A-B -x- -1-');
+    expect(safeName('fdp.\u202egnp')).toBe('fdp.gnp');
     const doc = { title: 'Kontoauszug 11/2026', filename: 'auszug.PDF', kind: 'pdf', period_to: '2026-11-30', account: { name: 'Giro ···3000' } };
     expect(downloadName(doc)).toBe('2026-11-30 Giro ···3000 Kontoauszug 11-2026.pdf');
     expect(zipEntryName(doc)).toBe('Giro ···3000/2026-11-30 Kontoauszug 11-2026.pdf');
@@ -245,12 +248,27 @@ describe('Archiv', () => {
     const second = await importFile(NOVEMBER, 'november-kopie.csv');
     expect(await prisma.document.count()).toBe(1);
     expect(archiveFiles()).toHaveLength(1);
+    // Der Eintrag zeigt weiter auf den Import mit den Buchungen, nicht auf den, der nur Dubletten fand
+    expect((await prisma.document.findFirstOrThrow()).import_id).toBe(first);
+    expect((await api().get(`/api/transactions/page?import_id=${first}&account=all`)).body.total).toBe(2);
 
-    await api().delete(`/api/imports/${second}`);
-    expect(await prisma.document.count()).toBe(1);
+    // Geht der erste Import, hält der zweite die Datei, und der Eintrag zeigt auf ihn
     await api().delete(`/api/imports/${first}`);
+    expect((await prisma.document.findFirstOrThrow()).import_id).toBe(second);
+    await api().delete(`/api/imports/${second}`);
     expect(await prisma.document.count()).toBe(0);
     expect(archiveFiles()).toEqual([]);
+  });
+
+  it('lässt keine Datei liegen, wenn der Import oder das Benutzerkonto inzwischen weg ist', async () => {
+    const input = { importId: 999_999, filename: 'weg.csv', data: Buffer.from(NOVEMBER), dates: ['2026-11-03'], accountId: null, imported: 1 };
+    // Import währenddessen rückgängig gemacht oder zurückgesetzt: Der Eintrag geht gleich wieder
+    await archiveImport({ ...input, userId: USER });
+    expect(await prisma.document.count()).toBe(0);
+    expect(archiveFiles()).toEqual([]);
+    // Benutzerkonto gelöscht: Der Eintrag lässt sich nicht anlegen, die Datei bleibt nicht zurück
+    await expect(archiveImport({ ...input, userId: 'gibt-es-nicht' })).rejects.toThrow();
+    expect(existsSync(`${archiveRoot()}/gibt-es-nicht`)).toBe(false);
   });
 
   it('gibt nur eigene Auszüge heraus und räumt beim Zurücksetzen auf', async () => {
