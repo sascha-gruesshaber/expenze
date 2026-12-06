@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { callAiJson } from './ai.js';
+import { aiJson } from './aiProvider.js';
 import { ensureCategoryExists } from './sqlHelpers.js';
 import { categorizeWithRulesDetailed, ruleMatches, type DbCategoryRule } from './parsers/types.js';
 
@@ -186,10 +186,10 @@ export async function refreshSuggestions(userId: string): Promise<void> {
 
       let parsed: z.infer<typeof AiResult> | null = null;
       try {
-        parsed = AiResult.parse(await callAiJson(buildPrompt(entries, categories, examples), userId));
+        parsed = AiResult.parse(await aiJson(userId, buildPrompt(entries, categories, examples)));
       } catch (err: any) {
         state.error = err.message || 'KI-Anfrage fehlgeschlagen';
-        if (/API-Key|401|403|Keine Adresse|nicht erreichbar/.test(state.error!)) break; // sinnlos, weiterzumachen
+        if (/API-Key|401|403|Keine Adresse|antwortet nicht/.test(state.error!)) break; // sinnlos, weiterzumachen
         continue;
       }
 

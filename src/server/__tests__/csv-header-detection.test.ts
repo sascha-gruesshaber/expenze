@@ -8,11 +8,14 @@ import type { BankTemplateConfig } from '../parsers/types.js';
 
 // KI-Aufrufe abfangen: wir prüfen nur, welche Probe die KI bekäme
 const aiMock = vi.hoisted(() => ({ lastSample: '' }));
-vi.mock('../ai.js', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('../ai.js')>();
+vi.mock('../aiProvider.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../aiProvider.js')>()),
+  hasAiForUser: vi.fn(async () => true),
+}));
+vi.mock('../templateAi.js', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../templateAi.js')>();
   return {
     ...orig,
-    hasAiForUser: vi.fn(async () => true),
     generateTemplateConfig: vi.fn(async (sample: string) => {
       aiMock.lastSample = sample;
       return {

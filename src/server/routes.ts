@@ -3,7 +3,7 @@ import { prisma } from './prisma.js';
 import type { BankTemplateConfig } from './parsers/types.js';
 import { invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { PRESET_MODELS, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, assertZdrModel } from './ai.js';
+import { PRESET_MODELS, browseModels, zdrModelIds, availableModelIds, assertZdrModel } from './openrouter.js';
 import { PROVIDERS, PROVIDER_IDS, PROVIDER_DEFAULTS, KEYS, isProviderId, resolveAiConfig, isConfigured, getInstanceDefaults, listProviderModels, validateBaseUrl, type AiProviderId } from './aiProvider.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -909,8 +909,8 @@ router.get('/settings/ai-model', async (req: Request, res: Response) => {
     if (p === 'openrouter') {
       presets = PRESET_MODELS;
       [zdrIds, availableIds] = await Promise.all([
-        fetchZdrModelIds().catch(() => new Set<string>()),
-        fetchAvailableModelIds(cfg.apiKey),
+        zdrModelIds(),
+        availableModelIds(cfg.apiKey),
       ]);
     } else {
       try {
@@ -957,7 +957,7 @@ router.get('/settings/ai-model/browse', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const cfg = await resolveAiConfig(userId, 'openrouter');
-    const result = await fetchAllModels(cfg.apiKey);
+    const result = await browseModels(cfg.apiKey);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });

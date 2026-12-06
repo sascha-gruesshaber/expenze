@@ -2,11 +2,11 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
 
 // KI-Antwort: jede Gruppe → „Versicherungen“
-vi.mock('../ai.js', async (orig) => {
-  const actual = await orig<typeof import('../ai.js')>();
+vi.mock('../aiProvider.js', async (orig) => {
+  const actual = await orig<typeof import('../aiProvider.js')>();
   return {
     ...actual,
-    callAiJson: vi.fn(async (prompt: string) => {
+    aiJson: vi.fn(async (_userId: string, prompt: string) => {
       const m = prompt.match(/Zu kategorisierende Empfängergruppen:\n([\s\S]*?)\n\nHinweise/);
       const entries = JSON.parse(m![1]);
       return { results: entries.map((e: any) => ({ index: e.index, category: 'Versicherungen', confidence: 'high', reason: 'Gläubiger-ID' })) };

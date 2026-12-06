@@ -1,12 +1,10 @@
 import { Router, Request, Response } from 'express';
 import { chat, chatParamsFromRequestBody, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
 import { accountStates, flowSummary, rangeFromQuery } from './flows.js';
-import { createOpenaiChat, createOpenaiChatCompletions } from '@tanstack/ai-openai';
-import { createAnthropicChat } from '@tanstack/ai-anthropic';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { assertZdrModel } from './ai.js';
-import { requireAiConfig, ZDR_PROVIDER, type AiConfig } from './aiProvider.js';
+import { assertZdrModel } from './openrouter.js';
+import { requireAiConfig, chatAdapter, type AiConfig } from './aiProvider.js';
 import { serialize, excludeTransfersSql } from './sqlHelpers.js';
 import { buildTransactionFilter } from './transactionRoutes.js';
 import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
@@ -585,27 +583,6 @@ Antwortstil:
 /** Obergrenze für `transactions()` im Analyse-Skript (Sandbox hat 64 MB). */
 // Passt mit Abstand in die 64 MB der Sandbox (Zeile ≈ 250 Byte als JSON, ein Mehrfaches als Objekt)
 const MAX_SCRIPT_ROWS = 10000;
-
-/** Chat-Adapter für den KI-Anbieter des Nutzers. */
-function chatAdapter(cfg: AiConfig & { model: string }): { adapter: any; modelOptions?: Record<string, unknown>; reasoning?: 'low' } {
-  const key = cfg.apiKey ?? 'kein-key';
-  switch (cfg.provider) {
-    case 'anthropic':
-      return { adapter: createAnthropicChat(cfg.model as any, key), reasoning: cfg.disableThinking ? 'low' : undefined };
-    case 'custom':
-      // Eigene Server (llama.cpp, Ollama, vLLM) sprechen Chat Completions, nicht die Responses-API
-      return {
-        adapter: createOpenaiChatCompletions(cfg.model as any, key, { baseURL: cfg.baseUrl! }),
-        modelOptions: cfg.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
-      };
-    case 'openai':
-      return { adapter: createOpenaiChat(cfg.model as any, key) };
-    case 'openrouter':
-    default:
-      // OpenRouter-Routing; wird unverändert in den Request übernommen
-      return { adapter: createOpenaiChat(cfg.model as any, key, { baseURL: cfg.baseUrl! }), modelOptions: { provider: ZDR_PROVIDER } };
-  }
-}
 
 // ── POST /api/chat ──────────────────────────────────────────────────
 

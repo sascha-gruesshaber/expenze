@@ -3,7 +3,7 @@ import { zoneFlowsByMonth } from './flows.js';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { upsertSetting } from './sqlHelpers.js';
-import { callAiJson } from './ai.js';
+import { aiJson } from './aiProvider.js';
 import { findRecurring, findAnomalies, monthOverview, balanceHistory, categoryTrend, type Scope } from './insights.js';
 
 const router = Router();
@@ -164,7 +164,7 @@ Antworte als JSON:
  "tips": ["0–2 konkrete, datenbasierte Vorschläge (z. B. Budget für X, Abo Y prüfen)"]}
 Beträge im Text im Format 1.234 € (ohne Nachkommastellen, außer unter 10 €).`;
 
-  const raw = await callAiJson(prompt, userId);
+  const raw = await aiJson(userId, prompt);
   const review = {
     ...Review.parse(raw),
     month: ov.month,

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction } from './helpers.js';
 
 const ai = vi.hoisted(() => ({ json: vi.fn() }));
-vi.mock('../ai.js', async (orig) => ({ ...(await orig() as any), callAiJson: ai.json }));
+vi.mock('../aiProvider.js', async (orig) => ({ ...(await orig() as any), aiJson: (_userId: string, prompt: string) => ai.json(prompt) }));
 
 /** Fakten, die das Modell bekommen hat (JSON-Block im Prompt) */
 function factsOfLastCall() {

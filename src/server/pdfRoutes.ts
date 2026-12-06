@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { prisma } from './prisma.js';
-import { OPENROUTER_BASE } from './ai.js';
+import { zdrModelsWithPrice } from './openrouter.js';
 import { getPdfAiSettings, pdfModelDefaults } from './pdfAi.js';
 import { resolveAiConfig, listProviderModels, KEYS } from './aiProvider.js';
 import { startReverify, startRewrite, startRecheck, countProofs, activateParser } from './pdfLearning.js';
@@ -186,26 +186,6 @@ function uncheckedStatus(status: string): string {
 
 // ── Einstellungen ────────────────────────────────────────────────────
 
-let zdrCache: { ts: number; data: { id: string; name: string; prompt: number; completion: number }[] } | null = null;
-
-/** ZDR-fähige Modelle mit Preis (günstigster ZDR-Anbieter je Modell), für die Auswahl in den Einstellungen. */
-async function zdrModels() {
-  if (zdrCache && Date.now() - zdrCache.ts < 3600_000) return zdrCache.data;
-  const res = await fetch(`${OPENROUTER_BASE}/endpoints/zdr`);
-  if (!res.ok) throw new Error('ZDR-Modellliste nicht erreichbar');
-  const { data } = await res.json() as { data: { model_id: string; model_name: string; pricing?: { prompt?: string; completion?: string } }[] };
-  const best = new Map<string, { id: string; name: string; prompt: number; completion: number }>();
-  for (const e of data) {
-    const prompt = Number(e.pricing?.prompt) * 1e6, completion = Number(e.pricing?.completion) * 1e6;
-    if (!Number.isFinite(prompt) || prompt <= 0 || /embed|rerank|tts|guard|image|vl-|voxtral/i.test(e.model_id)) continue;
-    const cur = best.get(e.model_id);
-    if (!cur || prompt + completion / 4 < cur.prompt + cur.completion / 4) best.set(e.model_id, { id: e.model_id, name: e.model_name, prompt, completion });
-  }
-  const list = [...best.values()].sort((a, b) => a.prompt - b.prompt);
-  zdrCache = { ts: Date.now(), data: list };
-  return list;
-}
-
 router.get('/settings/pdf-ai', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
@@ -214,7 +194,7 @@ router.get('/settings/pdf-ai', async (req: Request, res: Response) => {
     let models: { id: string; name: string; prompt: number | null; completion: number | null }[] = [];
     try {
       models = cfg.provider === 'openrouter'
-        ? await zdrModels()
+        ? await zdrModelsWithPrice()
         : (await listProviderModels(cfg)).map(m => ({ ...m, prompt: null, completion: null }));
     } catch { /* Auswahl dann nur mit gespeicherten Werten */ }
     res.json({ ...settings, zdr: cfg.zdr, defaults: pdfModelDefaults(cfg.provider, cfg.model), zdr_models: models });

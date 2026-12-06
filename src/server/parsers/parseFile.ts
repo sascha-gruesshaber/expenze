@@ -1,7 +1,8 @@
 import { detectParser, detectAllParsers, getParserByTemplateId } from './registry.js';
 import { decodeBuffer, stripCsvPreamble, guessHeaderLineIndex, normalizeHeaderLine, sliceFromLine } from './csvUtils.js';
 import { parseWarnings } from './types.js';
-import { generateTemplateConfig, hasAiForUser } from '../ai.js';
+import { generateTemplateConfig } from '../templateAi.js';
+import { hasAiForUser } from '../aiProvider.js';
 import { parseWithTemplate } from './templateParser.js';
 import type { ParsedTransaction, BankTemplateConfig } from './types.js';
 

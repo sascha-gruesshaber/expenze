@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { createTestApp, api, cleanDatabase } from './helpers.js';
-import { resolveAiConfig, aiComplete, extractJson, isConfigured } from '../aiProvider.js';
+import { resolveAiConfig, aiComplete, aiJson, extractJson, isConfigured } from '../aiProvider.js';
 
 const USER = 'test-user-id';
 const ENV_KEYS = ['AI_PROVIDER', 'AI_API_KEY', 'AI_BASE_URL', 'AI_MODEL', 'AI_DISABLE_THINKING', 'AI_ALLOW_CUSTOM_URL', 'AI_PDF_VERIFY_MODELS', 'AI_PDF_SCRIPT_MODEL'];
@@ -139,8 +139,7 @@ describe('KI-Anbieter: Anfragen', () => {
   it('eigener Server ohne gewähltes Modell nimmt das erste angebotene', async () => {
     setEnv({ AI_PROVIDER: 'custom', AI_BASE_URL: 'http://192.0.2.11:8080/v1' });
     const calls = mockFetch();
-    const { callAiJson } = await import('../ai.js');
-    expect(await callAiJson('Gib JSON', USER)).toEqual({ ok: true });
+    expect(await aiJson(USER, 'Gib JSON')).toEqual({ ok: true });
     expect(calls.find(c => c.url.endsWith('/chat/completions'))!.body.model).toBe('gemma-local');
   });
 });
