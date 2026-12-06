@@ -11,7 +11,7 @@ import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
 import { resetBusyParsers } from './pdfLearning.js';
 import { detectTransfers, migrateTransferCategories, releaseRecategorizedTransfers } from './flows.js';
-import { cleanPageBreakTexts } from './cleanup.js';
+import { cleanFurnitureTexts, cleanPageBreakTexts } from './cleanup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -88,6 +88,8 @@ async function migrateOrphanedData() {
       await prisma.categorySuggestion.deleteMany({
         where: { userId: user.id, status: 'pending', suggested_category: { in: RETIRED_CATEGORIES.filter(n => !stillThere.has(n)) } },
       });
+      const furniture = await cleanFurnitureTexts(user.id).catch(e => { console.error('Seitenköpfe bereinigen:', e); return 0; });
+      if (furniture) console.log(`  Seitenkopf-Text aus ${furniture} Buchungen entfernt`);
       await releaseRecategorizedTransfers(user.id).catch(e => console.error('Umbuchungen freigeben:', e));
       const migrated = await migrateTransferCategories(user.id).catch(e => { console.error('Umstellung Kategorien:', e); return null; });
       if (migrated) console.log(`  Kategorien ${migrated.categories.join(', ')} aufgelöst: ${migrated.transactions} Buchungen, davon ${migrated.marked} neu als Umbuchung markiert, ${migrated.rules} Regeln entfernt`);

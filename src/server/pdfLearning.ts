@@ -17,6 +17,7 @@ import { extractPdfLayout, layoutToText, type PdfLayout } from './parsers/pdfLay
 import { runPdfScript, ScriptError, type ScriptResult } from './parsers/pdfScript.js';
 import { compare, consensus, saldoCheck } from './parsers/pdfCompare.js';
 import { missingAnchors, pruneAnchors, type LayoutAnchor } from './parsers/pdfAnchors.js';
+import { cleanResult, furnitureProblem, knownFurnitureLines, pageFurniture } from './parsers/pdfFurniture.js';
 import {
   extractWithModel, getPdfAiSettings, hardcodingProblem, repairScript, writeScript,
   type CoderSample, type RepairCase,
@@ -25,6 +26,8 @@ import { computeHash, categorize, type ParsedTransaction } from './parsers/types
 
 const now = () => new Date().toISOString();
 const MAX_REPAIR_ROUNDS = 4;
+/** Reparaturrunden, wenn nur noch Seitenköpfe im Buchungstext stören (der Import entfernt sie ohnehin). */
+const MAX_TEXT_ROUNDS = 2;
 
 // ── Hintergrund-Warteschlange (nacheinander, damit pro Nutzer nicht zwei Skripte gleichzeitig entstehen) ──
 
@@ -74,6 +77,36 @@ export interface SampleCheck {
   saldo_ok: boolean;
   summary: string;
   at: string;
+  /** Seitenkopf/Fußzeile im Buchungstext (Beträge stimmen trotzdem) */
+  text_problem?: string;
+  /** Für diese Skript-Version wurde die Reparatur des Textproblems schon versucht */
+  text_tried?: boolean;
+}
+
+// ── Seitenköpfe und Fußzeilen ────────────────────────────────────────
+
+const FURNITURE_KEY = 'pdf_furniture';
+
+/** Je Vorlage die Zeilen, die in ihren Auszügen als Seitenkopf/Fußzeile erkannt wurden. */
+async function loadKnownFurniture(userId: string): Promise<Record<string, string[]>> {
+  const row = await prisma.setting.findFirst({ where: { userId, key: FURNITURE_KEY } });
+  const v = parseJson<Record<string, string[]>>(row?.value, {});
+  return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+}
+
+async function saveKnownFurniture(userId: string, parserId: number, lines: string[]) {
+  const all = await loadKnownFurniture(userId);
+  all[String(parserId)] = lines.slice(0, 80);
+  const value = JSON.stringify(all);
+  const row = await prisma.setting.findFirst({ where: { userId, key: FURNITURE_KEY } });
+  if (row) await prisma.setting.update({ where: { id: row.id }, data: { value } });
+  else await prisma.setting.create({ data: { userId, key: FURNITURE_KEY, value } });
+}
+
+/** Seitenköpfe/Fußzeilen aus den Buchungstexten eines gelesenen Auszugs entfernen. */
+function withoutFurniture(result: ScriptResult, layout: PdfLayout, known: Record<string, string[]>, parserId?: number | null): ScriptResult {
+  const lines = parserId ? known[String(parserId)] ?? [] : Object.values(known).flat();
+  return cleanResult(result, pageFurniture(layout, lines)).result;
 }
 
 export interface PdfReadInfo {
@@ -208,6 +241,7 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
   const text = layoutToText(layout);
   const hash = crypto.createHash('sha256').update(buffer).digest('hex');
   const settings = await getPdfAiSettings(userId);
+  const furniture = await loadKnownFurniture(userId);
 
   // 1) Freigeschaltete Skripte. Zuerst die, deren Erkennungsbegriffe passen; fremde nur, wenn sie den Auszug
   //    einwandfrei lesen (siehe tryParser).
@@ -230,7 +264,7 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
       background(`stichprobe-${sample.id}`, () => verifySample(sample.id, 'Stichprobe'));
     }
     return {
-      result,
+      result: withoutFurniture(result, layout, furniture, p.id),
       info: { mode: 'script', parser: { id: p.id, name: p.name, version: p.version, status: p.status }, sample_id: sample.id, saldo_ok: s.ok, saldo_message: s.message },
     };
   }
@@ -242,7 +276,7 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
   // Gleiche Datei schon einmal von den Modellen bestätigt? Dann ohne neue KI-Kosten wiederverwenden.
   const known = await prisma.pdfSample.findUnique({ where: { userId_file_hash: { userId, file_hash: hash } } });
   if (known?.status === 'agreed' && known.reference_json) {
-    const result = parseJson<ScriptResult>(known.reference_json, { transactions: [] });
+    const result = withoutFurniture(parseJson<ScriptResult>(known.reference_json, { transactions: [] }), layout, furniture, known.parser_id);
     background(`lernen-${known.id}`, () => learnFromSample(known.id));
     return { result, info: { mode: 'consensus', sample_id: known.id, saldo_ok: saldoCheck(result).ok, models: parseJson<Verification[]>(known.verifications, []).map(v => ({ model: v.model, agreed: !!v.agreed, error: v.error })) } };
   }
@@ -267,10 +301,11 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
 
   // 3) Gegenprüfung durch mehrere Modelle
   const v = await verifyLayout(userId, layout, settings.verifyModels);
-  const result = v.consensus ?? v.single;
-  if (!result) {
+  const raw = v.consensus ?? v.single;
+  if (!raw) {
     throw new Error(`Die KI-Modelle konnten den Auszug nicht übereinstimmend lesen.${v.errors.length ? ' ' + v.errors.join(' · ') : ''}`);
   }
+  const result = withoutFurniture(raw, layout, furniture);
   const sample = await upsertSample(userId, hash, filename, layout, {
     import_id: opts.importId,
     status: v.consensus ? 'agreed' : 'disputed',
@@ -386,13 +421,15 @@ async function createParser(userId: string, sampleId: number) {
   await improveParser(parser.id, 'erste Version');
 }
 
-interface CheckOutcome { sampleId: number; label: string; layout: PdfLayout; reference: ScriptResult | null; ok: boolean; proof: boolean; problem?: string; check: SampleCheck }
+interface CheckOutcome { sampleId: number; label: string; layout: PdfLayout; reference: ScriptResult | null; ok: boolean; proof: boolean; problem?: string; textProblem?: string; check: SampleCheck }
 
 /** Skript deterministisch gegen alle Auszüge des Layouts prüfen (ohne KI). */
 async function evaluate(script: string, version: number, samples: { id: number; filename: string; layout_json: string; reference_json: string | null; status: string }[]): Promise<CheckOutcome[]> {
   const out: CheckOutcome[] = [];
+  const layouts = new Map(samples.map(s => [s.id, parseJson<PdfLayout>(s.layout_json, { pages: 0, width: 0, lines: [] })]));
+  const known = knownFurnitureLines([...layouts.values()]);
   for (const s of samples) {
-    const layout = parseJson<PdfLayout>(s.layout_json, { pages: 0, width: 0, lines: [] });
+    const layout = layouts.get(s.id)!;
     const reference = s.status === 'agreed' ? parseJson<ScriptResult | null>(s.reference_json, null) : null;
     let result: ScriptResult | null = null;
     let problem: string | undefined;
@@ -415,9 +452,13 @@ async function evaluate(script: string, version: number, samples: { id: number; 
       }
     }
     const ok = !problem;
+    // Beträge stimmen, aber im Buchungstext steht ein Seitenkopf: kein Fehlschlag (der Import entfernt ihn),
+    // aber ein Auftrag an die Reparatur
+    const textProblem = (result && furnitureProblem(result, pageFurniture(layout, known))) || undefined;
+    if (textProblem && ok) summary += ' · Seitenkopf im Buchungstext (wird beim Import entfernt)';
     out.push({
       sampleId: s.id, label: s.filename, layout, reference, ok, proof: !!reference && equal && saldoOk,
-      problem, check: { version, equal, saldo_ok: saldoOk, summary, at: now() },
+      problem, textProblem, check: { version, equal, saldo_ok: saldoOk, summary, at: now(), ...(textProblem ? { text_problem: textProblem.split('\n')[0] } : {}) },
     });
   }
   return out;
@@ -440,11 +481,21 @@ export async function improveParser(parserId: number, reason: string) {
     const history = parseJson<any[]>(parser.history, []);
     let anchors = parseJson<LayoutAnchor[]>(parser.anchors, []);
     const refs = outcomes.filter(o => o.reference).map(o => o.reference!);
+    // Seitenkopf im Text: je Skript-Version nur einmal reparieren lassen, sonst kostet jeder neue Auszug KI-Aufrufe
+    let textRounds = samples.some(s => { const c = parseJson<SampleCheck | null>(s.check_json, null); return c?.version === parser!.version && c.text_tried; }) ? MAX_TEXT_ROUNDS : 0;
+    let textTried = textRounds > 0;
+    const needsWork = (o: CheckOutcome) => !o.ok || (!!o.textProblem && textRounds < MAX_TEXT_ROUNDS);
 
-    for (let round = 1; round <= MAX_REPAIR_ROUNDS && outcomes.some(o => !o.ok) && refs.length > 0; round++) {
-      await prisma.pdfParser.update({ where: { id: parserId }, data: { progress: `Reparatur ${round}/${MAX_REPAIR_ROUNDS}: ${outcomes.filter(o => !o.ok).length} Auszug/Auszüge weichen ab…` } });
-      const failing: RepairCase[] = outcomes.filter(o => !o.ok).map(o => ({ label: o.label, layout: o.layout, reference: o.reference, problem: o.problem || '' }));
-      const passing = outcomes.filter(o => o.ok).map(o => o.label);
+    for (let round = 1; round <= MAX_REPAIR_ROUNDS && outcomes.some(needsWork) && refs.length > 0; round++) {
+      const work = outcomes.filter(needsWork);
+      const textOnly = work.every(o => o.ok);
+      await prisma.pdfParser.update({ where: { id: parserId }, data: { progress: textOnly
+        ? `Reparatur ${round}/${MAX_REPAIR_ROUNDS}: Seitenkopf im Buchungstext bei ${work.length} Auszug/Auszügen…`
+        : `Reparatur ${round}/${MAX_REPAIR_ROUNDS}: ${outcomes.filter(o => !o.ok).length} Auszug/Auszüge weichen ab…` } });
+      const failing: RepairCase[] = work.map(o => ({ label: o.label, layout: o.layout, reference: o.reference, problem: [o.problem, o.textProblem].filter(Boolean).join('\n') }));
+      const clean = (o: CheckOutcome) => o.ok && !o.textProblem;
+      const passing = outcomes.filter(clean).map(o => o.label);
+      if (work.some(o => o.textProblem)) { textRounds++; textTried = true; }
       let draft;
       try {
         draft = await repairScript(parser.userId, settings.scriptModel, script, failing, passing, anchors);
@@ -458,9 +509,11 @@ export async function improveParser(parserId: number, reason: string) {
       const next = await evaluate(draft.script, version + 1, samples);
       const okBefore = outcomes.filter(o => o.ok).length;
       const okAfter = next.filter(o => o.ok).length;
+      const cleanBefore = outcomes.filter(clean).length;
+      const cleanAfter = next.filter(clean).length;
       // Nur übernehmen, wenn nichts schlechter wird
       const regressed = outcomes.some(o => o.ok && !next.find(n => n.sampleId === o.sampleId)?.ok);
-      if (okAfter > okBefore && !regressed) {
+      if ((okAfter > okBefore || (okAfter === okBefore && cleanAfter > cleanBefore)) && !regressed) {
         history.push({ version, script, model, created_at: now(), reason });
         script = draft.script;
         version += 1;
@@ -472,8 +525,10 @@ export async function improveParser(parserId: number, reason: string) {
     }
 
     for (const o of outcomes) {
-      await prisma.pdfSample.update({ where: { id: o.sampleId }, data: { check_json: JSON.stringify(o.check) } });
+      const check: SampleCheck = o.textProblem && textTried ? { ...o.check, text_tried: true } : o.check;
+      await prisma.pdfSample.update({ where: { id: o.sampleId }, data: { check_json: JSON.stringify(check) } });
     }
+    await saveKnownFurniture(parser.userId, parserId, knownFurnitureLines(outcomes.map(o => o.layout)));
     // Layout-Merkmale nur behalten, wenn sie auf allen korrekt gelesenen Auszügen zutreffen
     const okLayouts = outcomes.filter(o => o.ok).map(o => o.layout);
     if (okLayouts.length) anchors = pruneAnchors(anchors, okLayouts);
