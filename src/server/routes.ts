@@ -104,7 +104,7 @@ router.get('/analysis/monthly', async (req: Request, res: Response) => {
     `;
     const params: any[] = [];
     sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    sql += excludeTransfersSql(params, userId);
+    sql += excludeTransfersSql();
     sql += ' GROUP BY month ORDER BY month ASC';
 
     const rows = await prisma.$queryRawUnsafe(sql, ...params);
@@ -134,7 +134,7 @@ router.get('/analysis/categories', async (req: Request, res: Response) => {
     const params: any[] = [userId, direction];
 
     sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    sql += excludeTransfersSql(params, userId);
+    sql += excludeTransfersSql();
     if (year) { sql += ` AND strftime('%Y', t.bu_date) = ?`; params.push(year); }
     if (month) { sql += ` AND strftime('%m', t.bu_date) = ?`; params.push(month.padStart(2, '0')); }
     if (dateFrom) { sql += ` AND t.bu_date >= ?`; params.push(dateFrom); }
@@ -167,7 +167,7 @@ router.get('/analysis/summary', async (req: Request, res: Response) => {
     `;
     const params: any[] = [];
     sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    sql += excludeTransfersSql(params, userId);
+    sql += excludeTransfersSql();
 
     const totals: any[] = await prisma.$queryRawUnsafe(sql, ...params);
     const importLog = await prisma.importLog.findMany({
@@ -667,20 +667,16 @@ router.post('/categories', async (req: Request, res: Response) => {
   }
 });
 
-// Update a category (rename and/or change type)
+// Update a category (rename)
 router.patch('/categories/:id', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const id = parseInt(req.params.id as string);
-    const { name, category_type } = req.body;
+    const { name } = req.body;
     const cat = await prisma.category.findFirst({ where: { id, userId } });
     if (!cat) return res.status(404).json({ error: 'Kategorie nicht gefunden' });
 
     const data: any = {};
-
-    if (category_type !== undefined && ['default', 'savings', 'transfer'].includes(category_type)) {
-      data.category_type = category_type;
-    }
 
     if (name !== undefined) {
       if (typeof name !== 'string' || name.trim().length === 0) {
@@ -1056,7 +1052,7 @@ router.get('/analysis/flow', async (req: Request, res: Response) => {
     let baseSql = ' WHERE 1=1';
     const params: any[] = [];
     baseSql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    baseSql += excludeTransfersSql(params, userId);
+    baseSql += excludeTransfersSql();
     if (year) { baseSql += ` AND strftime('%Y', t.bu_date) = ?`; params.push(year); }
     if (month) { baseSql += ` AND strftime('%m', t.bu_date) = ?`; params.push(month.padStart(2, '0')); }
     if (dateFrom) { baseSql += ` AND t.bu_date >= ?`; params.push(dateFrom); }
@@ -1155,7 +1151,7 @@ router.get('/analysis/daily', async (req: Request, res: Response) => {
       params.push(targetYear);
     }
     sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    sql += excludeTransfersSql(params, userId);
+    sql += excludeTransfersSql();
     sql += ' GROUP BY t.bu_date ORDER BY t.bu_date ASC';
 
     const rows = await prisma.$queryRawUnsafe(sql, ...params);
@@ -1175,7 +1171,7 @@ router.get('/analysis/category-monthly', async (req: Request, res: Response) => 
     let baseSql = ' WHERE t.direction = \'debit\'';
     const params: any[] = [];
     baseSql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
-    baseSql += excludeTransfersSql(params, userId);
+    baseSql += excludeTransfersSql();
     if (year) { baseSql += ` AND strftime('%Y', t.bu_date) = ?`; params.push(year); }
     if (dateFrom) { baseSql += ` AND t.bu_date >= ?`; params.push(dateFrom); }
     if (dateTo) { baseSql += ` AND t.bu_date <= ?`; params.push(dateTo); }

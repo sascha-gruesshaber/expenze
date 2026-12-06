@@ -1,6 +1,6 @@
 export interface DefaultCategory {
   name: string;
-  type: 'default' | 'savings' | 'transfer' | 'fallback';
+  type: 'default' | 'fallback';
 }
 
 export const DEFAULT_CATEGORIES: DefaultCategory[] = [
@@ -36,9 +36,7 @@ export const DEFAULT_CATEGORIES: DefaultCategory[] = [
   { name: 'Mieteinnahmen', type: 'default' },
   { name: 'Nebeneinkünfte', type: 'default' },
   { name: 'Einspeisung Photovoltaik', type: 'default' },
-  { name: 'Sparen & Anlage', type: 'savings' },
   { name: 'Bargeldabhebung', type: 'default' },
-  { name: 'Umbuchung & Übertrag', type: 'transfer' },
   { name: 'Sonstiges', type: 'fallback' },
 ];
 
@@ -59,14 +57,12 @@ export const DEFAULT_RULES = [
   { pattern: 'BAHN|DB Vertrieb|FLIXBUS|MVV|ÖPNV|Nahverkehr', category: 'ÖPNV & Nahverkehr' },
   { pattern: 'FLUG|LUFTHANSA|TAXI|UBER|BOOKING|AIRBNB|Hotel', category: 'Reisen & Urlaub' },
   { pattern: 'Kontoführung|Abschluss', category: 'Bankgebühren' },
-  { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|\\bDepot\\b|\\bETF\\b', category: 'Sparen & Anlage' },
   { pattern: 'LIEFERANDO|PIZZA|MCDONALDS|BURGER KING|SUBWAY|STARBUCKS|RESTAURANT|IMBISS', category: 'Restaurant & Lieferdienst' },
   { pattern: 'SPOTIFY|NETFLIX|DISNEY|APPLE\\.COM|GOOGLE \\*|DAZN|YOUTUBE', category: 'Abonnements & Streaming' },
   { pattern: 'PAYPAL', category: 'Online Shopping' },
   { pattern: 'Miete|Kaltmiete|Warmmiete|Mietvertrag', category: 'Wohnen & Miete' },
   { pattern: 'GEHALT|LOHN|Bezüge|Entgelt', category: 'Gehalt & Lohn' },
   { pattern: 'Geldautomat|Abhebung|ATM', category: 'Bargeldabhebung' },
-  { pattern: 'Umbuchung|Übertrag|Eigenübertrag|Kontoübertrag|Sparübertrag|eigenes Konto', category: 'Umbuchung & Übertrag' },
   { pattern: 'TÜV|ADAC|Werkstatt|KFZ|Reparatur Auto', category: 'Auto & Werkstatt' },
   { pattern: 'FITNESSSTUDIO|GYM|MCFIT|FITX|Sportverein', category: 'Sport & Fitness' },
   { pattern: 'KINO|THEATER|KONZERT|EVENTIM|TICKETMASTER', category: 'Freizeit & Unterhaltung' },

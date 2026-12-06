@@ -36,9 +36,8 @@ export async function upsertSetting(key: string, value: string, userId: string) 
 }
 
 // Helper: exclude transfer categories (Umbuchungen) from analysis queries
-export function excludeTransfersSql(params: any[], userId: string): string {
-  params.push(userId);
-  return ` AND t.is_transfer = 0 AND COALESCE(t.category, '') NOT IN (SELECT name FROM categories WHERE category_type = 'transfer' AND userId = ?)`;
+export function excludeTransfersSql(): string {
+  return ' AND t.is_transfer = 0';
 }
 
 // Helper: build account filter SQL clause (user-scoped)

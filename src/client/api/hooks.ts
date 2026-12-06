@@ -259,7 +259,7 @@ export interface MonthlyData {
 }
 
 /** Kategorie-Typen wie auf dem Server (src/server/defaultRules.ts) */
-export type CategoryType = 'default' | 'savings' | 'transfer' | 'fallback';
+export type CategoryType = 'default' | 'fallback';
 
 export interface CategoryData {
   category: string;
@@ -842,7 +842,7 @@ export function useCreateCategory() {
 export function useUpdateCategoryMeta() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: number; name?: string; category_type?: CategoryType }) =>
+    mutationFn: ({ id, ...data }: { id: number; name?: string }) =>
       apiPatch<{ id: number; name: string; category_type: string }>(`/categories/${id}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['categoryList'] });
@@ -1337,7 +1337,7 @@ export interface FlowAccount {
 
 export interface FlowMonth {
   month: string; income: number; expenses: number;
-  saved_accounts: number; saved_category: number; rental: number; rest: number;
+  saved_accounts: number; rental: number; rest: number;
   saved: number; savings_rate: number | null;
   by_account: Record<string, number>;
 }
@@ -1345,8 +1345,8 @@ export interface FlowMonth {
 export interface FlowSummary {
   from: string | null; to: string | null; latest_date: string | null;
   income: number; expenses: number;
-  /** total = Einnahmen − Ausgaben − Zuschuss Vermietung = accounts + category + rest */
-  saved: { total: number; accounts: number; category: number; rest: number };
+  /** total = Einnahmen − Ausgaben − Zuschuss Vermietung = accounts + rest */
+  saved: { total: number; accounts: number; rest: number };
   savings_rate: number | null;
   rental: { net: number; income: number; expenses: number; categories: { category: string; total: number }[] };
   income_categories: { category: string; total: number }[];

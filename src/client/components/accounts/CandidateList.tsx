@@ -30,9 +30,10 @@ export function CandidateList({ items, ignored, onCreate }: {
     <div className="bg-surface rounded-2xl shadow-card border border-border p-5">
       <div className="font-heading font-semibold text-[15px] text-text">Sind das eigene Konten?</div>
       <div className="text-[12px] text-text-3 mt-0.5 mb-3">
-        An diese Empfänger gehen Buchungen, die als Sparen oder Umbuchung eingeordnet sind. Als eigenes Konto angelegt,
-        zählen sie als Geldfluss dorthin: Du siehst, wie viel hinein- und wieder herausgeflossen ist. Ein Klick auf
-        die Zeile zeigt die letzten Buchungen.
+        Diese Buchungen sind als Umbuchung markiert, haben aber noch kein Gegenkonto und zählen deshalb nirgends mit.
+        Als eigenes Konto angelegt, zählen sie als Geldfluss dorthin: Du siehst, wie viel hinein- und wieder
+        herausgeflossen ist. Ist es keine Umbuchung, öffne die Buchungen und entferne das Häkchen. Ein Klick auf die
+        Zeile zeigt die letzten Buchungen.
       </div>
 
       {items.length === 0 ? (

@@ -128,7 +128,7 @@ async function aggregateRows(userId: string, q: Record<string, string | undefine
   const sql = `SELECT ${expr} as key,
       COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses,
       COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount ELSE 0 END), 0) as income,
-      COUNT(*) as count${FROM}${where}${excludeTransfersSql(params, userId)}
+      COUNT(*) as count${FROM}${where}${excludeTransfersSql()}
     GROUP BY key`;
   const rows: any[] = serialize(await prisma.$queryRawUnsafe(sql, ...params));
   const metric = q.direction === 'credit' ? 'income' : 'expenses';
@@ -203,7 +203,7 @@ export function buildTools(userId: string) {
     const totals: any[] = await prisma.$queryRawUnsafe(
       `SELECT COUNT(*) as total,
         COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount ELSE 0 END), 0) as income,
-        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses${FROM}${where}${excludeTransfersSql(sumParams, userId)}`,
+        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses${FROM}${where}${excludeTransfersSql()}`,
       ...sumParams,
     );
     const all: any[] = await prisma.$queryRawUnsafe(`SELECT COUNT(*) as total, COALESCE(SUM(t.amount), 0) as sum${FROM}${where}`, ...params);
@@ -327,7 +327,7 @@ export function buildTools(userId: string) {
     return {
       ...f,
       months: f.months.slice(-36),
-      note: 'saved.total = income − expenses − rental.net = saved.accounts (Spar-/Anlagekonten netto) + saved.category (Sparkategorien ohne Konto) + saved.rest (rechnerisch auf dem Girokonto geblieben). Kursgewinne sind nicht enthalten.',
+      note: 'saved.total = income − expenses − rental.net = saved.accounts (Spar-/Anlagekonten netto) + saved.rest (rechnerisch auf dem Girokonto geblieben, einschließlich Umbuchungen ohne zugeordnetes Gegenkonto). Kursgewinne sind nicht enthalten.',
     };
   }));
 
@@ -463,7 +463,7 @@ export function buildTools(userId: string) {
     const args = await clean(raw);
     const q = pickFilter(args);
     const { where, params } = await buildTransactionFilter(q, userId);
-    const transfers = args.include_transfers ? '' : excludeTransfersSql(params, userId);
+    const transfers = args.include_transfers ? '' : excludeTransfersSql();
     const rows: any[] = await prisma.$queryRawUnsafe(
       `SELECT t.bu_date as date, t.amount, t.direction, t.counterparty, COALESCE(t.category, 'Sonstiges') as category, t.account_id, a.name as account,
          SUBSTR(COALESCE(t.purpose, t.description, ''), 1, 80) as purpose${FROM}${where}${transfers} ORDER BY t.bu_date ASC LIMIT 3000`,
@@ -527,7 +527,7 @@ export async function buildSystemPrompt(userId: string): Promise<string> {
   const fmt = (d?: string | null) => d ? d.split('-').reverse().join('.') : '—';
   const latestMonth = latest?.slice(0, 7);
   const prevMonth = latest ? new Date(Date.UTC(+latest.slice(0, 4), +latest.slice(5, 7) - 2, 1)).toISOString().slice(0, 7) : undefined;
-  const TYPE_LABEL: Record<string, string> = { transfer: 'Umbuchung', savings: 'Sparen', fallback: 'Auffang' };
+  const TYPE_LABEL: Record<string, string> = { fallback: 'Auffang' };
 
   return `Du bist der Finanzassistent von expenze, einer persönlichen Finanz-App. Du arbeitest wie ein aufmerksamer Analyst: erst Daten holen, dann knapp und konkret antworten.
 

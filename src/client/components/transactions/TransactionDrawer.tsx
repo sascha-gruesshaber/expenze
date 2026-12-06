@@ -84,7 +84,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const ownZone = zoneOf(accounts.find(a => a.id === tx.account_id)?.account_type);
   /** Was die Umbuchung bedeutet, aus den Zonen beider Konten */
   const meaning = (() => {
-    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Mit Gegenkonto erscheint sie unter „Geldflüsse“.';
+    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Mit Gegenkonto erscheint sie unter „Geldflüsse“. Ist es keine Umbuchung, entferne das Häkchen: Dann bekommt die Buchung wieder eine Kategorie.';
     const other = zoneOf(counter.account_type);
     if (ownZone === other) return `Beide Konten gehören zu „${ZONE_LABELS[other]}“: neutral.`;
     const [from, to] = outgoing ? [ownZone, other] : [other, ownZone];
@@ -130,7 +130,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
         </div>
 
         <div className="px-6 py-4 space-y-5">
-          <section>
+          {!isTransfer && <section>
             <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-2">Kategorie</div>
             <div className="flex items-center gap-2">
               <CategoryTag transaction={tx} />
@@ -144,7 +144,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
               {locked ? <Unlock size={12} /> : <Lock size={12} />}
               {locked ? 'Freigeben (Regeln dürfen wieder ändern)' : 'Festschreiben (Regeln und KI ändern sie nicht mehr)'}
             </button>
-          </section>
+          </section>}
 
           {(tx.description || tx.purpose) && (
             <section>

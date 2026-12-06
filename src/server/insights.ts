@@ -36,14 +36,12 @@ function accountWhere(userId: string, scope?: Scope) {
   return { userId, is_active: true, ...(scope?.includeSavings ? {} : { account_type: { notIn: NON_EVERYDAY_TYPES } }) };
 }
 
-/** Buchungen für Auswertungen: aktive Alltagskonten (bzw. Filter), keine Umbuchungen, keine Transfer-Kategorien. */
+/** Buchungen für Auswertungen: aktive Alltagskonten (bzw. Filter), keine Umbuchungen. */
 async function analysisTransactions(userId: string, sinceIso?: string, scope?: Scope): Promise<Tx[]> {
-  const transferCats = (await prisma.category.findMany({ where: { userId, category_type: 'transfer' }, select: { name: true } })).map(c => c.name);
   return prisma.transaction.findMany({
     where: {
       account: accountWhere(userId, scope),
       is_transfer: false,
-      ...(transferCats.length ? { NOT: { category: { in: transferCats } } } : {}),
       ...(sinceIso ? { bu_date: { gte: sinceIso } } : {}),
     },
     select: { id: true, bu_date: true, amount: true, direction: true, counterparty: true, creditor_id: true, category: true, account_id: true },
@@ -429,7 +427,7 @@ export async function balanceHistory(userId: string, scope?: Scope) {
 
 /**
  * Netto-Ausgaben je Kategorie und Monat (Erstattungen abgezogen) sowie Einnahmen,
- * Ausgaben, Sparen (Sparkategorien plus Netto-Zuflüsse auf Spar- und Anlagekonten), Zuschuss zur
+ * Ausgaben, Sparen (Netto-Zuflüsse auf Spar- und Anlagekonten), Zuschuss zur
  * Vermietung und Sparquote je Monat. Endet beim Monat der neuesten Buchung.
  */
 export async function categoryTrend(userId: string, monthCount = 12, scope?: Scope, until?: string) {
@@ -439,7 +437,6 @@ export async function categoryTrend(userId: string, monthCount = 12, scope?: Sco
   const months = Array.from({ length: monthCount }, (_, i) => new Date(Date.UTC(y, m - monthCount + i, 1)).toISOString().slice(0, 7));
   const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   const txs = (await analysisTransactions(userId, `${months[0]}-01`, scope)).filter(t => t.bu_date && t.bu_date <= end);
-  const savingsCats = new Set((await prisma.category.findMany({ where: { userId, category_type: 'savings' }, select: { name: true } })).map(c => c.name));
 
   const debitSum = new Map<string, number>();
   const creditSum = new Map<string, number>();
@@ -461,7 +458,6 @@ export async function categoryTrend(userId: string, monthCount = 12, scope?: Sco
     const amt = t.amount || 0;
     if (t.direction === 'credit' && !isExpenseCat(cat)) { income[i] += amt; continue; }
     const signed = t.direction === 'credit' ? -amt : amt;
-    if (savingsCats.has(cat)) { savings[i] += signed; continue; }
     const row = perCat.get(cat) || months.map(() => 0);
     row[i] += signed;
     perCat.set(cat, row);
