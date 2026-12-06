@@ -88,7 +88,7 @@ async function migrateOrphanedData() {
 
 app.listen(PORT, () => {
   console.log(`\n  expenze running at http://localhost:${PORT}\n`);
-  migrateOrphanedData();
   resetBusyParsers().catch(e => console.error('PDF-Skripte:', e));
-  startImportWorker().catch(e => console.error('Import-Worker:', e));
+  // Erst die Datenumstellungen, dann der Import: Ein fortgesetzter Import soll die neuen Regeln sehen
+  migrateOrphanedData().finally(() => startImportWorker().catch(e => console.error('Import-Worker:', e)));
 });

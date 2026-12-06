@@ -95,14 +95,15 @@ function parseLine61(line: string): {
 } | null {
   // Format: YYMMDD[MMDD][C|D|RC|RD][letter?]Amount[,decimals]NtypeREF
   const m = line.match(
-    /^(\d{6})(\d{4})?(R?[CD])([A-Z]?)(\d+,\d{0,2})([A-Z]{4})(.*)/
+    /^(\d{6})(\d{4})?(R?[CD])([A-Z]?)(\d+,\d{0,2})([A-Z][A-Z0-9]{3})(.*)/
   );
   if (!m) return null;
 
   const [, valueDateRaw, bookDateRaw, cdMark, , amountStr, typeCode, reference] = m;
 
+  // RC = Storno einer Gutschrift (Abgang), RD = Storno einer Belastung (Zugang)
   const direction: 'credit' | 'debit' =
-    cdMark === 'C' || cdMark === 'RC' ? 'credit' : 'debit';
+    cdMark === 'C' || cdMark === 'RD' ? 'credit' : 'debit';
 
   const amount = parseFloat(amountStr.replace(',', '.'));
 
@@ -180,8 +181,11 @@ function parseStatement(block: string): MT940Statement {
       .map(([, v]) => v)
       .join('');
     const allText = joined || current86;
-    const ibanMatch = allText.match(/IBAN:\s*([A-Z]{2}\d{2}[\dA-Z]{8,30})/);
-    const bicMatch = allText.match(/BIC:\s*([A-Z]{4}[A-Z]{2}[A-Z\d]{2}(?:[A-Z\d]{3})?)/);
+    // SEPA-Auszüge deutscher Banken nennen das Gegenkonto in ?31 (IBAN) und ?30 (BIC)
+    const sub31 = (subfields.get('31') || '').replace(/\s/g, '').match(/^[A-Z]{2}\d{2}[\dA-Z]{8,30}$/);
+    const sub30 = (subfields.get('30') || '').trim().match(/^[A-Z]{4}[A-Z]{2}[A-Z\d]{2}(?:[A-Z\d]{3})?$/);
+    const ibanMatch = sub31 ? [sub31[0], sub31[0]] : allText.match(/IBAN:\s*([A-Z]{2}\d{2}[\dA-Z]{8,30})/);
+    const bicMatch = sub30 ? [sub30[0], sub30[0]] : allText.match(/BIC:\s*([A-Z]{4}[A-Z]{2}[A-Z\d]{2}(?:[A-Z\d]{3})?)/);
     const credMatch = allText.match(/CRED[+:]\s*([A-Z]{2}\d{2}[A-Z\d]+)/);
     const mrefMatch = allText.match(/MREF[+:]\s*([^\s?]+)/);
 

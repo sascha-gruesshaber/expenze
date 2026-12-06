@@ -120,10 +120,9 @@ export async function planDuplicates(transactions: ParsedTransaction[], userId: 
 
   // 1. Exakte Treffer (gleicher Hash) zuerst
   transactions.forEach((tx, i) => {
-    if (existingHashes.has(tx.hash)) {
-      take(dedupKeys[i]);
-      isDuplicate[i] = true;
-    }
+    // Der Hash allein reicht nicht: PDF- und KI-CSV-Hashes enthalten das Konto nicht, gleiche Buchungen
+    // auf zwei Konten (z. B. Kontoführung 4,90 €) sind keine Dubletten. Der Schlüssel enthält das Konto.
+    if (existingHashes.has(tx.hash) && take(dedupKeys[i])) isDuplicate[i] = true;
   });
   // 2. Übrige über die Anzahl je Schlüssel
   transactions.forEach((_tx, i) => {
@@ -140,6 +139,7 @@ interface InMemoryAccount {
   iban: string | null;
   account_number: string | null;
   bank: string;
+  is_virtual: boolean;
 }
 
 async function resolveAccountInMemory(
@@ -149,9 +149,23 @@ async function resolveAccountInMemory(
 ): Promise<number> {
   const hasIban = !!tx.iban;
   const hasAccNum = tx.account_number !== '' && tx.account_number !== 'unknown';
+  const norm = (s: string | null) => (s || '').replace(/\s/g, '').toUpperCase();
+  const bare = (s: string | null) => norm(s).replace(/^0+/, '');
+  // Kontonummer steckt am Ende der IBAN (letzte 10 Stellen); irgendwo in der IBAN zählt nur bei langen Nummern
+  const ibanHolds = (iban: string | null, accNum: string | null) => {
+    const n = bare(accNum);
+    if (n.length < 5 || !iban) return false;
+    return bare(norm(iban).slice(-10)) === n || (n.length >= 8 && norm(iban).slice(4).includes(n));
+  };
+
+  // Datei nennt kein Konto: ein Konto je Bank dafür, statt Buchungen ohne Konto oder jedes Mal ein neues
+  if (!hasIban && !hasAccNum) {
+    const existing = accounts.find(a => !a.iban && !a.account_number && a.bank === tx.bank_name && !a.is_virtual);
+    if (existing) return existing.id;
+  }
 
   if (hasIban) {
-    const existing = accounts.find(a => a.iban === tx.iban);
+    const existing = accounts.find(a => norm(a.iban) === norm(tx.iban));
     if (existing) {
       if (!existing.account_number && hasAccNum) {
         await prisma.bankAccount.update({ where: { id: existing.id }, data: { account_number: tx.account_number } });
@@ -162,7 +176,7 @@ async function resolveAccountInMemory(
   }
 
   if (hasAccNum) {
-    const existing = accounts.find(a => a.account_number === tx.account_number);
+    const existing = accounts.find(a => !!a.account_number && bare(a.account_number) === bare(tx.account_number));
     if (existing) {
       if (!existing.iban && hasIban) {
         await prisma.bankAccount.update({ where: { id: existing.id }, data: { iban: tx.iban } });
@@ -173,7 +187,7 @@ async function resolveAccountInMemory(
   }
 
   if (hasAccNum) {
-    const match = accounts.find(a => a.iban && a.iban.includes(tx.account_number));
+    const match = accounts.find(a => ibanHolds(a.iban, tx.account_number));
     if (match) {
       if (!match.account_number) {
         await prisma.bankAccount.update({ where: { id: match.id }, data: { account_number: tx.account_number } });
@@ -184,7 +198,7 @@ async function resolveAccountInMemory(
   }
 
   if (hasIban) {
-    const match = accounts.find(a => a.account_number && tx.iban!.includes(a.account_number));
+    const match = accounts.find(a => ibanHolds(tx.iban, a.account_number));
     if (match) {
       if (!match.iban) {
         await prisma.bankAccount.update({ where: { id: match.id }, data: { iban: tx.iban } });
@@ -199,7 +213,7 @@ async function resolveAccountInMemory(
   const suffix = digits.length >= 4 ? ` ···${digits.slice(-4)}` : '';
   const genericFormat = /^(MT940|CAMT|CAMT\.?052|CSV|PDF)\b/i.test(tx.bank_name || '') || /KI-generisch/i.test(tx.bank_name || '');
   const base = tx.bank_name === 'C24' ? 'C24 Smartkonto' : genericFormat || !tx.bank_name ? 'Girokonto' : `${tx.bank_name} Girokonto`;
-  const name = base + suffix;
+  const name = base + (suffix || (!hasIban && !hasAccNum ? ' (ohne Kontonummer)' : ''));
   const account = await prisma.bankAccount.create({
     data: {
       name,
@@ -211,7 +225,7 @@ async function resolveAccountInMemory(
       userId,
     },
   });
-  accounts.push({ id: account.id, iban: account.iban, account_number: account.account_number, bank: account.bank });
+  accounts.push({ id: account.id, iban: account.iban, account_number: account.account_number, bank: account.bank, is_virtual: false });
   return account.id;
 }
 
@@ -246,13 +260,22 @@ async function getSetting(key: string, userId: string) {
 
 async function parseJob(jobId: number) {
   const job = await prisma.importLog.findUnique({ where: { id: jobId } });
-  if (!job || !job.userId || !job.file_data) return;
+  if (!job) return;
+  // Ohne Datei gäbe es nichts zu tun, und der Worker zöge denselben Job endlos wieder
+  if (!job.userId || !job.file_data) {
+    await prisma.importLog.updateMany({ where: { id: jobId, status: 'queued' }, data: { status: 'error', error: 'Datei nicht mehr vorhanden. Bitte erneut hochladen.', updated_at: now() } });
+    return;
+  }
   const userId = job.userId;
   const filename = job.filename || 'import';
+  // Ergebnis nur eintragen, solange der Job noch analysiert wird: Wurde er inzwischen verworfen, bleibt er es
+  const setJob = async (id: number, data: Prisma.ImportLogUpdateManyMutationInput) => {
+    await prisma.importLog.updateMany({ where: { id, status: 'parsing' }, data: { ...data, updated_at: now() } });
+  };
   const buffer = Buffer.from(job.file_data);
   const ext = filename.toLowerCase().split('.').pop() || '';
 
-  await setJob(jobId, { status: 'parsing', error: null });
+  await prisma.importLog.updateMany({ where: { id: jobId, status: 'queued' }, data: { status: 'parsing', error: null, updated_at: now() } });
 
   try {
     const aiAllowed = (await getSetting('ai_import_allowed', userId)) === 'true';
@@ -340,10 +363,16 @@ async function parseJob(jobId: number) {
 
 async function importJob(jobId: number) {
   const job = await prisma.importLog.findUnique({ where: { id: jobId } });
-  if (!job || !job.userId || !job.preview_json) return;
+  if (!job) return;
+  if (!job.userId || !job.preview_json) {
+    await setJob(jobId, { status: 'error', error: 'Vorschau nicht mehr vorhanden. Bitte erneut hochladen.' });
+    return;
+  }
   const userId = job.userId;
 
-  await setJob(jobId, { status: 'importing' });
+  // Nur starten, wenn der Job noch bestätigt ist (nicht inzwischen verworfen)
+  const started = await prisma.importLog.updateMany({ where: { id: jobId, status: 'confirmed' }, data: { status: 'importing', updated_at: now() } });
+  if (started.count === 0) return;
 
   try {
     const preview = JSON.parse(job.preview_json) as StoredPreview;
@@ -358,7 +387,7 @@ async function importJob(jobId: number) {
 
     const rawAccounts = await prisma.bankAccount.findMany({
       where: { userId },
-      select: { id: true, iban: true, account_number: true, bank: true },
+      select: { id: true, iban: true, account_number: true, bank: true, is_virtual: true },
     });
     const accounts: InMemoryAccount[] = rawAccounts.map(a => ({ ...a }));
     const accountCache = new Map<string, number>();
@@ -372,14 +401,12 @@ async function importJob(jobId: number) {
       p.processed++;
       if (isDuplicate[idx]) { duplicates++; continue; }
 
-      const accountKey = tx.iban || tx.account_number || '';
-      let accountId: number | null = null;
-      if (accountKey) {
-        accountId = accountCache.get(accountKey) ?? null;
-        if (accountId === null) {
-          accountId = await resolveAccountInMemory(tx, userId, accounts);
-          accountCache.set(accountKey, accountId);
-        }
+      // Jede Buchung bekommt ein Konto: Ohne wäre sie unsichtbar, nicht löschbar und nie eine Dublette
+      const accountKey = tx.iban || (tx.account_number !== 'unknown' && tx.account_number) || `bank:${tx.bank_name}`;
+      let accountId = accountCache.get(accountKey);
+      if (accountId === undefined) {
+        accountId = await resolveAccountInMemory(tx, userId, accounts);
+        accountCache.set(accountKey, accountId);
       }
 
       const { category, matched } = categorizeWithRulesDetailed(tx.description || '', tx.counterparty || '', dbRules, {

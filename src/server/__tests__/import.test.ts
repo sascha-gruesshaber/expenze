@@ -151,6 +151,82 @@ describe('Import-Jobs', () => {
   });
 });
 
+describe('Import: Konto, Abbruch, Sackgassen', () => {
+  const NO_ACCOUNT_HEADER = 'Datum;Empfaenger;Zweck;Betrag';
+  const noAccountCsv = (amount: string) => [NO_ACCOUNT_HEADER, `15.01.2025;REWE;Einkauf;${amount}`].join('\n');
+  async function noAccountTemplate() {
+    const { prisma } = await import('../prisma.js');
+    await prisma.bankTemplate.create({
+      data: {
+        id: 'test-ohne-konto', name: 'Ohne Konto', is_builtin: false, enabled: true, userId: 'test-user-id',
+        created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+        config: JSON.stringify({
+          detection: { headerStartsWith: NO_ACCOUNT_HEADER }, csv: { delimiter: ';', minColumnsPerRow: 4 },
+          columns: { bu_date: { column: 'Datum' }, counterparty: { column: 'Empfaenger' }, purpose: { column: 'Zweck' }, amount: { column: 'Betrag' } },
+          descriptionTemplate: '{purpose}', hashFields: ['bu_date', 'amount', 'direction', 'counterparty'],
+        }),
+      },
+    });
+    invalidateTemplateCache();
+    return prisma;
+  }
+
+  it('gibt Buchungen aus einer Datei ohne Kontospalte ein Konto und erkennt sie beim nächsten Mal als Dublette', async () => {
+    const prisma = await noAccountTemplate();
+    const first = await importAndConfirm(noAccountCsv('-12,50'), 'a.csv');
+    expect(first.records_imported).toBe(1);
+    expect(await prisma.transaction.count({ where: { account_id: null } })).toBe(0);
+    expect((await api().get('/api/transactions/page')).body.total).toBe(1);
+
+    // Zweite Datei: dieselbe Buchung plus eine neue, kein zweites Konto
+    const second = await importAndConfirm([noAccountCsv('-12,50'), '16.01.2025;ALDI;Einkauf;-8.40'].join('\n'), 'b.csv');
+    expect(second.records_imported).toBe(1);
+    expect(await prisma.bankAccount.count()).toBe(1);
+    expect((await prisma.transaction.findFirstOrThrow({ where: { counterparty: 'ALDI' } })).amount).toBe(8.4);
+  });
+
+  it('überspringt Zeilen ohne lesbaren Betrag', async () => {
+    await noAccountTemplate();
+    const id = await upload([noAccountCsv('-12,50'), '16.01.2025;ALDI;Einkauf;'].join('\n'));
+    const job = await waitFor(id, ['needs_review', 'error']);
+    expect(job.total).toBe(1);
+  });
+
+  it('verwirft mit einem abgebrochenen Import auch dessen schon geschriebene Buchungen', async () => {
+    const { prisma } = await import('../prisma.js');
+    const job = await importAndConfirm(TEST_CSV);
+    await prisma.importLog.update({ where: { id: job.id }, data: { status: 'error' } });
+    const res = await api().delete(`/api/imports/${job.id}`);
+    expect(res.body.deleted_transactions).toBe(1);
+    expect(await prisma.transaction.count()).toBe(0);
+  });
+
+  it('reiht einen erledigten Import nicht über die Vorlagen-Auswahl wieder ein und hängt den Worker nicht auf', async () => {
+    const { prisma } = await import('../prisma.js');
+    const job = await importAndConfirm(TEST_CSV);
+    expect((await api().post(`/api/imports/${job.id}/template`).send({ templateId: 'test-volksbank' })).status).toBe(409);
+    // Ein eingereihter Job ohne Datei endet als Fehler statt den Worker endlos zu beschäftigen
+    await prisma.importLog.update({ where: { id: job.id }, data: { status: 'queued' } });
+    const { kickWorker } = await import('../importManager.js');
+    await kickWorker();
+    expect((await waitFor(job.id, ['error'])).status).toBe('error');
+  });
+
+  it('hält gleiche Buchungen auf zwei Konten nicht für Dubletten', async () => {
+    const { planDuplicates } = await import('../importManager.js');
+    const a = await seedAccount({ name: 'A', iban: 'DE11111111111111111111' });
+    const { prisma } = await import('../prisma.js');
+    const base = { account_number: '', bu_date: '2025-01-31', amount: 4.9, direction: 'debit', hash: 'gleich' };
+    const { computeDedupKey } = await import('../importManager.js');
+    await prisma.transaction.create({ data: { account_id: a.id, account_number: '', bu_date: base.bu_date, amount: 4.9, direction: 'debit', hash: 'gleich', dedup_key: computeDedupKey({ ...base, iban: 'DE11111111111111111111' }) } });
+    const plan = await planDuplicates([
+      { ...base, iban: 'DE22222222222222222222' } as any,
+      { ...base, iban: 'DE11111111111111111111' } as any,
+    ], 'test-user-id');
+    expect(plan.isDuplicate).toEqual([false, true]);
+  });
+});
+
 describe('DELETE /api/imports/:id', () => {
   it('löscht nur die Buchungen dieses Imports, auch bei gleichem Dateinamen', async () => {
     const first = await importAndConfirm(TEST_CSV, 'Umsaetze.csv');
