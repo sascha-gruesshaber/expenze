@@ -81,6 +81,92 @@ export function parseCSVRows(text: string, delimiter: string): string[][] {
   return rows;
 }
 
+/**
+ * Wie viele Zeilen am Dateianfang nach der Kopfzeile durchsucht werden. Manche Banken
+ * (DKB, Sparkasse, Visa-Kreditkarten) schreiben vor die Kopfzeile einen Vorspann mit
+ * Kontoinfo, Zeitraum und Leerzeilen; der ist immer kurz.
+ */
+export const HEADER_SCAN_LINES = 30;
+
+/** Zeile für den Kopfzeilen-Vergleich: ohne BOM und Rand-Leerraum. */
+export function normalizeHeaderLine(line: string): string {
+  return line.replace(/^\uFEFF/, '').trim();
+}
+
+/** Die ersten Zeilen des Texts, in denen die Kopfzeile stehen kann. */
+export function headerCandidateLines(text: string): string[] {
+  return text.split(/\r?\n/, HEADER_SCAN_LINES);
+}
+
+/**
+ * Index der ersten Zeile, die dem Erkennungsmerkmal einer Vorlage entspricht
+ * (`exact`: ganze Zeile gleich, `prefix`: Zeile beginnt damit), oder -1.
+ */
+export function findHeaderLineIndex(text: string, detector: string, mode: 'exact' | 'prefix'): number {
+  const det = normalizeHeaderLine(detector);
+  if (!det) return -1;
+  const lines = headerCandidateLines(text);
+  for (let i = 0; i < lines.length; i++) {
+    const line = normalizeHeaderLine(lines[i]);
+    if (mode === 'exact' ? line === det : line.startsWith(det)) return i;
+  }
+  return -1;
+}
+
+const DATE_LIKE = /^\d{1,4}[.\-/]\d{1,2}[.\-/]\d{2,4}/;
+const AMOUNT_LIKE = /^[-+−]?\d[\d.,]*\s*(€|EUR)?[-+]?$/i;
+
+/**
+ * Kopfzeile ohne Vorlage schätzen (für die KI-Erkennung unbekannter CSVs).
+ * Die Kopfzeile ist die erste Zeile, die so viele Spalten hat wie die meisten
+ * Datenzeilen (mindestens 3) und keine Datums- oder Betragswerte enthält.
+ * Vorspann-Zeilen wie `Kontonummer:;DE00…;` haben weniger Spalten.
+ * Gibt 0 zurück, wenn nichts Besseres gefunden wird.
+ */
+export function guessHeaderLineIndex(text: string): number {
+  const lines = headerCandidateLines(text);
+  const nonEmpty = lines.filter(l => normalizeHeaderLine(l));
+  if (nonEmpty.length === 0) return 0;
+  const delimiter = detectDelimiter(nonEmpty.join('\n'));
+  const cells = lines.map(l => (normalizeHeaderLine(l) ? parseCSVRows(normalizeHeaderLine(l), delimiter)[0] ?? [] : []));
+  // Spaltenzahl ohne leere Zellen am Zeilenende (manche Exporte hängen ein `;` an)
+  const width = (row: string[]) => {
+    let n = row.length;
+    while (n > 0 && !row[n - 1].trim()) n--;
+    return n;
+  };
+
+  const counts = new Map<number, number>();
+  for (const row of cells) {
+    const w = width(row);
+    if (w >= 3) counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  if (counts.size === 0) return 0;
+  // Häufigste Spaltenzahl; bei Gleichstand die breitere (Datenzeilen sind breiter als Vorspann)
+  const [dataWidth] = [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+
+  for (let i = 0; i < cells.length; i++) {
+    const row = cells[i];
+    if (width(row) !== dataWidth) continue;
+    const filled = row.map(c => c.trim()).filter(Boolean);
+    if (filled.some(c => DATE_LIKE.test(c) || AMOUNT_LIKE.test(c))) continue;
+    return i;
+  }
+  return 0;
+}
+
+/** Text ab Zeile `index` (Zeilenumbrüche bleiben erhalten). */
+export function sliceFromLine(text: string, index: number): string {
+  if (index <= 0) return text;
+  let pos = 0;
+  for (let i = 0; i < index; i++) {
+    const nl = text.indexOf('\n', pos);
+    if (nl < 0) return '';
+    pos = nl + 1;
+  }
+  return text.slice(pos);
+}
+
 /** Parse DD.MM.YYYY → YYYY-MM-DD */
 export function parseCsvDate(dateStr: string): string | null {
   const s = dateStr.trim();

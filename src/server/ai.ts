@@ -1,10 +1,11 @@
 import { prisma } from './prisma.js';
 import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
 import type { BankTemplateConfig } from './parsers/types.js';
+import { PROVIDERS, PROVIDER_DEFAULTS, resolveAiConfig, requireAiConfig, isConfigured, aiComplete, extractJson } from './aiProvider.js';
+export { ZDR_PROVIDER } from './aiProvider.js';
 
-export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-// Günstig, mit Zero Data Retention, schreibt zuverlässige Analyse-Skripte im Chat (dafür langsamer als Gemini Flash Lite)
-export const DEFAULT_MODEL = 'openai/gpt-6-luna';
+export const OPENROUTER_BASE = PROVIDERS.openrouter.baseUrl!;
+export const DEFAULT_MODEL = PROVIDER_DEFAULTS.openrouter.model!;
 
 export const PRESET_MODELS = [
   { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna' },
@@ -16,18 +17,11 @@ export const PRESET_MODELS = [
   { id: 'x-ai/grok-4.1-fast', label: 'Grok 4.1 Fast' },
 ];
 
-export const FREE_MODEL = { id: 'openrouter/free', label: 'Kostenlos (Auto-Router)' };
+// ── KI des Nutzers ────────────────────────────────────────────────────
 
-// ── Per-user API key ─────────────────────────────────────────────────
-
-export async function getApiKeyForUser(userId: string): Promise<string | null> {
-  const setting = await prisma.setting.findFirst({ where: { key: 'openrouter_api_key', userId } });
-  return setting?.value || null;
-}
-
-export async function hasApiKeyForUser(userId: string): Promise<boolean> {
-  const key = await getApiKeyForUser(userId);
-  return !!key;
+/** Hat der Nutzer einen nutzbaren KI-Anbieter (eigener Key, Key der Installation oder eigener Server)? */
+export async function hasAiForUser(userId: string): Promise<boolean> {
+  return isConfigured(await resolveAiConfig(userId));
 }
 
 // ── Dynamic model list from OpenRouter ──────────────────────────────
@@ -104,9 +98,6 @@ export async function isZdrSupported(model: string): Promise<boolean> {
   return ids.has(model);
 }
 
-/** Bankdaten gehen nur an Anbieter ohne Datenspeicherung, auch wenn die ZDR-Liste gerade nicht abrufbar ist. */
-export const ZDR_PROVIDER = { zdr: true, data_collection: 'deny' } as const;
-
 /** Lehnt ein Modell ab, das laut OpenRouter keine Zero Data Retention anbietet. */
 export async function assertZdrModel(model: string): Promise<void> {
   const ids = await fetchZdrModelIds();
@@ -168,8 +159,7 @@ export async function fetchAllModels(apiKey: string | null): Promise<{ models: B
 }
 
 export async function getModelForUser(userId: string): Promise<string> {
-  const setting = await prisma.setting.findFirst({ where: { key: 'ai_model', userId } });
-  return setting?.value || DEFAULT_MODEL;
+  return (await requireAiConfig(userId)).model;
 }
 
 interface SuggestContext {
@@ -186,112 +176,22 @@ interface SuggestResult {
   explanation: string;
 }
 
-async function callWithRetry(apiKey: string, model: string, prompt: string, retries = 3): Promise<any> {
-  for (let attempt = 0; attempt < retries; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.3,
-        // Von den meisten Modellen unterstützt; OpenRouter ignoriert es sonst
-        response_format: { type: 'json_object' },
-        provider: ZDR_PROVIDER,
-      }),
-    });
-
-    if (res.status === 429 && attempt < retries - 1) {
-      const delay = Math.pow(2, attempt) * 1000;
-      await new Promise(r => setTimeout(r, delay));
-      continue;
-    }
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`OpenRouter error: ${res.status} ${text}`);
-    }
-
-    const data: any = await res.json();
-    const content = data.choices?.[0]?.message?.content || '';
-    if (!content) {
-      console.error('[AI] Empty response from model. Full response:', JSON.stringify(data, null, 2));
-      throw new Error('AI returned empty response');
-    }
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      console.error('[AI] No JSON found in response:', content.substring(0, 500));
-      throw new Error('AI returned invalid response format');
-    }
-    try {
-      return JSON.parse(jsonMatch[0]);
-    } catch (parseErr) {
-      console.error('[AI] JSON parse failed:', jsonMatch[0].substring(0, 500));
-      throw new Error('AI returned malformed JSON');
-    }
-  }
-  throw new Error('Max retries exceeded');
-}
-
-// ── Plain text AI call (for PDF conversion etc.) ────────────────────
-
-export async function callAiForText(prompt: string, userId: string): Promise<string> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('OPENROUTER_API_KEY nicht konfiguriert. PDF-Import benötigt KI-Analyse.');
-  }
-
-  const model = await getModelForUser(userId);
-  await assertZdrModel(model);
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.1,
-        provider: ZDR_PROVIDER,
-      }),
-    });
-
-    if (res.status === 429 && attempt < 2) {
-      const delay = Math.pow(2, attempt) * 1000;
-      await new Promise(r => setTimeout(r, delay));
-      continue;
-    }
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`KI-Analyse fehlgeschlagen: ${res.status} ${text}`);
-    }
-
-    const data: any = await res.json();
-    const content = data.choices?.[0]?.message?.content || '';
-    if (!content) {
-      throw new Error('KI-Analyse fehlgeschlagen: Leere Antwort vom Modell.');
-    }
-    return content;
-  }
-  throw new Error('KI-Analyse fehlgeschlagen: Maximale Wiederholungen überschritten.');
-}
-
-/** KI-Aufruf mit JSON-Antwort für den Nutzer (eigener Key und Modell). */
+/** KI-Aufruf mit JSON-Antwort für den Nutzer (sein Anbieter und Modell). */
 export async function callAiJson(prompt: string, userId: string): Promise<any> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
+  const cfg = await requireAiConfig(userId);
+  const reply = await aiComplete(cfg, cfg.model, prompt, { json: true, temperature: 0.3 });
+  try {
+    return extractJson(reply.content);
+  } catch (err) {
+    console.error('[AI] Keine gültige JSON-Antwort:', reply.content.substring(0, 500));
+    throw err;
   }
-  const model = await getModelForUser(userId);
-  await assertZdrModel(model);
-  return callWithRetry(apiKey, model, prompt);
+}
+
+/** Freitext-KI-Aufruf für den Nutzer (z. B. PDF-Umwandlung). */
+export async function callAiForText(prompt: string, userId: string): Promise<string> {
+  const cfg = await requireAiConfig(userId);
+  return (await aiComplete(cfg, cfg.model, prompt, { temperature: 0.1 })).content;
 }
 
 // ── AI Template Generation ──────────────────────────────────────────
@@ -366,15 +266,7 @@ ${csvSample}`;
 }
 
 export async function generateTemplateConfig(csvSample: string, userId: string): Promise<BankTemplateConfig> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  await assertZdrModel(model);
-  const prompt = buildTemplatePrompt(csvSample);
-  const parsed = await callWithRetry(apiKey, model, prompt);
+  const parsed = await callAiJson(buildTemplatePrompt(csvSample), userId);
 
   // Validate required fields
   if (!parsed.detection?.headerStartsWith) {
@@ -405,14 +297,6 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
 }
 
 export async function suggestCategoryPattern(context: SuggestContext, userId: string): Promise<SuggestResult> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
-  }
-
-  const model = await getModelForUser(userId);
-  await assertZdrModel(model);
-
   const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
 
 Transaktion:
@@ -432,7 +316,7 @@ Antworte NUR mit einem JSON-Objekt (keine Markdown-Formatierung):
 
 Bevorzuge einfache, robuste Muster. Verwende "keyword" wenn ein einfaches Stichwort ausreicht. Verwende "regex" nur wenn mehrere Varianten abgedeckt werden müssen.`;
 
-  const parsed = await callWithRetry(apiKey, model, prompt);
+  const parsed = await callAiJson(prompt, userId);
   return {
     pattern: parsed.pattern || context.counterparty,
     match_type: parsed.match_type === 'keyword' ? 'keyword' : 'regex',

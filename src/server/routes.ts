@@ -3,7 +3,8 @@ import { prisma } from './prisma.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, DEFAULT_MODEL, assertZdrModel } from './ai.js';
+import { suggestCategoryPattern, PRESET_MODELS, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, assertZdrModel } from './ai.js';
+import { PROVIDERS, PROVIDER_IDS, PROVIDER_DEFAULTS, KEYS, isProviderId, resolveAiConfig, isConfigured, getInstanceDefaults, listProviderModels, validateBaseUrl, type AiProviderId } from './aiProvider.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -940,11 +941,11 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
     let explanation = 'KI-Vorschlag fehlgeschlagen – Fallback auf einfaches Stichwort.';
     const msg = err.message || '';
     if (msg.includes('API-Key')) {
-      explanation = 'Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.';
+      explanation = 'Kein KI-Anbieter eingerichtet. Bitte in den Einstellungen unter KI hinterlegen.';
     } else if (msg.includes('403') || msg.includes('limit')) {
-      explanation = 'OpenRouter API-Limit erreicht. Bitte Limit unter openrouter.ai/settings/keys erhöhen.';
+      explanation = 'API-Limit beim KI-Anbieter erreicht.';
     } else if (msg.includes('401')) {
-      explanation = 'OpenRouter API-Key ungültig. Bitte unter openrouter.ai/settings/keys prüfen.';
+      explanation = 'API-Key beim KI-Anbieter ungültig. Bitte in den Einstellungen prüfen.';
     }
 
     res.json({
@@ -956,42 +957,117 @@ router.post('/ai/suggest-pattern', async (req: Request, res: Response) => {
   }
 });
 
-// ── OpenRouter API Key (user-scoped) ─────────────────────────────────
+// ── KI-Anbieter (je Nutzer) ──────────────────────────────────────────
 
+function maskKey(key: string | null | undefined): string {
+  return key ? '•'.repeat(Math.max(0, Math.min(key.length, 24) - 4)) + key.slice(-4) : '';
+}
+
+router.get('/settings/ai', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const [cfg, rows] = await Promise.all([
+      resolveAiConfig(userId),
+      prisma.setting.findMany({ where: { userId, key: { in: [...PROVIDER_IDS.map(KEYS.apiKey), KEYS.customBaseUrl, KEYS.disableThinking] } } }),
+    ]);
+    const get = (k: string) => rows.find(r => r.key === k)?.value;
+    const inst = getInstanceDefaults();
+    res.json({
+      provider: cfg.provider,
+      userChoice: cfg.userChoice,
+      configured: isConfigured(cfg),
+      model: cfg.model,
+      zdr: cfg.zdr,
+      usingInstanceKey: cfg.instanceKey,
+      disableThinking: cfg.disableThinking,
+      customBaseUrl: get(KEYS.customBaseUrl) ?? '',
+      effectiveBaseUrl: cfg.provider === 'custom' ? cfg.baseUrl : null,
+      instance: {
+        provider: inst.provider,
+        hasKey: inst.hasKey,
+        baseUrl: inst.baseUrl,
+        model: inst.model,
+        disableThinking: inst.disableThinking,
+        allowCustomUrl: inst.allowCustomUrl,
+      },
+      providers: PROVIDER_IDS.map(id => ({
+        ...PROVIDERS[id],
+        defaultModel: PROVIDER_DEFAULTS[id].model,
+        hasOwnKey: !!get(KEYS.apiKey(id)),
+        maskedKey: maskKey(get(KEYS.apiKey(id))),
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/settings/ai', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const { provider, disableThinking, customBaseUrl } = req.body || {};
+    if (provider !== undefined) {
+      if (provider === null) {
+        await prisma.setting.deleteMany({ where: { userId, key: KEYS.provider } });
+      } else if (!isProviderId(provider)) {
+        return res.status(400).json({ error: 'Unbekannter KI-Anbieter' });
+      } else {
+        await upsertSetting(KEYS.provider, provider, userId);
+      }
+    }
+    if (disableThinking !== undefined) {
+      if (disableThinking === null) await prisma.setting.deleteMany({ where: { userId, key: KEYS.disableThinking } });
+      else await upsertSetting(KEYS.disableThinking, String(!!disableThinking), userId);
+    }
+    if (customBaseUrl !== undefined) {
+      if (!customBaseUrl) {
+        await prisma.setting.deleteMany({ where: { userId, key: KEYS.customBaseUrl } });
+      } else {
+        if (!getInstanceDefaults().allowCustomUrl) return res.status(403).json({ error: 'Eigene Server-Adressen sind in dieser Installation abgeschaltet' });
+        try { await upsertSetting(KEYS.customBaseUrl, validateBaseUrl(String(customBaseUrl)), userId); }
+        catch (e: any) { return res.status(400).json({ error: e.message }); }
+      }
+    }
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/settings/ai/key', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const { provider, apiKey } = req.body || {};
+    if (!isProviderId(provider)) return res.status(400).json({ error: 'Unbekannter KI-Anbieter' });
+    const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+    if (!key || /\s/.test(key)) return res.status(400).json({ error: 'Ungültiger API-Key' });
+    if (provider === 'openrouter' && !key.startsWith('sk-')) return res.status(400).json({ error: 'Ungültiger API-Key. OpenRouter-Keys beginnen mit "sk-".' });
+    if (provider === 'anthropic' && !key.startsWith('sk-ant-')) return res.status(400).json({ error: 'Ungültiger API-Key. Anthropic-Keys beginnen mit "sk-ant-".' });
+    await upsertSetting(KEYS.apiKey(provider), key, userId);
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/settings/ai/key', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(req);
+    const provider = (req.body?.provider ?? req.query.provider) as string;
+    if (!isProviderId(provider)) return res.status(400).json({ error: 'Unbekannter KI-Anbieter' });
+    await prisma.setting.deleteMany({ where: { userId, key: KEYS.apiKey(provider) } });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/** Kurzstatus für Seiten, die KI nur anbieten, wenn sie nutzbar ist. */
 router.get('/settings/api-key', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const apiKey = await getApiKeyForUser(userId);
-    // Return masked key for display (show last 4 chars)
-    const masked = apiKey ? '•'.repeat(Math.max(0, apiKey.length - 4)) + apiKey.slice(-4) : '';
-    res.json({ hasKey: !!apiKey, maskedKey: masked });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.put('/settings/api-key', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const { apiKey } = req.body;
-    if (!apiKey || typeof apiKey !== 'string' || !apiKey.trim().startsWith('sk-')) {
-      return res.status(400).json({ error: 'Ungültiger API-Key. OpenRouter Keys beginnen mit "sk-".' });
-    }
-    await upsertSetting('openrouter_api_key', apiKey.trim(), userId);
-    res.json({ success: true });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.delete('/settings/api-key', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const existing = await prisma.setting.findFirst({ where: { key: 'openrouter_api_key', userId } });
-    if (existing) {
-      await prisma.setting.delete({ where: { id: existing.id } });
-    }
-    res.json({ success: true });
+    const cfg = await resolveAiConfig(userId);
+    res.json({ hasKey: isConfigured(cfg), provider: cfg.provider });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1020,27 +1096,43 @@ router.put('/settings/ai-import', async (req: Request, res: Response) => {
   }
 });
 
-// ── AI Model Settings (user-scoped) ─────────────────────────────────
+// ── KI-Modell (je Nutzer und Anbieter) ───────────────────────────────
+
+const customModelsKey = (p: AiProviderId) => p === 'openrouter' ? 'custom_models' : `custom_models_${p}`;
 
 router.get('/settings/ai-model', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const apiKey = await getApiKeyForUser(userId);
-    const [setting, customModels, zdrIds, availableIds] = await Promise.all([
-      prisma.setting.findFirst({ where: { key: 'ai_model', userId } }),
-      prisma.setting.findFirst({ where: { key: 'custom_models', userId } }),
-      fetchZdrModelIds().catch(() => new Set<string>()),
-      fetchAvailableModelIds(apiKey),
-    ]);
-    const custom: string[] = customModels?.value ? JSON.parse(customModels.value) : [];
+    const cfg = await resolveAiConfig(userId);
+    const p = cfg.provider;
+    const customRow = await prisma.setting.findFirst({ where: { key: customModelsKey(p), userId } });
+    const custom: string[] = customRow?.value ? JSON.parse(customRow.value) : [];
+    let presets: { id: string; label: string }[] = [];
+    let zdrIds = new Set<string>();
+    let availableIds = new Set<string>();
+    let listError: string | undefined;
+    if (p === 'openrouter') {
+      presets = PRESET_MODELS;
+      [zdrIds, availableIds] = await Promise.all([
+        fetchZdrModelIds().catch(() => new Set<string>()),
+        fetchAvailableModelIds(cfg.apiKey),
+      ]);
+    } else {
+      try {
+        const models = await listProviderModels(cfg);
+        presets = models.map(m => ({ id: m.id, label: m.name }));
+        availableIds = new Set(models.map(m => m.id));
+      } catch (e: any) { listError = e.message; }
+    }
     res.json({
-      current: setting?.value || DEFAULT_MODEL,
-      presets: PRESET_MODELS,
-      freeModel: FREE_MODEL,
+      provider: p,
+      current: cfg.model ?? '',
+      presets,
       custom,
-      hasApiKey: !!apiKey,
+      hasApiKey: isConfigured(cfg),
       zdrModelIds: [...zdrIds],
       availableModelIds: [...availableIds],
+      listError,
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1054,9 +1146,12 @@ router.patch('/settings/ai-model', async (req: Request, res: Response) => {
     if (!model || typeof model !== 'string') {
       return res.status(400).json({ error: 'Model ID erforderlich' });
     }
-    // Bankdaten gehen nur an Modelle ohne Datenspeicherung
-    try { await assertZdrModel(model.trim()); } catch (e: any) { return res.status(400).json({ error: e.message }); }
-    await upsertSetting('ai_model', model.trim(), userId);
+    const cfg = await resolveAiConfig(userId);
+    // Bankdaten gehen bei OpenRouter nur an Modelle ohne Datenspeicherung
+    if (cfg.zdr) {
+      try { await assertZdrModel(model.trim()); } catch (e: any) { return res.status(400).json({ error: e.message }); }
+    }
+    await upsertSetting(KEYS.model(cfg.provider), model.trim(), userId);
     res.json({ success: true, model: model.trim() });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1066,8 +1161,8 @@ router.patch('/settings/ai-model', async (req: Request, res: Response) => {
 router.get('/settings/ai-model/browse', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const apiKey = await getApiKeyForUser(userId);
-    const result = await fetchAllModels(apiKey);
+    const cfg = await resolveAiConfig(userId, 'openrouter');
+    const result = await fetchAllModels(cfg.apiKey);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1078,15 +1173,16 @@ router.post('/settings/ai-model/custom', async (req: Request, res: Response) => 
   try {
     const userId = getUserId(req);
     const { model } = req.body;
-    if (!model || typeof model !== 'string' || !model.includes('/')) {
-      return res.status(400).json({ error: 'Model ID im Format "provider/model-name" erforderlich' });
+    const { provider } = await resolveAiConfig(userId);
+    if (!model || typeof model !== 'string' || !model.trim() || (provider === 'openrouter' && !model.includes('/'))) {
+      return res.status(400).json({ error: provider === 'openrouter' ? 'Model ID im Format "provider/model-name" erforderlich' : 'Model ID erforderlich' });
     }
-    const existing = await prisma.setting.findFirst({ where: { key: 'custom_models', userId } });
+    const existing = await prisma.setting.findFirst({ where: { key: customModelsKey(provider), userId } });
     const custom: string[] = existing?.value ? JSON.parse(existing.value) : [];
     const trimmed = model.trim();
     if (!custom.includes(trimmed)) {
       custom.push(trimmed);
-      await upsertSetting('custom_models', JSON.stringify(custom), userId);
+      await upsertSetting(customModelsKey(provider), JSON.stringify(custom), userId);
     }
     res.json({ success: true, custom });
   } catch (err: any) {
@@ -1098,10 +1194,11 @@ router.delete('/settings/ai-model/custom', async (req: Request, res: Response) =
   try {
     const userId = getUserId(req);
     const { model } = req.body;
-    const existing = await prisma.setting.findFirst({ where: { key: 'custom_models', userId } });
+    const { provider } = await resolveAiConfig(userId);
+    const existing = await prisma.setting.findFirst({ where: { key: customModelsKey(provider), userId } });
     const custom: string[] = existing?.value ? JSON.parse(existing.value) : [];
     const filtered = custom.filter(m => m !== model);
-    await upsertSetting('custom_models', JSON.stringify(filtered), userId);
+    await upsertSetting(customModelsKey(provider), JSON.stringify(filtered), userId);
     res.json({ success: true, custom: filtered });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

@@ -95,7 +95,7 @@ export function ReviewCard({ month, running = false, account, latestDate, showAn
                 : `Lass dir den ${monthLabel(month)} in drei Sätzen erklären – mit dem, was auffällt, und einem konkreten Tipp.`}
             </p>
             {key && !key.hasKey ? (
-              <Link to="/settings" search={{} as any} className="text-[12px] text-accent underline">OpenRouter-Key in den Einstellungen hinterlegen</Link>
+              <Link to="/settings" search={{} as any} className="text-[12px] text-accent underline">KI-Anbieter in den Einstellungen einrichten</Link>
             ) : (
               <button onClick={() => month && generate.mutate(month)} disabled={generate.isPending || !month}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-accent text-white text-[13px] font-medium hover:bg-accent/90 disabled:opacity-50">

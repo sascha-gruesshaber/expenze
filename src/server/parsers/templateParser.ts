@@ -1,6 +1,9 @@
 import type { BankTemplateConfig, ColumnMapping, ParsedTransaction } from './types.js';
 import { categorize, computeHash } from './types.js';
-import { detectDelimiter, parseCSVRows, parseCsvDate, parseCsvAmount } from './csvUtils.js';
+import {
+  detectDelimiter, parseCSVRows, parseCsvDate, parseCsvAmount,
+  findHeaderLineIndex, headerCandidateLines, normalizeHeaderLine, sliceFromLine,
+} from './csvUtils.js';
 
 /**
  * Resolve a ColumnMapping to a raw string value from a CSV row.
@@ -50,6 +53,55 @@ function resolveColumn(
   return mapping.defaultValue || '';
 }
 
+function delimiterFor(config: BankTemplateConfig, headerLine: string): string {
+  return config.csv.delimiter === 'auto' ? detectDelimiter(headerLine) : config.csv.delimiter;
+}
+
+function buildHeaderIndex(header: string[]): Map<string, number> {
+  const headerIndex = new Map<string, number>();
+  for (let i = 0; i < header.length; i++) {
+    headerIndex.set(header[i].trim(), i);
+  }
+  return headerIndex;
+}
+
+/** Spalte wie in resolveColumn auffindbar (exakt oder Präfix ab 3 Zeichen)? */
+function hasNamedColumn(name: string, headerIndex: Map<string, number>): boolean {
+  if (headerIndex.has(name)) return true;
+  if (name.length < 3) return false;
+  for (const h of headerIndex.keys()) if (h.startsWith(name)) return true;
+  return false;
+}
+
+/**
+ * Zeile der Kopfzeile im Text. Viele Exporte (DKB, Sparkasse, Visa) haben davor einen
+ * Vorspann. Reihenfolge: exakt passendes Erkennungsmerkmal, dann die erste Zeile, die
+ * alle benannten Pflichtspalten (Datum, Gegenpartei, Betrag) enthält, dann eine Zeile,
+ * die mit dem Erkennungsmerkmal beginnt, sonst wie bisher die erste Zeile.
+ */
+function findHeaderRowLine(text: string, config: BankTemplateConfig): number {
+  const detector = config.detection?.headerStartsWith ?? '';
+  const exact = findHeaderLineIndex(text, detector, 'exact');
+  if (exact >= 0) return exact;
+
+  const required = [config.columns.bu_date, config.columns.counterparty, config.columns.amount]
+    .flatMap(m => (m?.joinColumns?.length ? m.joinColumns : m?.column ? [m.column] : []))
+    .filter(Boolean);
+  if (required.length > 0) {
+    const lines = headerCandidateLines(text);
+    for (let i = 0; i < lines.length; i++) {
+      const line = normalizeHeaderLine(lines[i]);
+      if (!line) continue;
+      const cells = parseCSVRows(line, delimiterFor(config, line))[0] ?? [];
+      const headerIndex = buildHeaderIndex(cells);
+      if (required.every(name => hasNamedColumn(name, headerIndex))) return i;
+    }
+  }
+
+  const prefix = findHeaderLineIndex(text, detector, 'prefix');
+  return prefix >= 0 ? prefix : 0;
+}
+
 /**
  * Parse a CSV text using a BankTemplateConfig and return ParsedTransaction[].
  */
@@ -59,21 +111,16 @@ export function parseWithTemplate(
   text: string,
   filename: string,
 ): ParsedTransaction[] {
-  // Determine delimiter
-  const firstLine = text.split(/\r?\n/, 1)[0];
-  const delimiter = config.csv.delimiter === 'auto'
-    ? detectDelimiter(firstLine)
-    : config.csv.delimiter;
+  // Kopfzeile finden (davor kann Vorspann stehen) und erst ab dort lesen
+  const headerLineIndex = findHeaderRowLine(text, config);
+  const body = sliceFromLine(text, headerLineIndex);
+  const headerLine = body.split(/\r?\n/, 1)[0];
+  const delimiter = delimiterFor(config, headerLine);
 
-  const rows = parseCSVRows(text, delimiter);
+  const rows = parseCSVRows(body, delimiter);
   if (rows.length < 2) return [];
 
-  // Build header index map
-  const header = rows[0];
-  const headerIndex = new Map<string, number>();
-  for (let i = 0; i < header.length; i++) {
-    headerIndex.set(header[i].trim(), i);
-  }
+  const headerIndex = buildHeaderIndex(rows[0]);
 
   const transactions: ParsedTransaction[] = [];
 

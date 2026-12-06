@@ -143,7 +143,7 @@ function ReviewPage() {
         </div>
         {noKey && (
           <div className="mt-3 text-[13px] text-exp-amber bg-exp-amber/10 border border-exp-amber/20 rounded-xl px-4 py-2.5">
-            Für KI-Vorschläge brauchst du einen OpenRouter-Key in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link>.
+            Für KI-Vorschläge richte zuerst einen KI-Anbieter in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link> ein.
             {' '}Ohne KI geht es auch von Hand:{' '}
             <Link to="/transactions" search={{ category: 'Sonstiges', sort: 'counterparty', order: 'asc' } as any} className="underline">
               Buchungen in „Sonstiges“ nach Empfänger sortiert

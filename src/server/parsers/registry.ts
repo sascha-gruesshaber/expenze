@@ -4,6 +4,7 @@ import { BUILTIN_TEMPLATES } from './builtinTemplates.js';
 import { parseWithTemplate } from './templateParser.js';
 import { parseMT940, detectMT940 } from './mt940Parser.js';
 import { parseCAMT052, detectCAMT052 } from './camt052Parser.js';
+import { findHeaderLineIndex } from './csvUtils.js';
 
 interface LoadedTemplate {
   id: string;
@@ -83,6 +84,38 @@ export function invalidateTemplateCache(): void {
 }
 
 /**
+ * CSV-Vorlagen, deren Erkennungsmerkmal zur Kopfzeile passt. Die Kopfzeile muss nicht
+ * die erste Zeile sein (Vorspann bei DKB, Sparkasse, Visa). Erst exakte Treffer
+ * (KI-Vorlagen speichern die ganze Kopfzeile), dann Präfix-Treffer (ältere, manuelle
+ * Vorlagen). Innerhalb einer Stufe gewinnt die früheste Zeile, damit eine Vorlage, die
+ * schon auf die erste Zeile passt, nicht von einem späteren Zufallstreffer verdrängt wird.
+ */
+function matchCsvTemplates(text: string, templates: LoadedTemplate[]): LoadedTemplate[] {
+  const csvTemplates = templates.filter(t => !t.format || t.format === 'csv');
+  for (const mode of ['exact', 'prefix'] as const) {
+    let best = Infinity;
+    let hits: LoadedTemplate[] = [];
+    for (const t of csvTemplates) {
+      const idx = findHeaderLineIndex(text, t.config.detection.headerStartsWith ?? '', mode);
+      if (idx < 0 || idx > best) continue;
+      if (idx < best) { best = idx; hits = []; }
+      hits.push(t);
+    }
+    if (hits.length > 0) return hits;
+  }
+  return [];
+}
+
+function csvParserFor(t: LoadedTemplate): BankParser {
+  return {
+    bankId: t.id,
+    bankName: t.name,
+    detect: () => true,
+    parse: (csv: string, filename: string) => parseWithTemplate(t.config, t.name, csv, filename),
+  };
+}
+
+/**
  * Detect parser by checking content format.
  * Supports CSV templates, MT940, and CAMT.052.
  */
@@ -128,48 +161,9 @@ export async function detectAllParsers(text: string, userId?: string): Promise<{
     if (matches.length > 0) return matches;
   }
 
-  // CSV templates: match by first-line header (skip pdf format — handled separately)
-  const normalizedFirstLine = text.split(/\r?\n/, 1)[0].trim().replace(/^\uFEFF/, '');
-  const csvTemplates = templates.filter(t => !t.format || t.format === 'csv');
-
-  // Exact match first (AI templates store full header)
-  for (const t of csvTemplates) {
-    const det = t.config.detection.headerStartsWith?.trim();
-    if (!det) continue;
-    if (normalizedFirstLine === det) {
-      matches.push({
-        id: t.id,
-        name: t.name,
-        parser: {
-          bankId: t.id,
-          bankName: t.name,
-          detect: () => true,
-          parse: (csv: string, filename: string) =>
-            parseWithTemplate(t.config, t.name, csv, filename),
-        },
-      });
-    }
-  }
-
-  // Fallback: startsWith (backward compat for manual templates)
-  if (matches.length === 0) {
-    for (const t of csvTemplates) {
-      const det = t.config.detection.headerStartsWith?.trim();
-      if (!det) continue;
-      if (normalizedFirstLine.startsWith(det)) {
-        matches.push({
-          id: t.id,
-          name: t.name,
-          parser: {
-            bankId: t.id,
-            bankName: t.name,
-            detect: () => true,
-            parse: (csv: string, filename: string) =>
-              parseWithTemplate(t.config, t.name, csv, filename),
-          },
-        });
-      }
-    }
+  // CSV templates: match by header line (skip pdf format — handled separately)
+  for (const t of matchCsvTemplates(text, templates)) {
+    matches.push({ id: t.id, name: t.name, parser: csvParserFor(t) });
   }
 
   return matches;
@@ -252,39 +246,9 @@ export async function detectParser(text: string, userId?: string): Promise<BankP
     }
   }
 
-  // CSV templates: match by first-line header (skip pdf format — handled separately)
-  const firstLineD = text.split(/\r?\n/, 1)[0].trim().replace(/^\uFEFF/, '');
-  const csvTmpl = templates.filter(t => !t.format || t.format === 'csv');
-
-  // Exact match first (AI templates store full header)
-  for (const t of csvTmpl) {
-    const det = t.config.detection.headerStartsWith?.trim();
-    if (!det) continue;
-    if (firstLineD === det) {
-      return {
-        bankId: t.id,
-        bankName: t.name,
-        detect: () => true,
-        parse: (csv: string, filename: string) =>
-          parseWithTemplate(t.config, t.name, csv, filename),
-      };
-    }
-  }
-
-  // Fallback: startsWith (backward compat for manual templates)
-  for (const t of csvTmpl) {
-    const det = t.config.detection.headerStartsWith?.trim();
-    if (!det) continue;
-    if (firstLineD.startsWith(det)) {
-      return {
-        bankId: t.id,
-        bankName: t.name,
-        detect: () => true,
-        parse: (csv: string, filename: string) =>
-          parseWithTemplate(t.config, t.name, csv, filename),
-      };
-    }
-  }
+  // CSV templates: match by header line (skip pdf format — handled separately)
+  const [csvMatch] = matchCsvTemplates(text, templates);
+  if (csvMatch) return csvParserFor(csvMatch);
 
   return null;
 }

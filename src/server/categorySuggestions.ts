@@ -189,7 +189,7 @@ export async function refreshSuggestions(userId: string): Promise<void> {
         parsed = AiResult.parse(await callAiJson(buildPrompt(entries, categories, examples), userId));
       } catch (err: any) {
         state.error = err.message || 'KI-Anfrage fehlgeschlagen';
-        if (/API-Key|401|403/.test(state.error!)) break; // sinnlos, weiterzumachen
+        if (/API-Key|401|403|Keine Adresse|nicht erreichbar/.test(state.error!)) break; // sinnlos, weiterzumachen
         continue;
       }
 

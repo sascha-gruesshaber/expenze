@@ -155,9 +155,9 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
             <Brain size={18} className="text-exp-amber shrink-0 mt-0.5" />
             <div className="text-[12px] text-text-2 leading-relaxed">
               {job.consent_reason?.startsWith('pdf') ? (
-                <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Buchungen auszulesen.</>
+                <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an deinen KI-Anbieter gesendet, um die Buchungen auszulesen.</>
               ) : (
-                <>Für diese CSV-Datei gibt es noch keine Vorlage. Zur Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an einen KI-Dienst (OpenRouter) gesendet.</>
+                <>Für diese CSV-Datei gibt es noch keine Vorlage. Zur Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an deinen KI-Anbieter gesendet.</>
               )}
               <div className="text-text-3 mt-1">Die Zustimmung gilt auch für künftige Importe und lässt sich in den Einstellungen widerrufen.</div>
             </div>

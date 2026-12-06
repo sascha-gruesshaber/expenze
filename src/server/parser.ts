@@ -1,8 +1,8 @@
 import { detectParser, detectAllParsers, getParserByTemplateId } from './parsers/registry.js';
-import { decodeBuffer, stripCsvPreamble } from './parsers/csvUtils.js';
+import { decodeBuffer, stripCsvPreamble, guessHeaderLineIndex, normalizeHeaderLine, sliceFromLine } from './parsers/csvUtils.js';
 import { parseWarnings } from './parsers/types.js';
 import { extractPdfText, convertPdfToCsv, validateSaldo } from './parsers/pdfParser.js';
-import { callAiForText, generateTemplateConfig, hasApiKeyForUser } from './ai.js';
+import { callAiForText, generateTemplateConfig, hasAiForUser } from './ai.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
 import type { ParsedTransaction, BankTemplateConfig } from './parsers/types.js';
 
@@ -101,13 +101,15 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   }
 
   // No built-in parser matched — try AI-generated template for CSV files
-  if (ext === 'csv' && userId && await hasApiKeyForUser(userId)) {
-    const sample = rawText.split(/\r?\n/).slice(0, 8).join('\n');
+  if (ext === 'csv' && userId && await hasAiForUser(userId)) {
+    // Vorspann (Kontoinfo, Zeitraum, Leerzeilen) gehört nicht in die Probe, sonst hält die KI
+    // ihn für die Kopfzeile. Die Probe beginnt an der geschätzten Kopfzeile.
+    const fromHeader = sliceFromLine(rawText, guessHeaderLineIndex(rawText));
+    const sample = fromHeader.split(/\r?\n/).slice(0, 8).join('\n');
     const config = await generateTemplateConfig(sample, userId);
 
-    // Override detection with full first line for reliable re-detection
-    const fullFirstLine = rawText.split(/\r?\n/, 1)[0].trim();
-    config.detection.headerStartsWith = fullFirstLine;
+    // Erkennung über die ganze Kopfzeile, damit dieselbe Datei später sicher wiedererkannt wird
+    config.detection.headerStartsWith = normalizeHeaderLine(fromHeader.split(/\r?\n/, 1)[0]);
 
     // Derive a bank name from the detection header
     const bankName = 'KI-Erkennung';

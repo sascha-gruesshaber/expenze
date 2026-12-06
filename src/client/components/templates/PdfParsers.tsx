@@ -288,7 +288,8 @@ export function PdfAiSettingsSection() {
   const models = data.zdr_models;
   const label = (id: string) => {
     const m = models.find(x => x.id === id);
-    return m ? `${m.name} · ${m.prompt.toFixed(2)} / ${m.completion.toFixed(2)} $ pro 1 Mio. Token` : id;
+    if (!m) return id;
+    return m.prompt != null && m.completion != null ? `${m.name} · ${m.prompt.toFixed(2)} / ${m.completion.toFixed(2)} $ pro 1 Mio. Token` : m.name;
   };
   const options = (current: string) => {
     const ids = models.map(m => m.id);
@@ -297,29 +298,32 @@ export function PdfAiSettingsSection() {
   const persist = (patch: Parameters<typeof save.mutate>[0]) =>
     save.mutate(patch, { onSuccess: () => toast('Gespeichert'), onError: (e) => toast((e as Error).message, 'error') });
   const selectCls = 'w-full bg-surface border border-border rounded-lg px-2.5 py-2 text-[12px] text-text';
+  const minVerify = data.zdr ? 2 : 1;
 
   return (
     <section>
       <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-1">PDF-Import mit Gegenprüfung</h2>
       <p className="text-[12px] text-text-3 mb-3 leading-relaxed">
-        Alle Modelle laufen ausschließlich bei Anbietern mit Zero Data Retention. Die Liste zeigt nur solche Modelle.
+        {data.zdr
+          ? 'Alle Modelle laufen ausschließlich bei Anbietern mit Zero Data Retention. Die Liste zeigt nur solche Modelle.'
+          : 'Die Modelle laufen bei deinem gewählten KI-Anbieter. Mit einem Modell liest expenze jeden Auszug mit Saldo-Probe; Skripte, die PDFs später ohne KI lesen, lernt es erst, wenn mindestens zwei Modelle übereinstimmen.'}
       </p>
       <div className="bg-surface border border-border rounded-xl p-4 space-y-4">
         <div>
-          <div className="text-[12px] text-text font-medium mb-1">Modelle für die Gegenprüfung (2–4, möglichst aus verschiedenen Familien)</div>
+          <div className="text-[12px] text-text font-medium mb-1">Modelle für die Gegenprüfung ({minVerify}–4, möglichst aus verschiedenen Familien)</div>
           <div className="space-y-1.5">
             {data.verifyModels.map((m, i) => (
               <div key={i} className="flex gap-2">
                 <select value={m} onChange={(e) => persist({ verifyModels: data.verifyModels.map((x, j) => (j === i ? e.target.value : x)) })} className={selectCls}>
                   {options(m).map(id => <option key={id} value={id}>{label(id)}</option>)}
                 </select>
-                {data.verifyModels.length > 2 && (
+                {data.verifyModels.length > minVerify && (
                   <button onClick={() => persist({ verifyModels: data.verifyModels.filter((_, j) => j !== i) })} className="px-2 text-text-3 hover:text-exp-red" aria-label="Modell entfernen"><X size={14} /></button>
                 )}
               </div>
             ))}
-            {data.verifyModels.length < 4 && (
-              <button onClick={() => persist({ verifyModels: [...data.verifyModels, models.find(m => !data.verifyModels.includes(m.id))?.id ?? data.defaults.verifyModels[0]] })} className="text-[12px] text-accent hover:underline">+ Modell hinzufügen</button>
+            {data.verifyModels.length < 4 && models.some(m => !data.verifyModels.includes(m.id)) && (
+              <button onClick={() => persist({ verifyModels: [...data.verifyModels, models.find(m => !data.verifyModels.includes(m.id))!.id] })} className="text-[12px] text-accent hover:underline">+ Modell hinzufügen</button>
             )}
           </div>
         </div>
