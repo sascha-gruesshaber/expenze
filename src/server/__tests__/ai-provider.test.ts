@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
-import { createTestApp, api, cleanDatabase } from './helpers.js';
+import { createTestApp, api, cleanDatabase, USER } from './helpers.js';
 import { resolveAiConfig, aiComplete, aiJson, extractJson, isConfigured } from '../aiProvider.js';
 
-const USER = 'test-user-id';
 const ENV_KEYS = ['AI_PROVIDER', 'AI_API_KEY', 'AI_BASE_URL', 'AI_MODEL', 'AI_DISABLE_THINKING', 'AI_ALLOW_CUSTOM_URL', 'AI_PDF_VERIFY_MODELS', 'AI_PDF_SCRIPT_MODEL'];
 
 function setEnv(vars: Record<string, string>) {

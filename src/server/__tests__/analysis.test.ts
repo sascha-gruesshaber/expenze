@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 
 beforeAll(async () => { await createTestApp(); });
@@ -87,7 +87,7 @@ describe('Filter by account group', () => {
     await seedTransaction(a3.id, { amount: 500, direction: 'debit' });
 
     // Create a group with a1 and a2
-    const group = await prisma.accountGroup.create({ data: { name: 'Merged', userId: 'test-user-id' } });
+    const group = await prisma.accountGroup.create({ data: { name: 'Merged', userId: USER } });
     await prisma.bankAccount.updateMany({ where: { id: { in: [a1.id, a2.id] } }, data: { group_id: group.id } });
 
     const res = await api().get(`/api/analysis/summary?group_id=${group.id}`);
@@ -95,5 +95,16 @@ describe('Filter by account group', () => {
     // Should only include a1 (100) + a2 (200), not a3 (500)
     expect(res.body.stats.total_transactions).toBe(2);
     expect(res.body.stats.total_expenses).toBe(300);
+  });
+});
+
+describe('GET /api/analysis/monthly mit Zeitraum', () => {
+  it('Monatssummen zählen bei einem Zeitraum nur dessen Tage', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { bu_date: '2025-03-05', amount: 10, direction: 'debit' });
+    await seedTransaction(acc.id, { bu_date: '2025-03-20', amount: 30, direction: 'debit' });
+    const res = await api().get('/api/analysis/monthly').query({ dateFrom: '2025-03-10', dateTo: '2025-03-31' });
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].expenses).toBe(30);
   });
 });

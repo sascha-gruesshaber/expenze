@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { createTestApp, cleanDatabase } from './helpers.js';
+import { createTestApp, cleanDatabase, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 import { findHeaderLineIndex, guessHeaderLineIndex, sliceFromLine } from '../parsers/csvUtils.js';
 import { parseWithTemplate } from '../parsers/templateParser.js';
@@ -34,7 +34,6 @@ vi.mock('../templateAi.js', async (importOriginal) => {
   };
 });
 
-const USER = 'test-user-id';
 
 // Alle Werte erfunden: Null-IBAN, Testnamen, runde Testbeträge
 const GIRO_HEADER = '"Buchungsdatum";"Wertstellung";"Zahlungsempfänger";"Verwendungszweck";"IBAN";"Betrag (€)"';

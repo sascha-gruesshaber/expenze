@@ -170,3 +170,16 @@ describe('Betragssuche und Export', () => {
     expect(res.text).toContain(';-5,00;');
   });
 });
+
+describe('Suche', () => {
+  it('nimmt % und _ in der Suche wörtlich', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { description: 'Rabatt 10% Aktion' });
+    await seedTransaction(acc.id, { description: 'Miete' });
+    const pct = await api().get('/api/transactions/page').query({ search: '%' });
+    expect(pct.body.total).toBe(1);
+    const under = await api().get('/api/transactions/page').query({ search: '_' });
+    expect(under.body.total).toBe(0);
+    expect((await api().get('/api/transactions/page').query({ account_id: 'abc' })).status).toBe(200);
+  });
+});

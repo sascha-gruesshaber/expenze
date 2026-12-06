@@ -1,12 +1,18 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
+import { monthOverview } from '../insights.js';
+
+const ai = vi.hoisted(() => ({ json: vi.fn() }));
+vi.mock('../aiProvider.js', async (orig) => ({ ...(await orig() as any), aiJson: (_userId: string, prompt: string) => ai.json(prompt) }));
 
 beforeAll(async () => {
   await createTestApp();
 });
 beforeEach(async () => {
   await cleanDatabase();
+  ai.json.mockReset();
+  ai.json.mockResolvedValue({ headline: 'H', summary: 'S', highlights: [], tips: [] });
 });
 
 const months = (n: number) => Array.from({ length: n }, (_, i) => `2025-${String(i + 1).padStart(2, '0')}`);
@@ -125,5 +131,68 @@ describe('Chat-Verlauf', () => {
 
     await api().delete('/api/chat/threads/t-1');
     expect((await api().get('/api/chat/threads')).body).toHaveLength(0);
+  });
+});
+
+describe('Monatsübersicht', () => {
+  it('Lastschrift in einer Einnahmekategorie mindert die Einnahmen; Netto-Erstattung mindert die Ausgaben', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { bu_date: '2025-05-02', amount: 3000, direction: 'credit', category: 'Gehalt' });
+    await seedTransaction(acc.id, { bu_date: '2025-05-10', amount: 200, direction: 'debit', category: 'Gehalt' });
+    await seedTransaction(acc.id, { bu_date: '2025-05-11', amount: 100, direction: 'debit', category: 'Lebensmittel' });
+    // Kleidung: früher gekauft, im Mai nur die Erstattung
+    await seedTransaction(acc.id, { bu_date: '2025-04-11', amount: 80, direction: 'debit', category: 'Kleidung' });
+    await seedTransaction(acc.id, { bu_date: '2025-05-12', amount: 50, direction: 'credit', category: 'Kleidung' });
+    const ov = await monthOverview(USER, '2025-05');
+    expect(ov.income).toBe(2800);
+    expect(ov.expenses).toBe(50);
+    expect(ov.categories.find(c => c.category === 'Kleidung')!.spent).toBe(0);
+  });
+});
+
+// ── KI-Monatsrückblick ──────────────────────────────────────────────
+
+/** Fakten, die das Modell bekommen hat (JSON-Block im Prompt) */
+function factsOfLastCall() {
+  const prompt = String(ai.json.mock.calls.at(-1)![0]);
+  return JSON.parse(prompt.slice(prompt.indexOf('{'), prompt.indexOf('\n}\n') + 2));
+}
+
+async function seedMonths(lastDay: string) {
+  const acc = await seedAccount();
+  for (const m of ['2025-09', '2025-10', '2025-11']) {
+    await seedTransaction(acc.id, { bu_date: `${m}-01`, amount: 3000, direction: 'credit', category: 'Gehalt' });
+    await seedTransaction(acc.id, { bu_date: `${m}-10`, amount: 900, category: 'Lebensmittel' });
+  }
+  await seedTransaction(acc.id, { bu_date: '2025-12-01', amount: 120, category: 'Lebensmittel' });
+  await seedTransaction(acc.id, { bu_date: lastDay, amount: 80, category: 'Lebensmittel' });
+}
+
+describe('Monatsrückblick', () => {
+  it('rechnet nach wenigen Tagen nichts aufs Monatsende hoch', async () => {
+    await seedMonths('2025-12-02');
+    const res = await api().post('/api/insights/review').send({ month: '2025-12' });
+    expect(res.status).toBe(200);
+    expect(res.body.preliminary).toBe(true);
+    const facts = factsOfLastCall();
+    expect(facts.monat_abgeschlossen).toBe(false);
+    expect(facts.ausgaben_hochrechnung_monatsende).toBeNull();
+    expect(facts.kategorien.every((k: any) => k.hochrechnung === undefined)).toBe(true);
+  });
+
+  it('rechnet ab der Monatsmitte hoch', async () => {
+    await seedMonths('2025-12-20');
+    await api().post('/api/insights/review').send({ month: '2025-12' });
+    expect(factsOfLastCall().ausgaben_hochrechnung_monatsende).toBeGreaterThan(200);
+  });
+
+  it('ein abgeschlossener Vormonat ist kein Zwischenstand', async () => {
+    await seedMonths('2025-12-02');
+    const res = await api().post('/api/insights/review').send({ month: '2025-11' });
+    expect(res.body.preliminary).toBe(false);
+    const facts = factsOfLastCall();
+    expect(facts.monat_abgeschlossen).toBe(true);
+    expect(facts.ausgaben).toBe(900);
+    expect(facts.ausgaben_hochrechnung_monatsende).toBeNull();
   });
 });

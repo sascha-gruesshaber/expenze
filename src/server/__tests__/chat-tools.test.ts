@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 import { buildTools, buildSystemPrompt } from '../chat.js';
 
 
 function tools() {
-  const list = buildTools('test-user-id') as any[];
+  const list = buildTools(USER) as any[];
   return Object.fromEntries(list.map(t => [t.name, (input: any) => t.execute(input)]));
 }
 
@@ -39,7 +39,7 @@ describe('Chat-Tools', () => {
     });
     expect(res.total).toBe(40);
     // Gültige Konto-IDs bleiben wirksam
-    const other = await seedAccount({ name: 'Zweitkonto', iban: 'DE02120300000000202051' });
+    const other = await seedAccount({ name: 'Zweitkonto', iban: 'DE00120300000000202051' });
     const none = await tools().aggregate({ groupBy: 'category', account_id: other.id });
     expect(none.total).toBe(0);
   });
@@ -100,7 +100,7 @@ describe('Chat-Tools', () => {
     await seedCategory('Versicherungen');
     const acc = await seedAccount({ name: 'Giro' });
     await seedTransaction(acc.id, { bu_date: '2025-03-01' });
-    const prompt = await buildSystemPrompt('test-user-id');
+    const prompt = await buildSystemPrompt(USER);
     expect(prompt).toContain(`${acc.id}: Giro`);
     expect(prompt).toContain('Versicherungen');
     expect(prompt).toContain('01.03.2025');

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase } from './helpers.js';
+import { createTestApp, api, cleanDatabase, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 import type { PdfLayout, PdfLine } from '../parsers/pdfLayout.js';
 import type { ScriptResult } from '../parsers/pdfScript.js';
@@ -102,7 +102,6 @@ import { readPdfForImport, backgroundIdle, startReverify } from '../pdfLearning.
 import { runPdfScript } from '../parsers/pdfScript.js';
 import { compare, consensus, saldoCheck } from '../parsers/pdfCompare.js';
 
-const USER = 'test-user-id';
 
 /** Modelle lesen korrekt, außer `wrongModel` (lässt die letzte Buchung weg). */
 function modelsRead(wrongModel?: string) {

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { runAnalysisScript } from '../chatScript.js';
-import { createTestApp, cleanDatabase, seedAccount, seedTransaction } from './helpers.js';
+import { runAnalysisScript, stripAsync } from '../chatScript.js';
+import { createTestApp, cleanDatabase, seedAccount, seedTransaction, USER } from './helpers.js';
 import { buildTools } from '../chat.js';
 
 
@@ -54,7 +54,7 @@ describe('Chat-Tool runAnalysis', () => {
   beforeEach(async () => { await cleanDatabase(); });
 
   const run = (script: string) => {
-    const t = (buildTools('test-user-id') as any[]).find(x => x.name === 'runAnalysis');
+    const t = (buildTools(USER) as any[]).find(x => x.name === 'runAnalysis');
     return t.execute({ script });
   };
 
@@ -76,5 +76,21 @@ describe('Chat-Tool runAnalysis', () => {
     const res = await run(`const transactions = transactions({}); return transactions.length;`);
     expect(res.error).toBeTruthy();
     expect(res.hint).toMatch(/Variable umbenennen/);
+  });
+});
+
+describe('Skript vorbereiten', () => {
+  it('entfernt await/async nur außerhalb von Texten', () => {
+    expect(stripAsync("const a = await f(); return 'await payment';")).toBe("const a = f(); return 'await payment';");
+    expect(stripAsync('const g = async x => x; const h = async (y) => y; // await hier')).toBe('const g = x => x; const h = (y) => y; // await hier');
+  });
+
+  it('groupBy verträgt Schlüssel wie „constructor“; nicht darstellbare Ergebnisse werden null', async () => {
+    const r = await runAnalysisScript("return Object.keys(groupBy([{k: 'constructor'}, {k: 'a'}], x => x.k));", {});
+    expect(r.error).toBeUndefined();
+    expect(r.result).toEqual(['constructor', 'a']);
+    const fn = await runAnalysisScript('return () => 1;', {});
+    expect(fn.error).toBeUndefined();
+    expect(fn.result).toBeNull();
   });
 });
