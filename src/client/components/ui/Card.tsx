@@ -16,7 +16,7 @@ export function Card({ title, right, className = '', bodyClassName = '', childre
           {right && <div className="text-[12px] text-text-3">{right}</div>}
         </div>
       )}
-      <div className={`min-w-0 ${bodyClassName}`}>{children}</div>
+      <div className={`flex-1 min-w-0 flex flex-col ${bodyClassName}`}>{children}</div>
     </section>
   );
 }

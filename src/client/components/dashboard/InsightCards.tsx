@@ -2,42 +2,25 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Line } from 'react-chartjs-2';
 import {
-  AlertTriangle, ArrowUpRight, Check, Loader2, Pencil, RefreshCw, Repeat, Sparkles, TrendingUp, X, Zap,
+  AlertTriangle, ArrowUpRight, Check, Pencil, RefreshCw, Repeat, Sparkles, TrendingUp, X, Zap,
 } from 'lucide-react';
 import {
   useAnomalies, useBalanceHistory, useGenerateReview, useMonthlyReview, useRecurring, useSetBudget, useApiKey,
   type Anomaly, type CategoryMonthStat, type MonthOverview,
 } from '../../api/hooks';
-import { fmtDate, formatEUR } from '../../lib/format';
+import { fmtDate, fmtDateTime, formatEUR, formatPct, monthLong, monthShort } from '../../lib/format';
 import { parseAmount } from '../../lib/zones';
+import { monthSearch, txSearch, type TxSearch } from '../../lib/urlState';
+import { C, GRID, alpha } from '../../lib/colors';
 import { useToast } from '../layout/Toast';
 import { ChartBox } from '../ChartBox';
+import { Card, SectionLabel } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { EmptyState, Loading } from '../ui/States';
+import { Notice } from '../ui/Notice';
+import { AiSetupHint } from '../AiSetupHint';
 
-const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-export const monthLabel = (m?: string) => (m ? `${MONTHS[parseInt(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}` : '');
-const eur0 = (n: number) => formatEUR(n, { decimals: n < 10 && n > -10 ? 2 : 0 });
-
-/** Search-Params für die Transaktionsliste inkl. Kontofilter. */
-function txSearch(params: Record<string, string | undefined>, account?: string) {
-  const s: Record<string, string> = {};
-  for (const [k, v] of Object.entries(params)) if (v) s[k] = v;
-  if (account) s.account = account;
-  return s;
-}
-
-export function Card({ title, right, children, className = '' }: { title: React.ReactNode; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
-  return (
-    <div className={`bg-surface rounded-2xl shadow-card p-5 md:p-6 flex flex-col min-w-0 ${className}`}>
-      <div className="flex items-center justify-between gap-3 mb-4">
-        <span className="font-heading font-semibold text-[15px] text-text">{title}</span>
-        {right && <span className="text-[12px] text-text-3">{right}</span>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-// ── Monatsrückblick + Auffälligkeiten ───────────────────────────────
+const eur = (n: number) => formatEUR(n, { compact: true });
 
 const ANOMALY_ICON: Record<Anomaly['kind'], React.ReactNode> = {
   unusual_amount: <AlertTriangle size={14} className="text-exp-amber" />,
@@ -56,11 +39,11 @@ export function ReviewCard({ month, running = false, account, latestDate, showAn
   return (
     <Card
       title={<span className="flex items-center gap-2"><Sparkles size={15} className="text-accent" /> {running ? 'Zwischenstand' : 'Monatsrückblick'}</span>}
-      right={monthLabel(month)}
+      right={monthLong(month)}
     >
       <div className="space-y-3">
         {isLoading ? (
-          <div className="h-16 rounded-xl bg-surface-2 animate-pulse" />
+          <Loading className="h-16" />
         ) : review ? (
           <div className="space-y-2">
             <div className="text-[14px] font-semibold text-text leading-snug">{review.headline}</div>
@@ -80,40 +63,35 @@ export function ReviewCard({ month, running = false, account, latestDate, showAn
               {review.data_until && latestDate && latestDate > review.data_until && (
                 <span className="px-1.5 py-0.5 rounded bg-exp-amber/10 text-exp-amber">neue Buchungen seit {fmtDate(review.data_until)}</span>
               )}
-              <span>erstellt {new Date(review.generated_at).toLocaleDateString('de-DE')}</span>
+              <span>erstellt {fmtDateTime(review.generated_at)}</span>
               <button onClick={() => month && generate.mutate(month)} disabled={generate.isPending} className="ml-auto flex items-center gap-1 hover:text-text">
                 <RefreshCw size={11} className={generate.isPending ? 'animate-spin' : ''} /> aktualisieren
               </button>
             </div>
-            {generate.error && <div className="text-[12px] text-exp-red">{(generate.error as Error).message}</div>}
+            {generate.error && <Notice tone="error">{generate.error.message}</Notice>}
           </div>
+        ) : key && !key.hasKey ? (
+          <AiSetupHint what="den Monatsrückblick" />
         ) : (
           <div className="rounded-xl border border-dashed border-border p-4 text-center">
             <p className="text-[13px] text-text-3 mb-3">
-              {running
-                ? 'Der Monat läuft noch. Lass dir den bisherigen Stand in drei Sätzen erklären.'
-                : `Lass dir den ${monthLabel(month)} in drei Sätzen erklären – mit dem, was auffällt, und einem konkreten Tipp.`}
+              {running ? 'Der Monat läuft noch. Der bisherige Stand in drei Sätzen.' : `${monthLong(month)} in drei Sätzen: was auffällt und ein Tipp.`}
             </p>
-            {key && !key.hasKey ? (
-              <Link to="/settings" search={{} as any} className="text-[12px] text-accent underline">KI-Anbieter in den Einstellungen einrichten</Link>
-            ) : (
-              <button onClick={() => month && generate.mutate(month)} disabled={generate.isPending || !month}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-accent text-white text-[13px] font-medium hover:bg-accent/90 disabled:opacity-50">
-                {generate.isPending ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {running ? 'Zwischenstand erstellen' : 'Rückblick erstellen'}
-              </button>
-            )}
-            {generate.error && <div className="text-[12px] text-exp-red mt-2">{(generate.error as Error).message}</div>}
+            <Button onClick={() => month && generate.mutate(month)} disabled={!month} busy={generate.isPending} icon={<Sparkles size={14} />}>
+              {running ? 'Zwischenstand erstellen' : 'Rückblick erstellen'}
+            </Button>
+            {generate.error && <Notice tone="error" className="mt-2 text-left">{generate.error.message}</Notice>}
           </div>
         )}
 
         {showAnomalies && <div className="pt-2">
-          <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-2">Auffällig in den letzten Wochen</div>
+          <SectionLabel className="mb-2">Auffällig in den letzten Wochen</SectionLabel>
           {items.length === 0 ? (
             <div className="text-[13px] text-text-3">Nichts Ungewöhnliches in den letzten Wochen.</div>
           ) : (
             <div className="space-y-1">
               {items.slice(0, 5).map((a, i) => (
-                <Link key={i} to="/transactions" search={txSearch(a.link, account) as any}
+                <Link key={i} to="/transactions" search={txSearch(a.link, account)}
                   className="flex gap-2.5 items-start rounded-lg px-2 py-1.5 -mx-2 hover:bg-surface-2 transition-colors">
                   <span className="mt-0.5">{ANOMALY_ICON[a.kind]}</span>
                   <span className="min-w-0">
@@ -130,8 +108,6 @@ export function ReviewCard({ month, running = false, account, latestDate, showAn
   );
 }
 
-// ── Budgets & Kategorien ────────────────────────────────────────────
-
 export function BudgetCard({ overview, account }: { overview?: MonthOverview; account?: string }) {
   const [showAll, setShowAll] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -139,19 +115,18 @@ export function BudgetCard({ overview, account }: { overview?: MonthOverview; ac
   const visible = showAll ? cats : cats.filter((c, i) => i < 7 || c.budget);
   const hasBudgets = cats.some(c => c.budget);
   const scaleMax = Math.max(1, ...cats.map(c => Math.max(c.spent, c.avg)));
-  const [y, m] = (overview?.month ?? '').split('-');
 
   return (
-    <Card title={`Ausgaben ${monthLabel(overview?.month)}`} right={overview?.is_current && overview.progress < 1 ? `Stand ${fmtDate(overview.latest_date)}` : undefined}>
-      {!overview ? <div className="h-40 rounded-xl bg-surface-2 animate-pulse" /> : cats.length === 0 ? (
-        <div className="text-text-3 text-sm text-center py-10">Keine Ausgaben in diesem Monat</div>
+    <Card title={`Ausgaben ${monthLong(overview?.month)}`} right={overview?.is_current && overview.progress < 1 ? `Stand ${fmtDate(overview.latest_date)}` : undefined}>
+      {!overview ? <Loading className="h-40" /> : cats.length === 0 ? (
+        <EmptyState title="Keine Ausgaben in diesem Monat" className="py-10" />
       ) : (
         <>
           <div className="flex flex-col gap-3">
             {visible.map(c => (
               <BudgetRow key={c.category} c={c} scaleMax={scaleMax} progress={overview.is_current ? overview.progress : 1}
                 editing={editing === c.category} onEdit={(v) => setEditing(v ? c.category : null)}
-                search={txSearch({ category: c.category, year: y, month: String(parseInt(m)) }, account)} />
+                search={txSearch({ category: c.category, ...monthSearch(overview.month) }, account)} />
             ))}
           </div>
           <div className="flex items-center justify-between mt-4 text-[12px] text-text-3">
@@ -166,9 +141,9 @@ export function BudgetCard({ overview, account }: { overview?: MonthOverview; ac
   );
 }
 
-function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: CategoryMonthStat; scaleMax: number; progress: number; editing: boolean; onEdit: (v: boolean) => void; search: Record<string, string> }) {
+function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: CategoryMonthStat; scaleMax: number; progress: number; editing: boolean; onEdit: (v: boolean) => void; search: TxSearch }) {
   const setBudget = useSetBudget();
-  const { toast } = useToast();
+  const { toast, toastError } = useToast();
   const initial = String(c.budget ?? Math.round(c.avg));
   const [value, setValue] = useState(initial);
   // Beim Öffnen immer vom gespeicherten Stand ausgehen, nicht von einer abgebrochenen Eingabe
@@ -186,34 +161,34 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
   const save = () => {
     // parseAmount versteht „1.200“ und „1.200,50“; leer = Budget entfernen
     const n = parseAmount(value);
-    if (value.trim() && (!Number.isFinite(n) || n < 0)) { toast('Bitte einen Betrag eingeben, z. B. 1.200', 'error'); return; }
-    setBudget.mutate({ category: c.category, amount: value.trim() ? n : null }, { onError: (e) => toast((e as Error).message, 'error') });
+    if (value.trim() && (!Number.isFinite(n) || n < 0)) { toast('Betrag fehlt, z. B. 1.200', 'error'); return; }
+    setBudget.mutate({ category: c.category, amount: value.trim() ? n : null }, { onError: (e) => toastError(e) });
     onEdit(false);
   };
 
   return (
     <div className="group">
       <div className="flex items-center justify-between gap-2 mb-1.5">
-        <Link to="/transactions" search={search as any} className="text-[13px] text-text-2 hover:text-text truncate">{c.category}</Link>
+        <Link to="/transactions" search={search} className="text-[13px] text-text-2 hover:text-text truncate">{c.category}</Link>
         <div className="flex items-center gap-2 shrink-0">
           {editing ? (
             <form onSubmit={(e) => { e.preventDefault(); save(); }} className="flex items-center gap-1">
               <input autoFocus value={value} onChange={e => setValue(e.target.value)} onKeyDown={e => e.key === 'Escape' && onEdit(false)} inputMode="decimal"
-                className="w-20 bg-surface-2 border border-border rounded-md px-1.5 py-0.5 text-[12px] text-right" placeholder="leer = keins" aria-label="Monatsbudget" />
+                className="w-20 bg-surface-2 border border-border rounded-md px-1.5 py-0.5 text-[12px] text-right outline-hidden focus:border-accent" placeholder="leer = keins" aria-label="Monatsbudget" />
               <span className="text-[12px] text-text-3">€</span>
               <button type="submit" aria-label="Speichern" className="text-accent"><Check size={13} /></button>
               <button type="button" aria-label="Abbrechen" onClick={() => onEdit(false)} className="text-text-3"><X size={13} /></button>
             </form>
           ) : (
             <>
-              <span className="text-[13px] text-text font-semibold tabular-nums">{eur0(c.spent)}</span>
+              <span className="text-[13px] text-text font-semibold tabular-nums">{eur(c.spent)}</span>
               <button
                 onClick={() => onEdit(true)}
                 title={c.budget ? 'Budget ändern' : 'Budget setzen'}
                 aria-label={`Budget für ${c.category} ${c.budget ? 'ändern' : 'setzen'}`}
                 className="inline-flex items-center justify-end gap-1 min-w-[84px] min-h-[24px] -my-1 px-1.5 rounded-md text-[11px] text-text-3 tabular-nums hover:bg-surface-2 hover:text-text-2"
               >
-                {c.budget ? `von ${eur0(c.budget)}` : c.avg > 0 ? `Ø ${eur0(c.avg)}` : 'neu'}
+                {c.budget ? `von ${eur(c.budget)}` : c.avg > 0 ? `Ø ${eur(c.avg)}` : 'neu'}
                 <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
               </button>
             </>
@@ -223,24 +198,22 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
       <div className="relative h-1.5 bg-surface-2 rounded-full overflow-visible">
         <div className={`h-full rounded-full ${color} transition-all duration-500`} style={{ width: `${pct}%` }} />
         {!c.budget && c.avg > 0 && (
-          <div className="absolute top-[-2px] h-[10px] w-[2px] bg-text-2/50 rounded" style={{ left: `${avgPct}%` }} title={`Schnitt: ${eur0(c.avg)}`} />
+          <div className="absolute top-[-2px] h-[10px] w-[2px] bg-text-2/50 rounded" style={{ left: `${avgPct}%` }} title={`Schnitt: ${eur(c.avg)}`} />
         )}
         {c.budget && c.projected > c.spent && (
-          <div className="absolute top-[-2px] h-[10px] w-[2px] bg-text-3/60 rounded" style={{ left: `${projectedPct}%` }} title={`Hochrechnung: ${eur0(c.projected)}`} />
+          <div className="absolute top-[-2px] h-[10px] w-[2px] bg-text-3/60 rounded" style={{ left: `${projectedPct}%` }} title={`Hochrechnung: ${eur(c.projected)}`} />
         )}
       </div>
       {(c.budget && c.projected > c.budget) || (delta !== null && Math.abs(delta) >= 25 && c.spent > 30) ? (
         <div className="text-[11px] mt-1 text-text-3">
           {c.budget && c.projected > c.budget
-            ? <span className="text-exp-red">Hochrechnung {eur0(c.projected)} – {eur0(c.projected - c.budget)} über Budget</span>
-            : <span className={delta! > 0 ? 'text-exp-red' : 'text-accent'}>{delta! > 0 ? '+' : ''}{delta} % ggü. Schnitt</span>}
+            ? <span className="text-exp-red">Hochrechnung {eur(c.projected)} – {eur(c.projected - c.budget)} über Budget</span>
+            : <span className={delta! > 0 ? 'text-exp-red' : 'text-accent'}>{delta! > 0 ? '+' : ''}{formatPct(delta)} ggü. Schnitt</span>}
         </div>
       ) : null}
     </div>
   );
 }
-
-// ── Fixkosten & Abos ────────────────────────────────────────────────
 
 export function RecurringCard({ account }: { account?: string }) {
   const { data, isLoading } = useRecurring(account);
@@ -249,14 +222,14 @@ export function RecurringCard({ account }: { account?: string }) {
   const visible = showAll ? items : items.slice(0, 7);
 
   return (
-    <Card title="Fixkosten & Abos" right={data ? `${eur0(data.monthly_total)} / Monat` : undefined}>
-      {isLoading ? <div className="h-40 rounded-xl bg-surface-2 animate-pulse" /> : items.length === 0 ? (
-        <div className="text-text-3 text-[13px] text-center py-8">Noch keine wiederkehrenden Zahlungen erkannt. Dafür braucht es mindestens drei Monate Daten.</div>
+    <Card title="Fixkosten und Abos" right={data ? `${eur(data.monthly_total)} / Monat` : undefined}>
+      {isLoading ? <Loading className="h-40" /> : items.length === 0 ? (
+        <EmptyState title="Noch keine wiederkehrenden Zahlungen erkannt" text="Dafür braucht es mindestens drei Monate Daten." className="py-8" />
       ) : (
         <>
           <div className="flex flex-col">
             {visible.map(r => (
-              <Link key={r.key} to="/transactions" search={txSearch({ counterparty: r.counterparty }, account) as any}
+              <Link key={r.key} to="/transactions" search={txSearch({ counterparty: r.counterparty }, account)}
                 className="flex items-center gap-3 py-2.5 border-b border-border/60 last:border-0 hover:bg-surface-2/50 -mx-2 px-2 rounded-lg">
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] text-text truncate">{r.counterparty}</div>
@@ -279,14 +252,12 @@ export function RecurringCard({ account }: { account?: string }) {
               {showAll ? 'weniger' : `alle ${items.length} anzeigen`}
             </button>
           )}
-          <div className="mt-3 text-[12px] text-text-3">Aufs Jahr gerechnet: <span className="text-text font-semibold">{eur0((data?.monthly_total ?? 0) * 12)}</span></div>
+          <div className="mt-3 text-[12px] text-text-3">Aufs Jahr gerechnet: <span className="text-text font-semibold">{eur((data?.monthly_total ?? 0) * 12)}</span></div>
         </>
       )}
     </Card>
   );
 }
-
-// ── Vermögensverlauf ────────────────────────────────────────────────
 
 export function BalanceCard({ account }: { account?: string }) {
   const { data } = useBalanceHistory(account);
@@ -298,16 +269,16 @@ export function BalanceCard({ account }: { account?: string }) {
   const diff = last.total - prev.total;
 
   return (
-    <Card title="Kontostand" right={<span>{formatEUR(last.total, { decimals: 0 })} <span className={diff >= 0 ? 'text-accent' : 'text-exp-red'}>({formatEUR(diff, { sign: true, decimals: 0 })} seit {monthLabel(prev.month)})</span></span>}>
+    <Card title="Kontostand" right={<span>{formatEUR(last.total, { decimals: 0 })} <span className={diff >= 0 ? 'text-accent' : 'text-exp-red'}>({formatEUR(diff, { sign: true, decimals: 0 })} seit {monthLong(prev.month)})</span></span>}>
       <ChartBox className="h-[220px]">
         <Line
           data={{
-            labels: series.map(s => monthLabel(s.month).replace(/(\w{3})\w* (\d{2})(\d{2})/, '$1 $3')),
+            labels: series.map(s => monthShort(s.month)),
             datasets: [{
               label: 'Summe der Konten',
               data: series.map(s => s.total),
-              borderColor: '#4A7AE5',
-              backgroundColor: 'rgba(74,122,229,0.08)',
+              borderColor: C.blue,
+              backgroundColor: alpha(C.blue, 0.08),
               fill: true,
               tension: 0.3,
               borderWidth: 2,
@@ -320,7 +291,7 @@ export function BalanceCard({ account }: { account?: string }) {
             interaction: { mode: 'index', intersect: false },
             onClick: (_e, els) => {
               const s = series[els[0]?.index ?? -1];
-              if (s) navigate({ to: '/transactions', search: txSearch({ year: s.month.slice(0, 4), month: String(parseInt(s.month.slice(5))) }, account) as any });
+              if (s) navigate({ to: '/transactions', search: txSearch(monthSearch(s.month), account) });
             },
             plugins: {
               legend: { display: false },
@@ -334,8 +305,8 @@ export function BalanceCard({ account }: { account?: string }) {
               },
             },
             scales: {
-              x: { grid: { display: false }, ticks: { color: '#A8A29E', font: { size: 11 }, maxTicksLimit: 8 } },
-              y: { grid: { color: 'rgba(0,0,0,0.04)' }, ticks: { color: '#A8A29E', font: { size: 11 }, callback: (v) => formatEUR(Number(v), { decimals: 0 }) } },
+              x: { grid: { display: false }, ticks: { color: C.text3, font: { size: 11 }, maxTicksLimit: 8 } },
+              y: { grid: { color: GRID }, ticks: { color: C.text3, font: { size: 11 }, callback: (v) => formatEUR(Number(v), { decimals: 0 }) } },
             },
           }}
         />

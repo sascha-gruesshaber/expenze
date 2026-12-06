@@ -11,8 +11,11 @@ import { TrendStatCard } from '../components/dashboard/TrendStatCard';
 import { AreaChart } from '../components/dashboard/AreaChart';
 import { RecentTransactions } from '../components/dashboard/RecentTransactions';
 import { CashFlowChart } from '../components/dashboard/CashFlowChart';
-import { BalanceCard, BudgetCard, Card, RecurringCard, ReviewCard } from '../components/dashboard/InsightCards';
+import { BalanceCard, BudgetCard, RecurringCard, ReviewCard } from '../components/dashboard/InsightCards';
+import { Card } from '../components/ui/Card';
 import { useFilters } from '../lib/filterContext';
+import { monthSearch, txSearch } from '../lib/urlState';
+import { formatEUR } from '../lib/format';
 
 export const Route = createFileRoute('/dashboard')({
   component: DashboardPage,
@@ -61,10 +64,7 @@ function DashboardPage() {
     ? filtered
     : filters.year ? monthly.filter((r) => r.month?.startsWith(filters.year)) : monthly.slice(-24);
 
-  const openMonth = (month: string) => navigate({
-    to: '/transactions',
-    search: { year: month.slice(0, 4), month: String(parseInt(month.slice(5))), ...(filters.account ? { account: filters.account } : {}) } as any,
-  });
+  const openMonth = (month: string) => navigate({ to: '/transactions', search: txSearch(monthSearch(month), filters.account) });
 
   // Rückblick über den letzten abgeschlossenen Monat. Ein laufender Monat (z. B. am 4. Dezember) taugt nicht für einen
   // Rückblick; ihn gibt es nur als „Zwischenstand“, wenn er oben ausgewählt ist.
@@ -81,7 +81,7 @@ function DashboardPage() {
         <div className="w-14 h-14 rounded-2xl bg-accent/10 text-accent flex items-center justify-center mx-auto mb-4"><Upload size={24} /></div>
         <h2 className="font-heading font-bold text-xl text-text mb-2">Willkommen bei expenze</h2>
         <p className="text-[14px] text-text-3 mb-6">Lade einen Kontoauszug hoch (CSV, MT940, CAMT oder PDF). Danach siehst du hier Fixkosten, Budgets und alles, was auffällt.</p>
-        <Link to="/import" search={{} as any} className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent text-white text-[14px] font-medium hover:bg-accent/90">
+        <Link to="/import" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-white text-[14px] font-medium hover:bg-accent-2">
           <Upload size={16} /> Kontoauszug importieren
         </Link>
       </div>
@@ -91,16 +91,16 @@ function DashboardPage() {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <TrendStatCard label={`Einnahmen ${periodLabel}`} value={income} previousValue={prevIncome || undefined} color="green" icon={<ArrowDownLeft size={20} />} />
-        <TrendStatCard label={`Ausgaben ${periodLabel}`} value={expenses} previousValue={prevExpenses || undefined} risingIsBad color="red" icon={<ArrowUpRight size={20} />} />
-        <TrendStatCard label={months > 1 ? `Überschuss (Ø ${Math.round(balance / months).toLocaleString('de-DE')} € / Monat)` : 'Überschuss'} value={balance} color={balance >= 0 ? 'green' : 'red'} icon={<Wallet size={20} />} />
-        <TrendStatCard label="Fixkosten pro Monat" value={recurring?.monthly_total ?? 0} color="blue" icon={<Repeat size={20} />} />
+        <TrendStatCard label={`Einnahmen ${periodLabel}`} value={income} previousValue={prevIncome || undefined} tone="green" icon={<ArrowDownLeft size={14} />} />
+        <TrendStatCard label={`Ausgaben ${periodLabel}`} value={expenses} previousValue={prevExpenses || undefined} risingIsBad tone="red" icon={<ArrowUpRight size={14} />} />
+        <TrendStatCard label={months > 1 ? `Überschuss (Ø ${formatEUR(balance / months, { decimals: 0 })} / Monat)` : 'Überschuss'} value={balance} tone={balance >= 0 ? 'green' : 'red'} icon={<Wallet size={14} />} />
+        <TrendStatCard label="Fixkosten pro Monat" value={recurring?.monthly_total ?? 0} tone="blue" icon={<Repeat size={14} />} />
       </div>
 
       {/* minmax(0,…): Spalten dürfen schmaler werden als die zuletzt gezeichnete Diagrammbreite */}
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-4">
         <Card
-          title={<span className="flex items-center gap-2.5"><BarChart3 size={16} className="text-text-3" /> Einnahmen vs. Ausgaben</span>}
+          title={<span className="flex items-center gap-2.5"><BarChart3 size={16} className="text-text-3" /> Einnahmen und Ausgaben</span>}
           right={`${chartData.length} Monate · Klick öffnet die Buchungen`}
         >
           <AreaChart data={chartData} onMonthClick={openMonth} />
@@ -112,7 +112,7 @@ function DashboardPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         <BudgetCard overview={overview} account={filters.account} />
         <RecurringCard account={filters.account} />
-        <Card title="Letzte Buchungen" right={<Link to="/transactions" search={(filters.account ? { account: filters.account } : {}) as any} className="hover:text-text">alle</Link>}>
+        <Card title="Letzte Buchungen" right={<Link to="/transactions" search={txSearch({}, filters.account)} className="hover:text-text">alle</Link>}>
           <RecentTransactions transactions={recentTx} />
         </Card>
       </div>

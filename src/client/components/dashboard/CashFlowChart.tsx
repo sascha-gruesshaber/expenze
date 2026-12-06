@@ -8,7 +8,9 @@ import {
   Filler,
   Tooltip,
 } from 'chart.js';
-import { formatEUR } from '../../lib/format';
+import { formatEUR, monthShort } from '../../lib/format';
+import { C, alpha } from '../../lib/colors';
+import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip);
@@ -17,16 +19,9 @@ interface CashFlowChartProps {
   data: Array<{ month: string; income: number; expenses: number }>;
 }
 
-function formatMonth(m: string) {
-  const [, month] = m.split('-');
-  const names = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
-  return names[parseInt(month) - 1] || m;
-}
 
 export function CashFlowChart({ data }: CashFlowChartProps) {
-  if (!data.length) {
-    return <div className="text-text-3 text-sm text-center py-10">Keine Daten</div>;
-  }
+  if (!data.length) return <EmptyState title="Keine Buchungen im Zeitraum" className="py-10" />;
 
   const netFlow = data.map((r) => Number(r.income) - Number(r.expenses));
   let cumulative = 0;
@@ -39,38 +34,38 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
     <ChartBox className="h-[180px]">
       <Line
         data={{
-          labels: data.map((r) => formatMonth(r.month)),
+          labels: data.map((r) => monthShort(r.month, false)),
           datasets: [
             {
               label: 'Netto-Cashflow',
               data: netFlow,
-              borderColor: '#4A7AE5',
+              borderColor: C.blue,
               backgroundColor: (ctx) => {
                 const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 180);
-                gradient.addColorStop(0, 'rgba(74,122,229,0.08)');
-                gradient.addColorStop(1, 'rgba(74,122,229,0.0)');
+                gradient.addColorStop(0, alpha(C.blue, 0.08));
+                gradient.addColorStop(1, alpha(C.blue, 0));
                 return gradient;
               },
               fill: true,
               tension: 0.4,
               borderWidth: 2.5,
               pointRadius: 3,
-              pointBackgroundColor: '#4A7AE5',
-              pointBorderColor: '#FFFFFF',
+              pointBackgroundColor: C.blue,
+              pointBorderColor: C.surface,
               pointBorderWidth: 2,
               pointHoverRadius: 5,
             },
             {
               label: 'Kumuliert',
               data: runningBalance,
-              borderColor: '#7C5CDB',
+              borderColor: C.purple,
               borderDash: [5, 5],
               tension: 0.4,
               borderWidth: 1.5,
               pointRadius: 0,
               pointHoverRadius: 4,
-              pointHoverBackgroundColor: '#7C5CDB',
-              pointHoverBorderColor: '#FFFFFF',
+              pointHoverBackgroundColor: C.purple,
+              pointHoverBorderColor: C.surface,
               pointHoverBorderWidth: 2,
             },
           ],
@@ -82,7 +77,7 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
           plugins: {
             legend: {
               labels: {
-                color: '#78716C',
+                color: C.text2,
                 font: { family: 'DM Sans', size: 11 },
                 boxWidth: 12,
                 boxHeight: 2,
@@ -90,10 +85,10 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
               },
             },
             tooltip: {
-              backgroundColor: '#FFFFFF',
-              titleColor: '#1C1917',
-              bodyColor: '#78716C',
-              borderColor: '#E5E3DC',
+              backgroundColor: C.surface,
+              titleColor: C.text,
+              bodyColor: C.text2,
+              borderColor: C.border,
               borderWidth: 1,
               padding: 12,
               cornerRadius: 10,
@@ -106,18 +101,18 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
           },
           scales: {
             x: {
-              ticks: { color: '#A8A29E', font: { family: 'DM Sans', size: 10 } },
+              ticks: { color: C.text3, font: { family: 'DM Sans', size: 10 } },
               grid: { display: false },
               border: { display: false },
             },
             y: {
               ticks: {
-                color: '#A8A29E',
+                color: C.text3,
                 font: { family: 'DM Sans', size: 10 },
                 callback: (v) => formatEUR(v as number),
                 maxTicksLimit: 4,
               },
-              grid: { color: '#F0EFEB', drawTicks: false },
+              grid: { color: C.surface2, drawTicks: false },
               border: { display: false },
             },
           },
