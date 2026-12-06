@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { Check, Search, Shield } from 'lucide-react';
+import { Check, Search } from 'lucide-react';
 import { useAiModel, useModelBrowser, useSetAiModel, type BrowseModel } from '../../api/hooks';
 import { formatModelPrice, formatNum } from '../../lib/format';
 import { Modal, ModalHeader } from '../ui/Modal';
@@ -44,30 +44,30 @@ export function ModelBrowserDialog({ open, onClose }: { open: boolean; onClose: 
   const [search, setSearch] = useState('');
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   const [priceFilter, setPriceFilter] = useState<number>(Infinity);
-  const [zdrOnly, setZdrOnly] = useState(false);
 
   const hasKey = settings?.hasApiKey ?? false;
   const current = settings?.current ?? '';
 
+  // Ohne Zero Data Retention lehnt der Server das Modell ab
+  const zdrModels = useMemo(() => (browserData?.models ?? []).filter(m => m.supportsZdr), [browserData]);
+
   const topProviders = useMemo(() => {
-    if (!browserData) return [];
     const counts = new Map<string, number>();
-    for (const m of browserData.models) counts.set(m.provider, (counts.get(m.provider) || 0) + 1);
+    for (const m of zdrModels) counts.set(m.provider, (counts.get(m.provider) || 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([p]) => p);
-  }, [browserData]);
+  }, [zdrModels]);
 
   const filtered = useMemo(() => {
     if (!browserData) return [];
     const q = search.toLowerCase();
-    return browserData.models.filter(m => {
+    return zdrModels.filter(m => {
       if (q && !m.name.toLowerCase().includes(q) && !m.id.toLowerCase().includes(q)) return false;
       if (providerFilter && m.provider !== providerFilter) return false;
       if (priceFilter === 0 && !m.isFree) return false;
       if (priceFilter !== Infinity && priceFilter > 0 && m.promptPrice > priceFilter) return false;
-      if (zdrOnly && !m.supportsZdr) return false;
       return true;
     });
-  }, [browserData, search, providerFilter, priceFilter, zdrOnly]);
+  }, [zdrModels, search, providerFilter, priceFilter]);
 
   const select = (model: BrowseModel) => {
     if (!model.isFree && !hasKey) { toast('Erst einen KI-Anbieter einrichten', 'error'); return; }
@@ -108,7 +108,6 @@ export function ModelBrowserDialog({ open, onClose }: { open: boolean; onClose: 
           {PRICE_FILTERS.map(pf => (
             <Chip key={pf.label} active={priceFilter === pf.max} onClick={() => setPriceFilter(priceFilter === pf.max ? Infinity : pf.max)}>{pf.label}</Chip>
           ))}
-          <Chip active={zdrOnly} onClick={() => setZdrOnly(!zdrOnly)}><Shield size={10} /> Zero Data Retention</Chip>
         </div>
       </div>
 
@@ -133,7 +132,6 @@ export function ModelBrowserDialog({ open, onClose }: { open: boolean; onClose: 
                 <div className="min-w-0 flex-1">
                   <div className="text-[12px] text-text truncate flex items-center gap-1.5">
                     {m.name}
-                    {m.supportsZdr && <span title="Zero Data Retention" className="inline-flex shrink-0"><Shield size={10} className="text-accent/60" /></span>}
                   </div>
                   <div className="text-[10px] text-text-3 truncate">{m.id}</div>
                 </div>
