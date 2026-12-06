@@ -2,13 +2,47 @@ import { useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 
 /** Globale Filter, die beim Seitenwechsel erhalten bleiben. */
-export const GLOBAL_FILTER_KEYS = ['year', 'month', 'account', 'dateFrom', 'dateTo'] as const;
+const GLOBAL_FILTER_KEYS = ['year', 'month', 'account', 'dateFrom', 'dateTo'] as const;
+export type GlobalSearch = Partial<Record<(typeof GLOBAL_FILTER_KEYS)[number], string>>;
+
+/** Filter der Buchungsliste (/transactions) */
+export const TX_FILTER_DEFAULTS = {
+  search: '', direction: '', category: '', counterparty: '', min: '', max: '', source: '', transfer: '',
+  /** Nur Buchungen aus einem bestimmten Import (Link aus dem Import-Verlauf) */
+  import_id: '',
+  sort: 'date', order: 'desc',
+};
+export type TxFilterState = typeof TX_FILTER_DEFAULTS;
+export type TxSearch = Partial<TxFilterState>;
+
+/** Die Werte kommen per JSON aus der URL: „2026“ wird zur Zahl, daher alles wieder zu Text machen. */
+function pickStrings<K extends string>(raw: Record<string, unknown>, keys: readonly K[]): Partial<Record<K, string>> {
+  const out: Partial<Record<K, string>> = {};
+  for (const k of keys) {
+    const v = raw[k];
+    if (v !== undefined && v !== null && v !== '') out[k] = String(v);
+  }
+  return out;
+}
+
+export const validateGlobalSearch = (raw: Record<string, unknown>): GlobalSearch => pickStrings(raw, GLOBAL_FILTER_KEYS);
+export const validateTxSearch = (raw: Record<string, unknown>): TxSearch =>
+  pickStrings(raw, Object.keys(TX_FILTER_DEFAULTS) as (keyof TxFilterState)[]);
 
 /** Behält nur die globalen Filter aus den aktuellen Search-Params (für Links). */
-export function keepGlobalSearch(prev: Record<string, unknown>) {
-  const next: Record<string, unknown> = {};
-  for (const k of GLOBAL_FILTER_KEYS) if (prev[k] !== undefined) next[k] = prev[k];
-  return next;
+export function keepGlobalSearch(prev: GlobalSearch): GlobalSearch {
+  return pickStrings(prev, GLOBAL_FILTER_KEYS);
+}
+
+/** „2026-03“ als Filter für einen Monat */
+export const monthSearch = (ym: string) => ({ year: ym.slice(0, 4), month: String(parseInt(ym.slice(5, 7))) });
+
+/** Search-Params für die Buchungsliste; leere Werte fallen weg, `account` übernimmt die Kontoauswahl. */
+export function txSearch(params: TxSearch & GlobalSearch, account?: string): TxSearch & GlobalSearch {
+  const s: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) if (v) s[k] = v;
+  if (account) s.account = account;
+  return s;
 }
 
 /**
@@ -43,7 +77,7 @@ export function useUrlState<T extends Record<string, string>>(defaults: T): [T, 
         }
         return next;
       },
-    } as any);
+    });
   }, [navigate]);
 
   return [state, set];

@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
-export interface ToastAction {
+interface ToastAction {
   label: string;
   onClick: () => void;
 }
@@ -22,9 +22,11 @@ interface ToastState {
 
 interface ToastContextValue {
   toast: (message: string, type?: 'success' | 'error', opts?: ToastOptions) => void;
+  /** Fehlermeldung aus einer Ausnahme, ohne „Fehler:“ davor (der Toast ist schon rot) */
+  toastError: (err: unknown, prefix?: string) => void;
 }
 
-const ToastContext = createContext<ToastContextValue>({ toast: () => {} });
+const ToastContext = createContext<ToastContextValue>({ toast: () => {}, toastError: () => {} });
 
 export function useToast() {
   return useContext(ToastContext);
@@ -43,6 +45,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     timer.current = setTimeout(hide, opts.duration ?? (actions.length ? 8000 : 3000));
   }, [hide]);
 
+  const toastError = useCallback((err: unknown, prefix?: string) => {
+    const msg = (err as Error)?.message || 'Das hat nicht geklappt';
+    toast(prefix ? `${prefix}: ${msg}` : msg, 'error');
+  }, [toast]);
+
   // Fehler aus Änderungen ohne eigene Meldung (siehe main.tsx)
   useEffect(() => {
     const onError = (e: Event) => toast(String((e as CustomEvent).detail), 'error');
@@ -53,7 +60,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const interactive = state.visible && state.actions.length > 0;
 
   return (
-    <ToastContext.Provider value={{ toast }}>
+    <ToastContext.Provider value={{ toast, toastError }}>
       {children}
       <div
         role="status"
