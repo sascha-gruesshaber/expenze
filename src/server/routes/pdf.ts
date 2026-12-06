@@ -1,7 +1,7 @@
 import { Router, type Request } from 'express';
 import { prisma } from '../prisma.js';
 import { zdrModelsWithPrice } from '../openrouter.js';
-import { getPdfAiSettings, pdfModelDefaults } from '../pdfAi.js';
+import { DEFAULT_PROOFS_REQUIRED, getPdfAiSettings, pdfModelDefaults } from '../pdfAi.js';
 import { resolveAiConfig, listProviderModels, KEYS } from '../aiProvider.js';
 import { startReverify, startRewrite, startRecheck, countProofs, activateParser } from '../pdfLearning.js';
 import { resumeTemplateJobs } from '../importManager.js';
@@ -191,7 +191,7 @@ router.put('/settings/pdf-ai', async (req, res) => {
     await setSetting(userId, KEYS.verifyModels(provider), JSON.stringify(verifyModels.map(String)));
   }
   if (typeof scriptModel === 'string' && scriptModel.trim()) await setSetting(userId, KEYS.scriptModel(provider), scriptModel.trim());
-  if (proofsRequired !== undefined) await setSetting(userId, 'pdf_proofs_required', String(Math.min(10, Math.max(1, parseInt(proofsRequired) || 3))));
+  if (proofsRequired !== undefined) await setSetting(userId, 'pdf_proofs_required', String(Math.min(10, Math.max(1, parseInt(proofsRequired) || DEFAULT_PROOFS_REQUIRED))));
   if (spotCheckEvery !== undefined) await setSetting(userId, 'pdf_spot_check_every', String(Math.min(100, Math.max(0, parseInt(spotCheckEvery) || 0))));
   // Nur die Beweis-Schwelle kann den Status ändern; ein Modellwechsel braucht keine neue Prüfung
   if (proofsRequired !== undefined) {

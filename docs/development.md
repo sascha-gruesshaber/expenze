@@ -56,7 +56,7 @@ Chat, monthly review, category suggestions, unknown CSV formats and PDF statemen
 - an OpenRouter key, entered under Einstellungen → KI (only Zero Data Retention models are used), or
 - a local OpenAI-compatible server (llama.cpp, Ollama, LM Studio) via `AI_PROVIDER=custom` and `AI_BASE_URL` in `.env`.
 
-Everything else (MT940, CAMT.052, known CSV formats, rules, analyses) works without AI.
+Everything else (MT940, CAMT.052, CSV layouts that already have a template, rules, analyses) works without AI.
 
 ## Checks
 
@@ -99,6 +99,14 @@ docker run -p 3000:3000 -v expenze-data:/app/data --env-file .env expenze
 ```
 
 Inside the container the database lives in `/app/data/banking.db`; mount a volume there. Don't set `DATABASE_URL` in the `.env` you pass to the container unless you also move the volume.
+
+**Upgrading from an image before December 2026:** older images set `DATABASE_URL=file:../data/banking.db`, which resolved to `/data/banking.db`, outside the volume. Copy the database out of the running old container *before* you recreate it, then into the volume:
+
+```bash
+docker cp expenze:/data/banking.db ./banking.db   # old container, still running
+docker compose pull && docker compose up -d
+docker compose stop expenze && docker cp ./banking.db expenze:/app/data/banking.db && docker compose start expenze
+```
 
 ## Troubleshooting
 

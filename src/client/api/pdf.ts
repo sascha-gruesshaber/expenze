@@ -87,7 +87,10 @@ export function useDeletePdfParser() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => apiDelete(`/pdf-parsers/${id}`),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['pdfParsers'] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['pdfParsers'] });
+      qc.invalidateQueries({ queryKey: ['imports'] }); // wartende Importe laufen ohne die Vorlage weiter
+    },
   });
 }
 

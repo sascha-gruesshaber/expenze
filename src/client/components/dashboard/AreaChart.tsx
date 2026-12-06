@@ -10,7 +10,7 @@ import {
   Legend,
 } from 'chart.js';
 import { formatEUR, monthShort } from '../../lib/format';
-import { C, alpha } from '../../lib/colors';
+import { C, TOOLTIP, alpha } from '../../lib/colors';
 import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
@@ -100,11 +100,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               },
             },
             tooltip: {
-              backgroundColor: C.surface,
-              titleColor: C.text,
-              bodyColor: C.text2,
-              borderColor: C.border,
-              borderWidth: 1,
+              ...TOOLTIP,
               padding: 14,
               titleFont: { family: 'Bricolage Grotesque', size: 13, weight: 'bold' as const },
               bodyFont: { family: 'DM Sans', size: 12 },
@@ -112,7 +108,6 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               boxWidth: 8,
               boxHeight: 8,
               boxPadding: 4,
-              cornerRadius: 10,
               callbacks: {
                 label: (ctx) => `  ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y)}`,
               },

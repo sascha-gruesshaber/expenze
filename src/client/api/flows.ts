@@ -33,7 +33,7 @@ export interface FlowSummary {
 }
 
 /** Geldflüsse gelten immer über alle Konten, daher ohne Kontoauswahl. */
-export function useFlowSummary(filters: Omit<ScopeFilters, 'account'>) {
+export function useFlowSummary({ account: _account, ...filters }: ScopeFilters) {
   const qs = filterQs(filters);
   return useQuery<FlowSummary>({ queryKey: ['flows', 'summary', qs], queryFn: () => apiFetch(`/flows${qs}`) });
 }

@@ -144,7 +144,7 @@ export interface BrowseModel {
 }
 
 export function useModelBrowser(enabled: boolean) {
-  return useQuery<{ models: BrowseModel[]; providers: string[] }>({
+  return useQuery<{ models: BrowseModel[] }>({
     queryKey: ['modelBrowser'],
     queryFn: () => apiFetch('/settings/ai-model/browse'),
     enabled,

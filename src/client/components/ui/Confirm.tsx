@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Trash2 } from 'lucide-react';
 import { useClickOutside } from '../../lib/useClickOutside';
 import { Button } from './Button';
@@ -9,7 +10,8 @@ const MARGIN = 16;
 /**
  * Knopf mit Rückfrage: Der erste Klick öffnet daneben eine kleine Rückfrage, erst „Löschen“ darin führt die
  * Aktion aus. Esc, Scrollen oder ein Klick daneben bricht ab. Das einzige Bestätigungsmuster der App.
- * Die Rückfrage liegt fixiert über der Seite, damit scrollende Listen sie nicht abschneiden.
+ * Die Rückfrage hängt per Portal an <body>: Scrollende Listen schneiden sie nicht ab, und ein Modal mit
+ * transform (Einblend-Animation) verschiebt sie nicht. Ist unter dem Knopf kein Platz, klappt sie nach oben.
  */
 export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, title, className = '', align = 'right', disabled, children }: {
   message: ReactNode;
@@ -24,9 +26,17 @@ export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, t
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
   const open = pos !== null;
   const close = () => setPos(null);
-  useClickOutside(ref, close, open);
+  useClickOutside([ref, pop], close, open);
+
+  useLayoutEffect(() => {
+    if (!pos || !pop.current || !ref.current) return;
+    const h = pop.current.offsetHeight;
+    const r = ref.current.getBoundingClientRect();
+    if (pos.top + h > window.innerHeight - MARGIN && r.top - 6 - h >= MARGIN) setPos({ ...pos, top: r.top - 6 - h });
+  }, [pos]);
 
   useEffect(() => {
     if (!open) return;
@@ -60,8 +70,9 @@ export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, t
       <button type="button" title={title} aria-label={title} aria-expanded={open} disabled={disabled} onClick={toggle} className={className}>
         {children}
       </button>
-      {open && (
+      {open && createPortal(
         <div
+          ref={pop}
           role="alertdialog"
           style={pos}
           className={`fixed z-70 w-72 max-w-[calc(100vw-2rem)] p-3 rounded-xl bg-surface border border-border shadow-card-hover animate-dropdown text-left`}
@@ -71,7 +82,8 @@ export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, t
             <Button size="sm" variant="ghost" onClick={close}>Abbrechen</Button>
             <Button size="sm" variant="danger" busy={busy} onClick={confirm} autoFocus>{confirmLabel}</Button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </span>
   );

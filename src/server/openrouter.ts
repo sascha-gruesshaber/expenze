@@ -114,7 +114,7 @@ function isTextCapable(m: OpenRouterModel): boolean {
   return maxComp === 0 || maxComp >= 2048;
 }
 
-export async function browseModels(apiKey: string | null): Promise<{ models: BrowseModel[]; providers: string[] }> {
+export async function browseModels(apiKey: string | null): Promise<{ models: BrowseModel[] }> {
   const [data, zdrIds] = await Promise.all([fetchModels(apiKey), zdrModelIds()]);
   const perMillion = (price: string) => Math.round(parseFloat(price) * 1_000_000 * 1000) / 1000;
   const models: BrowseModel[] = data
@@ -130,5 +130,5 @@ export async function browseModels(apiKey: string | null): Promise<{ models: Bro
       supportsZdr: zdrIds.has(m.id),
     }))
     .sort((a, b) => (a.isFree !== b.isFree ? (a.isFree ? -1 : 1) : a.promptPrice - b.promptPrice));
-  return { models, providers: [...new Set(models.map(m => m.provider))].sort() };
+  return { models };
 }

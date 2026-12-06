@@ -12,7 +12,7 @@ import 'dotenv/config';
 import { randomUUID } from 'crypto';
 import { prisma } from '../src/server/prisma.js';
 import { seedDefaultCategoriesForUser } from '../src/server/seedCategories.js';
-import { detectTransfers } from '../src/server/flows.js';
+import { detectTransfers, unlinkAccount } from '../src/server/flows.js';
 import { categorizeWithRulesDetailed, type DbCategoryRule } from '../src/server/parsers/types.js';
 import { computeDedupKey } from '../src/server/importManager.js';
 
@@ -81,9 +81,10 @@ async function main() {
     });
   }
   const userId = user.id;
-  await seedDefaultCategoriesForUser(userId, EMAIL);
+  await seedDefaultCategoriesForUser(userId);
 
   const old = await prisma.bankAccount.findMany({ where: { userId, bank: 'Beispielbank' }, select: { id: true } });
+  for (const a of old) await unlinkAccount(a.id, true);
   await prisma.transaction.deleteMany({ where: { account_id: { in: old.map(a => a.id) } } });
   await prisma.bankAccount.deleteMany({ where: { id: { in: old.map(a => a.id) } } });
 

@@ -13,7 +13,6 @@ import { TxPreviewTable } from '../ui/TxPreviewTable';
 const FORMATS: Record<string, { label: string; files: string; detection: string }> = {
   mt940: { label: 'MT940 / SWIFT', files: '.mta, .sta', detection: 'Automatisch (Feld :20:)' },
   camt052: { label: 'CAMT.052 / ISO 20022', files: '.xml', detection: 'Automatisch (CAMT.052)' },
-  pdf: { label: 'PDF (liest die KI)', files: '.pdf', detection: 'Automatisch' },
 };
 
 function columnSummary(columns: Record<string, ColumnMapping | undefined>): string[] {

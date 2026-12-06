@@ -47,7 +47,7 @@ export const auth = betterAuth({
     user: {
       create: {
         after: async (user) => {
-          await seedDefaultCategoriesForUser(user.id, user.email);
+          await seedDefaultCategoriesForUser(user.id);
         },
       },
     },

@@ -115,7 +115,9 @@ export function ModelBrowserDialog({ open, onClose }: { open: boolean; onClose: 
         {isLoading ? (
           <Loading label="Lade Modelle…" />
         ) : filtered.length === 0 ? (
-          <div className="py-12 text-center text-[13px] text-text-3">Kein Modell passt zur Suche.</div>
+          <div className="py-12 text-center text-[13px] text-text-3">
+            {zdrModels.length === 0 ? 'OpenRouter liefert gerade keine Modelle mit Zero Data Retention. Versuch es später noch mal.' : 'Kein Modell passt zur Suche.'}
+          </div>
         ) : (
           filtered.map(m => {
             const disabled = !m.isFree && !hasKey;

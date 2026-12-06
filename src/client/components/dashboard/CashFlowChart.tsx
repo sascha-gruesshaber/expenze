@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from 'chart.js';
 import { formatEUR, monthShort } from '../../lib/format';
-import { C, alpha } from '../../lib/colors';
+import { C, TOOLTIP, alpha } from '../../lib/colors';
 import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
@@ -85,13 +85,8 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
               },
             },
             tooltip: {
-              backgroundColor: C.surface,
-              titleColor: C.text,
-              bodyColor: C.text2,
-              borderColor: C.border,
-              borderWidth: 1,
+              ...TOOLTIP,
               padding: 12,
-              cornerRadius: 10,
               titleFont: { family: 'Bricolage Grotesque', size: 12, weight: 'bold' as const },
               bodyFont: { family: 'DM Sans', size: 11 },
               callbacks: {

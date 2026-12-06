@@ -55,7 +55,10 @@ export function AccountEditDialog({ account, groups, onClose }: { account: Accou
   const anchorAmount = parseAmount(form.anchor_balance);
   const anchorOk = (!form.anchor_balance.trim() && !form.anchor_date) || (!isNaN(anchorAmount) && !!form.anchor_date);
 
-  const handleSave = () => {
+  const [saving, setSaving] = useState(false);
+
+  // Nacheinander speichern und erst nach Erfolg schließen; Fehler meldet die Mutation, der Dialog bleibt offen
+  const handleSave = async () => {
     const data: { id: number } & AccountInput = { id: account.id };
     for (const k of ['name', 'bank', 'account_type', 'iban', 'account_number', 'bic', 'holder', 'currency', 'notes'] as const) {
       if (has(k)) data[k] = form[k].trim();
@@ -66,13 +69,15 @@ export function AccountEditDialog({ account, groups, onClose }: { account: Accou
       data.anchor_balance = set ? anchorAmount : null;
       data.anchor_date = set ? form.anchor_date : null;
     }
-    if (Object.keys(data).length > 1) updateAccount.mutate(data);
-
-    if (has('group')) {
-      if (form.group) addToGroup.mutate({ groupId: Number(form.group), accountIds: [account.id] });
-      else if (account.group_id) removeFromGroup.mutate({ groupId: account.group_id, accountId: account.id });
-    }
-    onClose();
+    setSaving(true);
+    try {
+      if (Object.keys(data).length > 1) await updateAccount.mutateAsync(data);
+      if (has('group')) {
+        if (form.group) await addToGroup.mutateAsync({ groupId: Number(form.group), accountIds: [account.id] });
+        else if (account.group_id) await removeFromGroup.mutateAsync({ groupId: account.group_id, accountId: account.id });
+      }
+      onClose();
+    } catch { /* Fehler meldet die Mutation */ } finally { setSaving(false); }
   };
 
   return (
@@ -137,7 +142,7 @@ export function AccountEditDialog({ account, groups, onClose }: { account: Accou
       </ModalBody>
       <ModalFooter>
         <Button variant="ghost" onClick={onClose}>Abbrechen</Button>
-        <Button onClick={handleSave} disabled={!form.name.trim() || !form.bank.trim() || changed.length === 0 || !anchorOk}>Speichern</Button>
+        <Button onClick={handleSave} busy={saving} disabled={!form.name.trim() || !form.bank.trim() || changed.length === 0 || !anchorOk}>Speichern</Button>
       </ModalFooter>
     </Modal>
   );

@@ -61,7 +61,7 @@ async function migrateData() {
 
     const users = await prisma.user.findMany();
     for (const user of users) {
-      await seedDefaultCategoriesForUser(user.id, user.email);
+      await seedDefaultCategoriesForUser(user.id);
       const furniture = await cleanFurnitureTexts(user.id).catch(e => { console.error('Seitenköpfe bereinigen:', e); return 0; });
       if (furniture) console.log(`  Seitenkopf-Text aus ${furniture} Buchungen entfernt`);
       // Bestand einmalig bereinigen. Nicht bei jedem Start: Nach dem Löschen eines Kontos sind dessen Umbuchungen

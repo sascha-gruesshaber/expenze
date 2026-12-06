@@ -5,7 +5,7 @@ const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
 
 function createPrismaClient() {
   const adapter = new PrismaBetterSqlite3({
-    url: process.env.DATABASE_URL || 'file:./prisma/dev.db',
+    url: process.env.DATABASE_URL || 'file:./data/banking.db',
   });
   return new PrismaClient({ adapter });
 }
