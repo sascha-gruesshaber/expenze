@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
 import { prisma } from '../prisma.js';
-import { detectTransfers, releaseRecategorizedTransfers } from '../flows.js';
+import { detectTransfers, migrateTransferCategories, releaseRecategorizedTransfers } from '../flows.js';
 
 beforeAll(async () => {
   await createTestApp();
@@ -38,7 +38,7 @@ describe('Konto ohne Auszüge', () => {
     const res = await api().get('/api/flows?year=2025');
     expect(res.body.income).toBe(9000);
     expect(res.body.expenses).toBe(3000);
-    expect(res.body.saved).toEqual({ total: 6000, accounts: 1200, category: 0, rest: 4800 });
+    expect(res.body.saved).toEqual({ total: 6000, accounts: 1200, rest: 4800 });
     expect(res.body.savings_rate).toBe(67);
     expect(res.body.accounts).toHaveLength(1);
     expect(res.body.accounts[0]).toMatchObject({ name: 'Tagesgeld', zone: 'savings', in: 1500, out: 300, net: 1200, balance: 11200 });
@@ -69,20 +69,40 @@ describe('Konto ohne Auszüge', () => {
     expect(res.body.expenses).toBe(1500);
     expect(res.body.rental.net).toBe(800);
     // gespart = Einnahmen − Ausgaben − Zuschuss zur Vermietung
-    expect(res.body.saved).toEqual({ total: 1700, accounts: 200, category: 0, rest: 1500 });
+    expect(res.body.saved).toEqual({ total: 1700, accounts: 200, rest: 1500 });
     expect(res.body.accounts.map((a: any) => [a.name, a.net, a.balance])).toEqual([['ETF', 200, null], ['Wohnung 1', 800, null]]);
   });
 
-  it('lässt die Sparkategorie zum Sparkonto stehen und setzt sonst die Umbuchungskategorie', async () => {
+  it('löst die Kategorien Umbuchung und Sparen auf: Buchungen werden Umbuchungen, Kategorien, Regeln und Budgets entfallen', async () => {
+    await seedCategory('Sonstiges', { category_type: 'fallback' });
     await seedCategory('Sparen', { category_type: 'savings' });
     await seedCategory('Umbuchung', { category_type: 'transfer' });
     const giro = await seedGiro();
-    await seedTransaction(giro.id, { bu_date: '2025-01-06', amount: 800, category: 'Sparen', counterparty: 'Mietkonto Whg 1' });
-    await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
-    await api().post('/api/accounts').send({ name: 'Wohnung 1', account_type: 'rental', match_rules: { names: ['Mietkonto Whg 1'] } });
-    const linked = await prisma.transaction.findMany({ where: { is_transfer: true }, select: { amount: true, category: true } });
-    expect(new Set(linked.filter(t => t.amount !== 800).map(t => t.category))).toEqual(new Set(['Sparen']));
-    expect(linked.find(t => t.amount === 800)?.category).toBe('Umbuchung');
+    await seedTransaction(giro.id, { bu_date: '2025-01-06', amount: 800, category: 'Umbuchung', counterparty: 'Altes Konto' });
+    // vom Nutzer ausdrücklich „keine Umbuchung“: bleibt eine normale Buchung
+    const fest = await seedTransaction(giro.id, { bu_date: '2025-01-07', amount: 50, category: 'Umbuchung', counterparty: 'Netto' });
+    await prisma.transaction.update({ where: { id: fest.id }, data: { transfer_locked: true } });
+    await prisma.categoryRule.create({ data: { category: 'Sparen', pattern: 'Sparrate', priority: 10, userId: 'test-user-id' } });
+    await prisma.budget.create({ data: { category: 'Sparen', amount: 500, userId: 'test-user-id' } });
+
+    expect(await migrateTransferCategories('test-user-id')).toEqual({ categories: ['Sparen', 'Umbuchung'], transactions: 6, marked: 5, rules: 1 });
+    expect(await prisma.category.count({ where: { name: { in: ['Sparen', 'Umbuchung'] } } })).toBe(0);
+    expect(await prisma.categoryRule.count()).toBe(0);
+    expect(await prisma.budget.count()).toBe(0);
+    expect(await prisma.transaction.count({ where: { category: { in: ['Sparen', 'Umbuchung'] } } })).toBe(0);
+    expect(await prisma.transaction.findUniqueOrThrow({ where: { id: fest.id } })).toMatchObject({ is_transfer: false, category: 'Sonstiges', category_locked: false });
+
+    // Offene Umbuchungen zählen nirgends mit und stehen als Vorschläge für eigene Konten da
+    const res = await api().get('/api/flows?year=2025');
+    expect(res.body.expenses).toBe(3050);
+    expect(res.body.saved).toEqual({ total: 5950, accounts: 0, rest: 5950 });
+    const names = (await api().get('/api/flows/candidates')).body.items.map((c: any) => c.name);
+    expect(names).toEqual(['Max Muster', 'Altes Konto']);
+
+    // Mit Konto wird daraus Sparen; ein zweiter Lauf tut nichts
+    await api().post('/api/accounts').send({ name: 'Tagesgeld', account_type: 'savings', iban: TAGESGELD });
+    expect((await api().get('/api/flows?year=2025')).body.saved).toEqual({ total: 5950, accounts: 1200, rest: 4750 });
+    expect(await migrateTransferCategories('test-user-id')).toBeNull();
   });
 
   it('lehnt eine IBAN ab, die schon zu einem Konto gehört, und verlangt Stand und Stichtag zusammen', async () => {
@@ -162,8 +182,7 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
     expect(await link(fremd.id)).toBeNull();
   });
 
-  it('hebt die Umbuchung auf, wenn der Nutzer eine andere Kategorie setzt und kein Gegenkonto dranhängt', async () => {
-    await seedCategory('Umbuchung', { category_type: 'transfer' });
+  it('hebt die Umbuchung auf, wenn der Nutzer eine Kategorie setzt und kein Gegenkonto dranhängt', async () => {
     const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE44444444444444444444' });
     const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE22222222222222222222', account_type: 'savings' });
     const mark = (id: number, extra = {}) => prisma.transaction.update({ where: { id }, data: { is_transfer: true, ...extra } });
@@ -171,7 +190,7 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
       const t = await prisma.transaction.findUniqueOrThrow({ where: { id } });
       return { is_transfer: t.is_transfer, transfer_account_id: t.transfer_account_id, transfer_locked: t.transfer_locked, category: t.category };
     };
-    const seedIn = (day: string) => seedTransaction(haus.id, { bu_date: day, amount: 1000, direction: 'credit', counterparty: 'Julia', category: 'Umbuchung' });
+    const seedIn = (day: string) => seedTransaction(haus.id, { bu_date: day, amount: 1000, direction: 'credit', counterparty: 'Julia' });
     const [einzeln, sammel, bleibt, verknuepft, bestand] = await Promise.all(['2025-01-01', '2025-02-01', '2025-03-01', '2025-04-01', '2025-05-01'].map(seedIn));
     for (const t of [einzeln, sammel, bleibt, bestand]) await mark(t.id);
     await mark(verknuepft.id, { transfer_account_id: spar.id });
@@ -179,22 +198,21 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
     // Einzeln
     const res = await api().patch(`/api/transactions/${einzeln.id}`).send({ category: 'Einzahlungen Julia' });
     expect(res.body).toMatchObject({ category: 'Einzahlungen Julia', is_transfer: false, transfer_locked: true });
-    // Umbuchungskategorie lässt die Markierung stehen
-    await api().patch(`/api/transactions/${bleibt.id}`).send({ category: 'Umbuchung' });
-    expect(await state(bleibt.id)).toMatchObject({ is_transfer: true, transfer_locked: false });
 
     // Sammelaktion: die verknüpfte Buchung behält ihr Gegenkonto, Rückgängig stellt alles wieder her
     const bulk = await api().post('/api/transactions/bulk').send({ ids: [sammel.id, verknuepft.id], category: 'Einzahlungen Julia' });
     expect(await state(sammel.id)).toMatchObject({ is_transfer: false, transfer_locked: true });
     expect(await state(verknuepft.id)).toMatchObject({ is_transfer: true, transfer_account_id: spar.id });
     await api().post('/api/transactions/restore').send({ items: bulk.body.previous });
-    expect(await state(sammel.id)).toMatchObject({ is_transfer: true, transfer_locked: false, category: 'Umbuchung' });
+    expect(await state(sammel.id)).toMatchObject({ is_transfer: true, transfer_locked: false, category: 'Sonstiges' });
 
     // Bestand: schon umkategorisiert, Markierung hängt noch
     await prisma.transaction.update({ where: { id: bestand.id }, data: { category: 'Einzahlungen Julia', category_source: 'user', category_locked: true } });
     expect(await releaseRecategorizedTransfers('test-user-id')).toBe(1);
     expect(await state(bestand.id)).toMatchObject({ is_transfer: false, transfer_locked: true });
+    // Ohne Kategorie vom Nutzer bleibt die Markierung
     expect(await state(sammel.id)).toMatchObject({ is_transfer: true });
+    expect(await state(bleibt.id)).toMatchObject({ is_transfer: true, transfer_locked: false });
   });
 
   it('lässt vom Nutzer festgelegte Buchungen in Ruhe', async () => {
@@ -217,14 +235,13 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
 
 describe('Zonen in den übrigen Auswertungen', () => {
   it('blendet Mietkonten standardmäßig aus und zeigt Sparen im Verlauf netto', async () => {
-    await seedCategory('Sparen', { category_type: 'savings' });
     await seedGiro();
     const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE33333333333333333333', account_type: 'rental' });
     await seedTransaction(miete.id, { bu_date: '2025-02-01', amount: 900, direction: 'credit', counterparty: 'Mieter', category: 'Miete' });
 
     const before = await api().get('/api/insights/trend?months=3');
-    // ohne Konto zählt die Sparkategorie, die Rückholung im März mindert sie
-    expect(before.body.totals.map((t: any) => t.savings)).toEqual([500, 500, 200]);
+    // ohne Konto sind die Überweisungen gewöhnliche Ausgaben
+    expect(before.body.totals.map((t: any) => t.savings)).toEqual([0, 0, 0]);
 
     await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
     const after = await api().get('/api/insights/trend?months=3');
@@ -248,9 +265,9 @@ describe('Zonen in den übrigen Auswertungen', () => {
 });
 
 describe('Vorschläge für eigene Konten', () => {
-  it('gruppiert unzugeordnete Spar-Buchungen nach Gegenkonto', async () => {
-    await seedCategory('Sparen', { category_type: 'savings' });
+  it('gruppiert Umbuchungen ohne Gegenkonto nach Empfänger', async () => {
     await seedGiro();
+    await prisma.transaction.updateMany({ where: { category: 'Sparen' }, data: { is_transfer: true } });
     const res = await api().get('/api/flows/candidates');
     expect(res.body.items).toHaveLength(1);
     expect(res.body.items[0]).toMatchObject({ name: 'Max Muster', iban: TAGESGELD, count: 4, out: 1500, in: 300, first_date: '2025-01-02', last_date: '2025-03-20' });
@@ -260,8 +277,8 @@ describe('Vorschläge für eigene Konten', () => {
   });
 
   it('liefert die letzten Buchungen mit und lässt Vorschläge ausblenden und zurückholen', async () => {
-    await seedCategory('Sparen', { category_type: 'savings' });
     await seedGiro();
+    await prisma.transaction.updateMany({ where: { category: 'Sparen' }, data: { is_transfer: true } });
     const first = (await api().get('/api/flows/candidates')).body;
     expect(first.items[0].recent).toHaveLength(4);
     expect(first.items[0].recent[0]).toMatchObject({ date: '2025-03-20', amount: 300, direction: 'credit', account: 'Giro', category: 'Sparen' });

@@ -11,7 +11,7 @@ export function SpendingTreemap() {
     return <div className="h-[320px] flex items-center justify-center"><span className="spinner" />Lade Kategorien...</div>;
   }
 
-  const filtered = categories.filter(c => c.total > 0 && c.category_type !== 'savings');
+  const filtered = categories.filter(c => c.total > 0);
   if (filtered.length === 0) {
     return <div className="h-[320px] flex items-center justify-center text-text-3 text-sm">Keine Daten</div>;
   }

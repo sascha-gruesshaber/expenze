@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from './prisma.js';
 import { serialize, ensureCategoryExists, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
-import { isTransferCategory, releaseRecategorizedTransfers } from './flows.js';
+import { releaseRecategorizedTransfers } from './flows.js';
 
 const router = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -73,14 +73,14 @@ router.get('/transactions/page', async (req: Request, res: Response) => {
       ...params, limit, offset,
     );
     // Summen ohne Umbuchungen zwischen eigenen Konten (wie Dashboard und Analyse); Anzahl der Umbuchungen separat
-    const isTransfer = `(t.is_transfer = 1 OR COALESCE(t.category, '') IN (SELECT name FROM categories WHERE category_type = 'transfer' AND userId = ?))`;
+    const isTransfer = 't.is_transfer = 1';
     const totals: any[] = await prisma.$queryRawUnsafe(
       `SELECT COUNT(*) as total,
         COALESCE(SUM(CASE WHEN ${isTransfer} THEN 1 ELSE 0 END), 0) as transfers,
         COALESCE(SUM(CASE WHEN t.direction = 'credit' AND NOT ${isTransfer} THEN t.amount ELSE 0 END), 0) as income,
         COALESCE(SUM(CASE WHEN t.direction = 'debit' AND NOT ${isTransfer} THEN t.amount ELSE 0 END), 0) as expenses
        ${FROM}${where}`,
-      userId, userId, userId, ...params,
+      ...params,
     );
     const t = serialize(totals[0]);
     res.json(serialize({
@@ -151,9 +151,8 @@ router.patch('/transactions/:id', async (req: Request, res: Response) => {
       if (!is_transfer) data.transfer_account_id = null;
     }
     if (typeof category_locked === 'boolean') data.category_locked = category_locked;
-    // Eine andere Kategorie als „Umbuchung“ hebt die Markierung auf, solange kein Gegenkonto dranhängt
-    if (data.category && data.is_transfer === undefined && tx.is_transfer && tx.transfer_account_id == null
-      && data.transfer_account_id == null && !(await isTransferCategory(userId, data.category))) {
+    // Eine Kategorie von Hand hebt die Markierung auf, solange kein Gegenkonto dranhängt
+    if (data.category && data.is_transfer === undefined && tx.is_transfer && tx.transfer_account_id == null && data.transfer_account_id == null) {
       Object.assign(data, { is_transfer: false, transfer_locked: true });
     }
     const updated = await prisma.transaction.update({ where: { id }, data });
@@ -196,7 +195,7 @@ router.post('/transactions/bulk', async (req: Request, res: Response) => {
     }
     if (Object.keys(data).length === 0) { res.status(400).json({ error: 'Keine Änderung angegeben' }); return; }
     const result = await prisma.transaction.updateMany({ where: { id: { in: ownIds } }, data });
-    // Eine andere Kategorie als „Umbuchung“ hebt die Markierung auf, solange kein Gegenkonto dranhängt
+    // Eine Kategorie von Hand hebt die Markierung auf, solange kein Gegenkonto dranhängt
     if (category && typeof is_transfer !== 'boolean') await releaseRecategorizedTransfers(userId, ownIds);
     res.json({ success: true, updated: result.count, previous: own });
   } catch (err: any) {

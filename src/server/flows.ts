@@ -69,9 +69,8 @@ export function serializeMatchRules(input: unknown): string | null {
  *  2. Name des Gegenkontos steht in den Erkennungsregeln eines Kontos,
  *  3. Abgang auf Konto A und Zugang gleicher Höhe auf Konto B innerhalb von ±3 Tagen,
  *  4. Gegenstück gleicher Höhe (±5 Tage) zu einer Buchung, die schon diesem Konto zugeordnet ist.
- * Verknüpfte Buchungen bekommen die Umbuchungskategorie; eine Sparkategorie zu einem Spar- oder
- * Anlagekonto bleibt stehen. Vom Nutzer festgelegte Buchungen (transfer_locked) und gesperrte
- * Kategorien bleiben unverändert.
+ * Die Kategorie bleibt unberührt: Umbuchungen zählen in keiner Auswertung nach Kategorie.
+ * Vom Nutzer festgelegte Buchungen (transfer_locked) bleiben unverändert.
  * Liefert die Zahl der neu verknüpften Buchungen.
  */
 export async function detectTransfers(userId: string): Promise<number> {
@@ -188,34 +187,15 @@ export async function detectTransfers(userId: string): Promise<number> {
   for (const [target, ids] of byTarget) {
     await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { is_transfer: true, transfer_account_id: target } });
   }
-  const transferCat = await prisma.category.findFirst({ where: { userId, category_type: 'transfer' }, orderBy: { id: 'asc' } });
-  if (transferCat) {
-    // Eine Sparkategorie auf dem Weg zu oder von einem Spar-/Anlagekonto stimmt weiterhin und bleibt stehen
-    const savingsCats = new Set((await prisma.category.findMany({ where: { userId, category_type: 'savings' }, select: { name: true } })).map(c => c.name));
-    const zone = new Map(accounts.map(a => [a.id, zoneOf(a.account_type)]));
-    const keep = (tx: typeof candidates[number]) =>
-      savingsCats.has(tx.category || '') && (isSavingZone(zone.get(link.get(tx.id)!)!) || isSavingZone(zone.get(tx.account_id!)!));
-    const ids = candidates.filter(tx => link.has(tx.id) && !keep(tx)).map(tx => tx.id);
-    await prisma.transaction.updateMany({
-      where: { id: { in: ids }, category_locked: false },
-      data: { category: transferCat.name, category_source: 'rule' },
-    });
-  }
   return link.size;
-}
-
-/** Ist die Kategorie eine Umbuchungskategorie des Nutzers? */
-export async function isTransferCategory(userId: string, category: string): Promise<boolean> {
-  return !!(await prisma.category.findFirst({ where: { userId, name: category, category_type: 'transfer' }, select: { id: true } }));
 }
 
 /**
  * Buchungen, die als Umbuchung markiert sind, aber kein Gegenkonto haben, und denen der Nutzer eine
- * andere Kategorie als eine Umbuchungskategorie gegeben hat: Die Kategorie gilt, die Markierung fällt
- * weg und bleibt weg (transfer_locked). Ohne `ids` für alle Buchungen des Nutzers (Bestand).
+ * Kategorie gegeben hat: Mit Kategorie ist es eine Buchung mit der Außenwelt, die Markierung fällt weg
+ * und bleibt weg (transfer_locked). Ohne `ids` für alle Buchungen des Nutzers (Bestand).
  */
 export async function releaseRecategorizedTransfers(userId: string, ids?: number[]): Promise<number> {
-  const transferCats = (await prisma.category.findMany({ where: { userId, category_type: 'transfer' }, select: { name: true } })).map(c => c.name);
   const r = await prisma.transaction.updateMany({
     where: {
       account: { userId },
@@ -223,11 +203,41 @@ export async function releaseRecategorizedTransfers(userId: string, ids?: number
       is_transfer: true,
       transfer_account_id: null,
       category_source: 'user',
-      category: { not: null, notIn: transferCats },
+      category: { not: null },
     },
     data: { is_transfer: false, transfer_locked: true },
   });
   return r.count;
+}
+
+const FALLBACK_CATEGORY = 'Sonstiges';
+
+/**
+ * Einmalige Umstellung: Die Kategorietypen „Umbuchung“ und „Sparen“ gibt es nicht mehr. Ob eine Buchung
+ * eine Umbuchung ist, sagt allein is_transfer; wohin sie geht, das Gegenkonto.
+ *  - Buchungen in diesen Kategorien werden Umbuchungen (ohne Gegenkonto: „Gegenkonto offen“, erscheinen
+ *    als Vorschlag für ein eigenes Konto). Was der Nutzer ausdrücklich als „keine Umbuchung“ festgelegt
+ *    hat, bleibt eine normale Buchung.
+ *  - Ihre Kategorie wird die Auffangkategorie, Regeln und Budgets auf diese Kategorien entfallen.
+ * Läuft bei jedem Start und tut nichts, wenn keine solche Kategorie mehr existiert.
+ */
+export async function migrateTransferCategories(userId: string) {
+  const cats = await prisma.category.findMany({ where: { userId, category_type: { in: ['transfer', 'savings'] } }, select: { id: true, name: true } });
+  if (!cats.length) return null;
+  const names = cats.map(c => c.name);
+  const inCats = { account: { userId }, category: { in: names } };
+  const marked = await prisma.transaction.updateMany({
+    where: { ...inCats, is_transfer: false, transfer_locked: false },
+    data: { is_transfer: true },
+  });
+  const moved = await prisma.transaction.updateMany({
+    where: inCats,
+    data: { category: FALLBACK_CATEGORY, category_source: null, category_locked: false },
+  });
+  const rules = await prisma.categoryRule.deleteMany({ where: { userId, category: { in: names } } });
+  await prisma.budget.deleteMany({ where: { userId, category: { in: names } } });
+  await prisma.category.deleteMany({ where: { id: { in: cats.map(c => c.id) } } });
+  return { categories: names, transactions: moved.count, marked: marked.count, rules: rules.count };
 }
 
 /**
@@ -426,11 +436,11 @@ export function rangeFromQuery(q: Record<string, string | undefined>): FlowRange
   return { from: `${y}-01-01`, to: `${y}-12-31` };
 }
 
-interface MonthBucket { income: number; expenses: number; saved_category: number; by_account: Map<number, number> }
+interface MonthBucket { income: number; expenses: number; by_account: Map<number, number> }
 
 /**
  * Wohin das Geld im Zeitraum geflossen ist:
- *   Einnahmen − Ausgaben (Alltag) = Rücklage/Anlage (netto) + Sparkategorien + Vermietung (netto) + Rest auf dem Girokonto
+ *   Einnahmen − Ausgaben (Alltag) = Rücklage/Anlage (netto) + Vermietung (netto) + Rest auf dem Girokonto
  */
 export async function flowSummary(userId: string, range: FlowRange = {}) {
   const inRange = (d: string) => (!range.from || d >= range.from) && (!range.to || d <= range.to);
@@ -444,17 +454,12 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
   const allEvents = await transferEvents(userId);
   const events = allEvents.filter(e => inRange(e.date) && zone.has(e.from) && zone.has(e.to));
 
-  const cats = await prisma.category.findMany({ where: { userId, category_type: { in: ['transfer', 'savings'] } }, select: { name: true, category_type: true } });
-  const transferCats = cats.filter(c => c.category_type === 'transfer').map(c => c.name);
-  const savingsCats = new Set(cats.filter(c => c.category_type === 'savings').map(c => c.name));
-
   // Buchungen mit der Außenwelt (keine Umbuchungen) auf aktiven Konten mit Auszügen
   const txs = await prisma.transaction.findMany({
     where: {
       account: { userId, is_active: true },
       is_transfer: false,
       bu_date: { not: null, ...(range.from ? { gte: range.from } : {}), ...(range.to ? { lte: range.to } : {}) },
-      ...(transferCats.length ? { NOT: { category: { in: transferCats } } } : {}),
     },
     select: { account_id: true, bu_date: true, amount: true, direction: true, category: true },
   });
@@ -473,7 +478,7 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
   const buckets = new Map<string, MonthBucket>();
   const bucket = (month: string) => {
     let b = buckets.get(month);
-    if (!b) buckets.set(month, b = { income: 0, expenses: 0, saved_category: 0, by_account: new Map() });
+    if (!b) buckets.set(month, b = { income: 0, expenses: 0, by_account: new Map() });
     return b;
   };
   const expenseCats = new Map<string, number>();
@@ -488,7 +493,6 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
       continue;
     }
     const signed = t.direction === 'credit' ? -amt : amt;
-    if (savingsCats.has(cat)) { b.saved_category += signed; continue; }
     b.expenses += signed;
     expenseCats.set(cat, (expenseCats.get(cat) || 0) + signed);
   }
@@ -531,13 +535,12 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
     const b = bucket(month);
     const saved_accounts = netOf(b.by_account, isSavingZone);
     const rental = netOf(b.by_account, isRental);
-    const rest = b.income - b.expenses - b.saved_category - saved_accounts - rental;
+    const rest = b.income - b.expenses - saved_accounts - rental;
     return {
       month,
       income: round2(b.income),
       expenses: round2(b.expenses),
       saved_accounts: round2(saved_accounts),
-      saved_category: round2(b.saved_category),
       rental: round2(rental),
       rest: round2(rest),
       // gespart = alles, was weder ausgegeben noch in die Vermietung gesteckt wurde
@@ -551,7 +554,6 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
   const income = sum(m => m.income);
   const expenses = sum(m => m.expenses);
   const savedAccounts = sum(m => m.saved_accounts);
-  const savedCategory = sum(m => m.saved_category);
   const rental = sum(m => m.rental);
 
   const asOf = range.to && (!latest || range.to < latest) ? range.to : latest || new Date().toISOString().slice(0, 10);
@@ -589,8 +591,7 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
     saved: {
       total: round2(saved),
       accounts: round2(savedAccounts),
-      category: round2(savedCategory),
-      rest: round2(saved - savedAccounts - savedCategory),
+      rest: round2(saved - savedAccounts),
     },
     savings_rate: income > 0 ? Math.round((saved / income) * 100) : null,
     rental: {
@@ -637,19 +638,13 @@ export async function setCandidateIgnored(userId: string, key: string, name: str
 }
 
 /**
- * Empfänger von Buchungen, die wie Bewegungen zu eigenen Konten aussehen (Sparkategorie,
- * Umbuchungskategorie oder als Umbuchung markiert), aber noch keinem Konto zugeordnet sind.
+ * Empfänger von Buchungen, die als Umbuchung markiert, aber noch keinem Konto zugeordnet sind.
  * Jeder Vorschlag bringt seine letzten Buchungen mit, damit erkennbar ist, was dahintersteckt.
  * Ausgeblendete Vorschläge fehlen in `items` und stehen in `ignored`.
  */
 export async function accountCandidates(userId: string) {
-  const cats = await prisma.category.findMany({ where: { userId, category_type: { in: ['transfer', 'savings'] } }, select: { name: true } });
   const txs = await prisma.transaction.findMany({
-    where: {
-      account: { userId, is_virtual: false },
-      transfer_account_id: null,
-      OR: [{ is_transfer: true }, { category: { in: cats.map(c => c.name) } }],
-    },
+    where: { account: { userId, is_virtual: false }, is_transfer: true, transfer_account_id: null },
     select: {
       id: true, counterparty: true, counterparty_iban: true, amount: true, direction: true, bu_date: true, category: true,
       purpose: true, description: true, account: { select: { name: true } },

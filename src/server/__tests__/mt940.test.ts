@@ -35,8 +35,9 @@ describe('MT940', () => {
 });
 
 describe('Standardregeln', () => {
-  it('ordnet NETFLIX nicht dem Sparen zu', () => {
+  it('kennt keine Kategorien für Sparen und Umbuchung mehr', () => {
     expect(categorize('Lastschrift NETFLIX INTERNATIONAL')).toBe('Abonnements & Streaming');
-    expect(categorize('Sparplan ETF World')).toBe('Sparen & Anlage');
+    expect(categorize('Sparplan ETF World')).toBe('Sonstiges');
+    expect(categorize('Umbuchung Tagesgeld')).toBe('Sonstiges');
   });
 });

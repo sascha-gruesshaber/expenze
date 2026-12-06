@@ -1,25 +1,12 @@
-import { useState, useRef, useEffect } from 'react';
-import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, PiggyBank, Archive, ArrowLeftRight, Tag } from 'lucide-react';
-import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview, type CategoryType } from '../../api/hooks';
+import { useState } from 'react';
+import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, Archive } from 'lucide-react';
+import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview } from '../../api/hooks';
 import { fmt } from '../../lib/format';
 import { useToast } from '../layout/Toast';
 import { RuleList } from './RuleList';
 import { RuleForm } from './RuleForm';
 import { DeleteCategoryDialog } from './DeleteCategoryDialog';
 import type { FilterState } from '../../lib/filterContext';
-
-const CATEGORY_TYPES = [
-  { value: 'default', label: 'Standard', icon: null, color: 'text-text-3' },
-  { value: 'savings', label: 'Sparen', icon: PiggyBank, color: 'text-accent' },
-  { value: 'transfer', label: 'Umbuchung', icon: ArrowLeftRight, color: 'text-blue-400' },
-] as const;
-
-const TYPE_LABELS: Record<string, string> = {
-  default: 'Typ: Standard',
-  savings: 'Als Spar-Kategorie markiert',
-  transfer: 'Als Umbuchung markiert — wird in Analysen ignoriert',
-  fallback: 'Standard-Auffangkategorie',
-};
 
 interface Props {
   filters?: FilterState;
@@ -36,19 +23,6 @@ export function CategoryOverviewTable({ filters }: Props) {
   const [renamingId, setRenamingId] = useState<number | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<CategoryOverview | null>(null);
-  const [typeMenuFor, setTypeMenuFor] = useState<number | null>(null);
-  const typeMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (typeMenuRef.current && !typeMenuRef.current.contains(e.target as Node)) {
-        setTypeMenuFor(null);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
   const toggle = (cat: string) => {
     setExpanded(expanded === cat ? null : cat);
     setAddingFor(null);
@@ -70,17 +44,6 @@ export function CategoryOverviewTable({ filters }: Props) {
       { id: cat.category_id, name: trimmed },
       {
         onSuccess: () => { toast('Kategorie umbenannt'); setRenamingId(null); },
-        onError: (err) => toast('Fehler: ' + err.message, 'error'),
-      },
-    );
-  };
-
-  const setCategoryType = (cat: CategoryOverview, newType: CategoryType) => {
-    if (cat.category_type === newType) { setTypeMenuFor(null); return; }
-    updateCategory.mutate(
-      { id: cat.category_id, category_type: newType },
-      {
-        onSuccess: () => { toast(TYPE_LABELS[newType] || 'Typ geändert'); setTypeMenuFor(null); },
         onError: (err) => toast('Fehler: ' + err.message, 'error'),
       },
     );
@@ -133,10 +96,6 @@ export function CategoryOverviewTable({ filters }: Props) {
               <ActionButtons
                 cat={cat}
                 show={showActions}
-                typeMenuFor={typeMenuFor}
-                typeMenuRef={typeMenuRef}
-                setTypeMenuFor={setTypeMenuFor}
-                setCategoryType={setCategoryType}
                 startRename={startRename}
                 setDeleteTarget={setDeleteTarget}
               />
@@ -161,10 +120,6 @@ export function CategoryOverviewTable({ filters }: Props) {
                 <ActionButtons
                   cat={cat}
                   show={showActions}
-                  typeMenuFor={typeMenuFor}
-                  typeMenuRef={typeMenuRef}
-                  setTypeMenuFor={setTypeMenuFor}
-                  setCategoryType={setCategoryType}
                   startRename={startRename}
                   setDeleteTarget={setDeleteTarget}
                 />
@@ -274,19 +229,9 @@ function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue
       ) : (
         <>
           <span className="text-[13px] font-medium text-text truncate">{cat.category}</span>
-          {cat.category_type === 'savings' && (
-            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-accent/10 text-accent">
-              <PiggyBank size={10} /> Sparen
-            </span>
-          )}
           {cat.category_type === 'fallback' && (
             <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-text-3/10 text-text-3">
               <Archive size={10} /> Standard
-            </span>
-          )}
-          {cat.category_type === 'transfer' && (
-            <span className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[10px] font-medium bg-blue-500/10 text-blue-400">
-              <ArrowLeftRight size={10} /> Umbuchung
             </span>
           )}
         </>
@@ -295,13 +240,9 @@ function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue
   );
 }
 
-function ActionButtons({ cat, show, typeMenuFor, typeMenuRef, setTypeMenuFor, setCategoryType, startRename, setDeleteTarget }: {
+function ActionButtons({ cat, show, startRename, setDeleteTarget }: {
   cat: CategoryOverview;
   show: boolean;
-  typeMenuFor: number | null;
-  typeMenuRef: React.RefObject<HTMLDivElement | null>;
-  setTypeMenuFor: (id: number | null) => void;
-  setCategoryType: (cat: CategoryOverview, type: CategoryType) => void;
   startRename: (cat: CategoryOverview, e: React.MouseEvent) => void;
   setDeleteTarget: (cat: CategoryOverview | null) => void;
 }) {
@@ -309,34 +250,6 @@ function ActionButtons({ cat, show, typeMenuFor, typeMenuRef, setTypeMenuFor, se
 
   return (
     <div className="flex items-center gap-1 shrink-0">
-      <div className="relative" ref={typeMenuFor === cat.category_id ? typeMenuRef : undefined}>
-        <button
-          onClick={(e) => { e.stopPropagation(); setTypeMenuFor(typeMenuFor === cat.category_id ? null : cat.category_id); }}
-          className={`p-1.5 rounded-lg transition-colors ${
-            cat.category_type !== 'default'
-              ? (cat.category_type === 'savings' ? 'text-accent bg-accent/10 hover:bg-accent/20' : 'text-blue-400 bg-blue-500/10 hover:bg-blue-500/20')
-              : 'text-text-3 hover:text-accent hover:bg-accent/10'
-          }`}
-          title={TYPE_LABELS[cat.category_type] || 'Typ ändern'}
-        >
-          <Tag size={14} />
-        </button>
-        {typeMenuFor === cat.category_id && (
-          <div className="absolute right-0 top-full mt-1 z-50 bg-surface border border-border rounded-xl shadow-lg py-1 min-w-[160px] animate-dropdown" onClick={(e) => e.stopPropagation()}>
-            {CATEGORY_TYPES.map((t) => (
-              <button
-                key={t.value}
-                onClick={() => setCategoryType(cat, t.value)}
-                className={`w-full flex items-center gap-2 px-3 py-1.5 text-[12px] hover:bg-surface-2/50 transition-colors cursor-pointer ${cat.category_type === t.value ? 'font-semibold ' + t.color : 'text-text-2'}`}
-              >
-                {t.icon ? <t.icon size={12} /> : <span className="w-3" />}
-                {t.label}
-                {cat.category_type === t.value && <Check size={11} className="ml-auto" />}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
       <button
         onClick={(e) => startRename(cat, e)}
         className="p-1.5 rounded-lg text-text-3 hover:text-accent hover:bg-accent/10 transition-colors"

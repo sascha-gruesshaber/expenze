@@ -73,8 +73,6 @@ function buildSankey(d: FlowSummary) {
     else add('in', `acc_${a.id}`, `Aus ${a.name}`, -a.net, colors[a.id]);
   };
   d.accounts.filter(a => a.zone !== 'rental').forEach(account);
-  if (d.saved.category > 0) add('out', 'cat', 'Sparkategorien (ohne Konto)', d.saved.category, ZONE_COLORS.savings);
-  else add('in', 'cat', 'Aus Sparkategorien', -d.saved.category, ZONE_COLORS.savings);
   if (d.saved.rest > 0) add('out', 'rest', 'Bleibt auf dem Girokonto', d.saved.rest, '#6FCFB5');
   else add('in', 'rest', 'Vom Girokonto', -d.saved.rest, GREY);
   d.accounts.filter(a => a.zone === 'rental').forEach(account);
@@ -133,17 +131,16 @@ function FlowSankey({ data }: { data: FlowSummary }) {
   );
 }
 
-/** Je Monat: wohin das Übriggebliebene ging (je Sparkonto, Sparkategorien, Girokonto), dazu die Sparquote. */
+/** Je Monat: wohin das Übriggebliebene ging (je Sparkonto, Girokonto), dazu die Sparquote. */
 function SavingsByMonth({ data }: { data: FlowSummary }) {
   const months = data.months;
   const saving = data.accounts.filter(a => a.zone !== 'rental' && months.some(m => m.by_account[a.id]));
-  const hasCategory = months.some(m => m.saved_category);
   const hasRental = months.some(m => m.rental);
   if (!months.length) return <div className="text-text-3 text-sm text-center py-10">Keine Daten im Zeitraum</div>;
   const colors = accountColors(data);
 
   // Gemeinsame Nulllinie für Euro- und Prozentachse: beide bekommen dasselbe Verhältnis unter zu über null
-  const stack = (m: FlowSummary['months'][number]) => [...saving.map(a => m.by_account[a.id] || 0), m.saved_category, m.rest];
+  const stack = (m: FlowSummary['months'][number]) => [...saving.map(a => m.by_account[a.id] || 0), m.rest];
   const above = (xs: number[]) => xs.reduce((sum, v) => sum + Math.max(0, v), 0);
   const below = (xs: number[]) => xs.reduce((sum, v) => sum + Math.min(0, v), 0);
   const yMax = Math.max(1, ...months.map(m => Math.max(above(stack(m)), m.rental))) * 1.08;
@@ -164,7 +161,6 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
                 data: months.map(m => m.by_account[a.id] || 0),
                 backgroundColor: colors[a.id],
               })),
-              ...(hasCategory ? [{ type: 'bar' as const, label: 'Sparkategorien (ohne Konto)', stack: 'saved', borderRadius: 3, data: months.map(m => m.saved_category), backgroundColor: 'rgba(74,122,229,0.4)' }] : []),
               { type: 'bar' as const, label: 'Girokonto', stack: 'saved', borderRadius: 3, data: months.map(m => m.rest), backgroundColor: 'rgba(13,147,115,0.35)' },
               ...(hasRental ? [{ type: 'bar' as const, label: 'Zuschuss Vermietung', stack: 'rental', borderRadius: 3, data: months.map(m => m.rental), backgroundColor: ZONE_COLORS.rental }] : []),
               { type: 'line' as const, label: 'Sparquote', data: months.map(m => m.savings_rate), borderColor: GREEN, backgroundColor: GREEN, yAxisID: 'rate', tension: 0.3, pointRadius: 2 } as any,
@@ -317,7 +313,6 @@ function FlowsPage() {
   const s = data.saved;
   const parts = [
     s.accounts ? `${formatEUR(s.accounts, { sign: true, decimals: 0 })} Spar- und Anlagekonten` : '',
-    s.category ? `${formatEUR(s.category, { sign: true, decimals: 0 })} Sparkategorien` : '',
     `${formatEUR(s.rest, { sign: true, decimals: 0 })} Girokonto`,
   ].filter(Boolean).join(' · ');
 
@@ -328,7 +323,7 @@ function FlowsPage() {
           <div className="min-w-0 flex-1 text-[13px] text-text-2">
             {!hasTargets
               ? 'Noch kein Spar-, Anlage- oder Mietkonto angelegt. Leg sie unter „Konten“ an (auch ohne Auszüge), dann erscheinen hier die Flüsse dorthin und zurück.'
-              : `${openCandidates} ${openCandidates === 1 ? 'Empfänger sieht' : 'Empfänger sehen'} nach eigenen Konten aus, ${openCandidates === 1 ? 'ist' : 'sind'} aber noch keinem Konto zugeordnet.`}
+              : `${openCandidates} ${openCandidates === 1 ? 'Empfänger von Umbuchungen ist' : 'Empfänger von Umbuchungen sind'} noch keinem Konto zugeordnet. Bis dahin zählen diese Buchungen nirgends mit.`}
           </div>
           <Link to="/accounts" search={keepGlobalSearch as any} className="shrink-0 px-4 py-2 rounded-xl text-[13px] font-medium bg-accent text-white hover:bg-accent/90 transition-colors">
             Zu den Konten

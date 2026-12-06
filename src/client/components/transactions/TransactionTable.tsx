@@ -38,6 +38,17 @@ function SortHeader({ label, k, sort, order, onSort, align = 'left' }: { label: 
   );
 }
 
+/** Umbuchungen haben keine Kategorie: Stattdessen steht da, von welchem oder an welches eigene Konto. */
+export function TransferTag({ tx }: { tx: Transaction }) {
+  const arrow = tx.direction === 'credit' ? '←' : '→';
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-exp-blue/10 text-exp-blue max-w-[220px]">
+      <ArrowLeftRight size={11} className="shrink-0" />
+      <span className="truncate">{tx.transfer_account_name ? `${arrow} ${tx.transfer_account_name}` : 'Umbuchung · Gegenkonto offen'}</span>
+    </span>
+  );
+}
+
 export function TransactionTable({ transactions, selected, onToggleSelect, onToggleAll, sort, order, onSort, onOpen }: TransactionTableProps) {
   if (!transactions.length) {
     return (
@@ -111,8 +122,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                 </td>
                 <td className="px-4 py-3 border-b border-border/60 text-[13px]" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1.5">
-                    <CategoryTag transaction={tx} />
-                    <SourceIcon tx={tx} />
+                    {isTransfer(tx) ? <TransferTag tx={tx} /> : <><CategoryTag transaction={tx} /><SourceIcon tx={tx} /></>}
                   </div>
                 </td>
                 <td className={`px-4 py-3 border-b border-border/60 text-[13px] text-right whitespace-nowrap font-semibold tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
@@ -147,8 +157,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
             {(tx.description || tx.purpose) && <div className="text-[12px] text-text-3 truncate mt-0.5">{tx.description || tx.purpose}</div>}
             <div className="flex items-center gap-2 mt-1.5 flex-wrap" onClick={(e) => e.stopPropagation()}>
               <span className="text-[11px] text-text-3">{fmtDate(tx.bu_date)}</span>
-              <CategoryTag transaction={tx} />
-              <SourceIcon tx={tx} />
+              {isTransfer(tx) ? <TransferTag tx={tx} /> : <><CategoryTag transaction={tx} /><SourceIcon tx={tx} /></>}
             </div>
           </div>
         ))}
