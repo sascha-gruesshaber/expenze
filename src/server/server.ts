@@ -10,7 +10,7 @@ import { prisma } from './prisma.js';
 import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
 import { resetBusyParsers } from './pdfLearning.js';
-import { detectTransfers } from './insights.js';
+import { detectTransfers } from './flows.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();

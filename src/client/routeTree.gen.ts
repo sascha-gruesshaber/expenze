@@ -15,6 +15,7 @@ import { Route as AnalyticsRouteImport } from './routes/analytics'
 import { Route as CategoriesRouteImport } from './routes/categories'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as FlowsRouteImport } from './routes/flows'
 import { Route as ImportRouteImport } from './routes/import'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ReviewRouteImport } from './routes/review'
@@ -50,6 +51,11 @@ const ChatRoute = ChatRouteImport.update({
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FlowsRoute = FlowsRouteImport.update({
+  id: '/flows',
+  path: '/flows',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ImportRoute = ImportRouteImport.update({
@@ -90,6 +96,7 @@ export interface FileRoutesByFullPath {
   '/categories': typeof CategoriesRoute
   '/chat': typeof ChatRoute
   '/dashboard': typeof DashboardRoute
+  '/flows': typeof FlowsRoute
   '/import': typeof ImportRoute
   '/login': typeof LoginRoute
   '/review': typeof ReviewRoute
@@ -104,6 +111,7 @@ export interface FileRoutesByTo {
   '/categories': typeof CategoriesRoute
   '/chat': typeof ChatRoute
   '/dashboard': typeof DashboardRoute
+  '/flows': typeof FlowsRoute
   '/import': typeof ImportRoute
   '/login': typeof LoginRoute
   '/review': typeof ReviewRoute
@@ -119,6 +127,7 @@ export interface FileRoutesById {
   '/categories': typeof CategoriesRoute
   '/chat': typeof ChatRoute
   '/dashboard': typeof DashboardRoute
+  '/flows': typeof FlowsRoute
   '/import': typeof ImportRoute
   '/login': typeof LoginRoute
   '/review': typeof ReviewRoute
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/categories'
     | '/chat'
     | '/dashboard'
+    | '/flows'
     | '/import'
     | '/login'
     | '/review'
@@ -149,6 +159,7 @@ export interface FileRouteTypes {
     | '/categories'
     | '/chat'
     | '/dashboard'
+    | '/flows'
     | '/import'
     | '/login'
     | '/review'
@@ -163,6 +174,7 @@ export interface FileRouteTypes {
     | '/categories'
     | '/chat'
     | '/dashboard'
+    | '/flows'
     | '/import'
     | '/login'
     | '/review'
@@ -178,6 +190,7 @@ export interface RootRouteChildren {
   CategoriesRoute: typeof CategoriesRoute
   ChatRoute: typeof ChatRoute
   DashboardRoute: typeof DashboardRoute
+  FlowsRoute: typeof FlowsRoute
   ImportRoute: typeof ImportRoute
   LoginRoute: typeof LoginRoute
   ReviewRoute: typeof ReviewRoute
@@ -228,6 +241,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/flows': {
+      id: '/flows'
+      path: '/flows'
+      fullPath: '/flows'
+      preLoaderRoute: typeof FlowsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/import': {
@@ -282,6 +302,7 @@ const rootRouteChildren: RootRouteChildren = {
   CategoriesRoute: CategoriesRoute,
   ChatRoute: ChatRoute,
   DashboardRoute: DashboardRoute,
+  FlowsRoute: FlowsRoute,
   ImportRoute: ImportRoute,
   LoginRoute: LoginRoute,
   ReviewRoute: ReviewRoute,

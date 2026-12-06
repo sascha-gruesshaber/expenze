@@ -1,83 +1,22 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { useState, useEffect, useRef } from 'react';
+import { useState } from 'react';
 import {
   useAccounts, useUpdateAccount, useDeleteAccount,
   useAccountGroups, useCreateAccountGroup, useUpdateAccountGroup,
   useDeleteAccountGroup, useAddAccountsToGroup, useRemoveAccountFromGroup,
+  useAccountCandidates,
 } from '../api/hooks';
-import type { Account, AccountGroup, AccountGroupMember } from '../api/hooks';
+import type { Account, AccountGroup, AccountGroupMember, AccountInput } from '../api/hooks';
 import { Landmark, Trash2, EyeOff, Eye, Plus, X, FolderPlus, Pencil } from 'lucide-react';
 import { BankLogo } from '../components/BankLogo';
+import { DialogBackdrop, FieldLabel, FieldInput, FieldSelect, FieldHint, splitList } from '../components/accounts/dialogParts';
+import { NewAccountDialog, type NewAccountPreset } from '../components/accounts/NewAccountDialog';
+import { TYPE_LABELS, TYPE_OPTIONS, ZONE_LABELS, ZONE_MEANING, zoneOf, parseAmount } from '../lib/zones';
+import { fmt, fmtDate, formatEUR } from '../lib/format';
 
 export const Route = createFileRoute('/accounts')({
   component: AccountsPage,
 });
-
-const TYPE_LABELS: Record<string, string> = {
-  checking: 'Girokonto',
-  savings: 'Sparkonto',
-  investment: 'Depot',
-};
-
-const TYPE_OPTIONS = ['checking', 'savings', 'investment'];
-
-/* ─── Shared Dialog Backdrop ───────────────────────────────────────── */
-
-function DialogBackdrop({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
-  const backdropRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  return (
-    <div
-      ref={backdropRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs"
-      onMouseDown={(e) => { if (e.target === backdropRef.current) onClose(); }}
-    >
-      <div
-        className="bg-surface rounded-2xl shadow-xl border border-border w-full max-w-md mx-4 animate-dropdown"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        {children}
-      </div>
-    </div>
-  );
-}
-
-/* ─── Field Components ─────────────────────────────────────────────── */
-
-function FieldLabel({ children }: { children: React.ReactNode }) {
-  return <label className="block text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-1.5">{children}</label>;
-}
-
-function FieldInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
-  return (
-    <input
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent transition-colors"
-    />
-  );
-}
-
-function FieldSelect({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[] }) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent cursor-pointer transition-colors"
-    >
-      {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-    </select>
-  );
-}
 
 /* ─── Account Edit Dialog ──────────────────────────────────────────── */
 
@@ -113,8 +52,21 @@ function AccountEditDialog({ account, groups, onClose }: {
   const [holder, setHolder] = useState(account.holder || '');
   const [currency, setCurrency] = useState(account.currency || 'EUR');
   const [notes, setNotes] = useState(account.notes || '');
+  const initialNames = account.match_rules.names.join(', ');
+  const initialIbans = account.match_rules.ibans.join(', ');
+  const initialBalance = account.anchor_balance == null ? '' : account.anchor_balance.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const [matchNames, setMatchNames] = useState(initialNames);
+  const [matchIbans, setMatchIbans] = useState(initialIbans);
+  const [anchorBalance, setAnchorBalance] = useState(initialBalance);
+  const [anchorDate, setAnchorDate] = useState(account.anchor_date || '');
+  const anchorAmount = parseAmount(anchorBalance);
+  const anchorOk = (!anchorBalance.trim() && !anchorDate) || (!isNaN(anchorAmount) && !!anchorDate);
+  const anchorChanged = anchorBalance !== initialBalance || anchorDate !== (account.anchor_date || '');
 
   const hasChanges =
+    matchNames !== initialNames ||
+    matchIbans !== initialIbans ||
+    anchorChanged ||
     name !== account.name ||
     bank !== account.bank ||
     accountType !== account.account_type ||
@@ -127,7 +79,12 @@ function AccountEditDialog({ account, groups, onClose }: {
     notes !== (account.notes || '');
 
   const handleSave = () => {
-    const data: any = { id: account.id };
+    const data: { id: number } & AccountInput = { id: account.id };
+    if (matchNames !== initialNames || matchIbans !== initialIbans) data.match_rules = { names: splitList(matchNames), ibans: splitList(matchIbans) };
+    if (anchorChanged) {
+      data.anchor_balance = anchorBalance.trim() ? anchorAmount : null;
+      data.anchor_date = anchorBalance.trim() ? anchorDate : null;
+    }
     if (name.trim() && name !== account.name) data.name = name.trim();
     if (bank.trim() && bank !== account.bank) data.bank = bank.trim();
     if (accountType !== account.account_type) data.account_type = accountType;
@@ -186,7 +143,7 @@ function AccountEditDialog({ account, groups, onClose }: {
             <FieldSelect
               value={accountType}
               onChange={setAccountType}
-              options={TYPE_OPTIONS.map(t => ({ value: t, label: TYPE_LABELS[t] }))}
+              options={TYPE_OPTIONS}
             />
           </div>
           <div>
@@ -201,6 +158,30 @@ function AccountEditDialog({ account, groups, onClose }: {
             />
           </div>
         </div>
+
+        <FieldHint>{ZONE_MEANING[zoneOf(accountType)]}</FieldHint>
+
+        {/* Kontostand: nur Konten ohne Auszüge brauchen ihn, sonst kommt er aus den Auszügen */}
+        {account.is_virtual && (
+          <div className="pt-3 border-t border-border">
+            <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-3">Kontostand</div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <FieldLabel>Stand in €</FieldLabel>
+                <FieldInput value={anchorBalance} onChange={setAnchorBalance} placeholder="z. B. 12.500,00" />
+              </div>
+              <div>
+                <FieldLabel>am (Tagesende)</FieldLabel>
+                <FieldInput value={anchorDate} onChange={setAnchorDate} type="date" />
+              </div>
+            </div>
+            <FieldHint>
+              Ein bekannter Stand an einem Tag genügt. Davor und danach rechnet expenze mit den zugeordneten Buchungen.
+              {zoneOf(accountType) === 'investment' && ' Kursänderungen sind darin nicht enthalten: Trag gelegentlich den aktuellen Depotwert ein.'}
+            </FieldHint>
+            {!anchorOk && <div className="text-[12px] text-exp-red mt-1">Bitte Stand und Datum zusammen angeben.</div>}
+          </div>
+        )}
 
         {/* Bank details */}
         <div className="pt-3 border-t border-border">
@@ -221,6 +202,24 @@ function AccountEditDialog({ account, groups, onClose }: {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Erkennung als Gegenkonto */}
+        <div className="pt-3 border-t border-border">
+          <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-3">Erkennung in Buchungen anderer Konten</div>
+          <div className="space-y-3">
+            <div>
+              <FieldLabel>Name des Empfängers</FieldLabel>
+              <FieldInput value={matchNames} onChange={setMatchNames} placeholder="z. B. Trade Republic Bank GmbH" />
+            </div>
+            <div>
+              <FieldLabel>Weitere IBANs</FieldLabel>
+              <FieldInput value={matchIbans} onChange={setMatchIbans} placeholder="falls das Konto unter mehreren IBANs auftaucht" />
+            </div>
+          </div>
+          <FieldHint>
+            Buchungen an die IBAN oben, an diese IBANs oder an genau diese Namen gelten als Umbuchung auf dieses Konto. Mehrere Einträge mit Komma trennen.
+          </FieldHint>
         </div>
 
         {/* Additional info */}
@@ -253,8 +252,8 @@ function AccountEditDialog({ account, groups, onClose }: {
         {/* Stats */}
         <div className="pt-3 border-t border-border">
           <div className="flex justify-between text-[12px]">
-            <span className="text-text-3">Buchungen</span>
-            <span className="text-text font-medium">{account.transaction_count}</span>
+            <span className="text-text-3">{account.is_virtual ? 'Zugeordnete Buchungen' : 'Buchungen'}</span>
+            <span className="text-text font-medium">{account.is_virtual ? account.linked_count : account.transaction_count}</span>
           </div>
         </div>
       </div>
@@ -268,7 +267,7 @@ function AccountEditDialog({ account, groups, onClose }: {
         </button>
         <button
           onClick={handleSave}
-          disabled={!name.trim() || !bank.trim() || !hasChanges}
+          disabled={!name.trim() || !bank.trim() || !hasChanges || !anchorOk}
           className="px-4 py-2 rounded-xl text-[13px] font-medium bg-accent text-white hover:bg-accent/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           Speichern
@@ -324,7 +323,7 @@ function GroupEditDialog({ group, onClose }: {
           <FieldSelect
             value={accountType}
             onChange={setAccountType}
-            options={TYPE_OPTIONS.map(t => ({ value: t, label: TYPE_LABELS[t] }))}
+            options={TYPE_OPTIONS}
           />
           <div className="text-[11px] text-text-3 mt-1.5">
             Wird auf alle {group.accounts.length} Konten in der Gruppe angewendet.
@@ -385,8 +384,13 @@ function AccountCard({ account, groups }: { account: Account; groups: AccountGro
               <div className="text-[11px] font-medium text-text-3 uppercase tracking-wide">
                 {account.bank}
               </div>
-              <div className="font-heading font-semibold text-[15px] text-text">
+              <div className="font-heading font-semibold text-[15px] text-text flex items-center gap-2">
                 {account.name}
+                {account.is_virtual && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-exp-blue/10 text-exp-blue text-[10px] font-semibold uppercase tracking-wide" title="Keine eigenen Buchungen: Bewegungen stammen aus den Gegenbuchungen deiner anderen Konten">
+                    Ohne Auszüge
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -429,7 +433,9 @@ function AccountCard({ account, groups }: { account: Account; groups: AccountGro
 
         {confirmDelete && (
           <div className="mb-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-[12px] text-red-500">
-            Konto und {account.transaction_count} Buchungen löschen? Nochmal klicken zum Bestätigen.
+            {account.is_virtual
+              ? `Konto löschen? Die ${account.linked_count} zugeordneten Buchungen bleiben erhalten und zählen wieder als normale Buchungen. Nochmal klicken zum Bestätigen.`
+              : `Konto und ${account.transaction_count} Buchungen löschen? Nochmal klicken zum Bestätigen.`}
           </div>
         )}
         {!account.is_active && (
@@ -441,8 +447,22 @@ function AccountCard({ account, groups }: { account: Account; groups: AccountGro
         <div className="space-y-2 text-[13px]">
           <div className="flex justify-between">
             <span className="text-text-3">Typ</span>
-            <span className="text-text font-medium">{TYPE_LABELS[account.account_type] || account.account_type}</span>
+            <span className="text-text font-medium">
+              {TYPE_LABELS[account.account_type] || account.account_type}
+              <span className="text-text-3 font-normal"> · {ZONE_LABELS[zoneOf(account.account_type)]}</span>
+            </span>
           </div>
+          {account.balance != null ? (
+            <div className="flex justify-between">
+              <span className="text-text-3">Stand{account.balance_date ? ` am ${fmtDate(account.balance_date)}` : ''}</span>
+              <span className="text-text font-semibold tabular-nums">{fmt(account.balance)}</span>
+            </div>
+          ) : account.is_virtual && (
+            <div className="flex justify-between">
+              <span className="text-text-3">Stand</span>
+              <button onClick={() => setShowEdit(true)} className="text-accent hover:underline">Stand eintragen</button>
+            </div>
+          )}
           {account.holder && (
             <div className="flex justify-between">
               <span className="text-text-3">Inhaber</span>
@@ -474,8 +494,8 @@ function AccountCard({ account, groups }: { account: Account; groups: AccountGro
             </div>
           )}
           <div className="flex justify-between">
-            <span className="text-text-3">Buchungen</span>
-            <span className="text-text font-medium">{account.transaction_count}</span>
+            <span className="text-text-3">{account.is_virtual ? 'Zugeordnete Buchungen' : 'Buchungen'}</span>
+            <span className="text-text font-medium">{account.is_virtual ? account.linked_count : account.transaction_count}</span>
           </div>
           {account.notes && (
             <div className="pt-1 border-t border-border">
@@ -649,6 +669,9 @@ function AccountsPage() {
   const createGroup = useCreateAccountGroup();
   const [newGroupName, setNewGroupName] = useState('');
   const [showNewGroup, setShowNewGroup] = useState(false);
+  const { data: candidates } = useAccountCandidates();
+  // undefined = Dialog zu, sonst Vorbelegung (leer = von Hand)
+  const [newAccount, setNewAccount] = useState<NewAccountPreset | undefined>();
 
   const ungroupedActive = accounts.filter(a => a.is_active !== false && !a.group_id);
   const ungroupedInactive = accounts.filter(a => a.is_active === false && !a.group_id);
@@ -664,6 +687,7 @@ function AccountsPage() {
 
   return (
     <div>
+      {newAccount && <NewAccountDialog preset={newAccount} onClose={() => setNewAccount(undefined)} />}
       {accounts.length === 0 && groups.length === 0 ? (
         <div className="bg-surface rounded-2xl shadow-card p-12 text-center">
           <Landmark size={40} className="text-text-3 mx-auto mb-3" />
@@ -686,8 +710,50 @@ function AccountsPage() {
             </div>
           )}
 
-          {/* New group button */}
-          <div>
+          {/* Vorschläge: Gegenkonten, die eigene Konten sein könnten */}
+          {(candidates?.items.length ?? 0) > 0 && (
+            <div className="bg-surface rounded-2xl shadow-card border border-border p-5">
+              <div className="font-heading font-semibold text-[15px] text-text">Sind das eigene Konten?</div>
+              <div className="text-[12px] text-text-3 mt-0.5 mb-3">
+                An diese Empfänger gehen Buchungen, die als Sparen oder Umbuchung eingeordnet sind. Als eigenes Konto angelegt,
+                zählen sie als Geldfluss dorthin: Du siehst, wie viel hinein- und wieder herausgeflossen ist.
+              </div>
+              <div className="divide-y divide-border">
+                {candidates!.items.slice(0, 8).map(c => (
+                  <div key={c.key} className="py-2.5 flex items-center gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-text truncate">{c.name}</div>
+                      <div className="text-[11px] text-text-3 truncate">
+                        {c.iban && <span className="font-mono">{c.iban} · </span>}
+                        {c.count} {c.count === 1 ? 'Buchung' : 'Buchungen'}
+                        {c.first_date && ` · ${fmtDate(c.first_date)} bis ${fmtDate(c.last_date)}`}
+                      </div>
+                    </div>
+                    <div className="text-right text-[12px] tabular-nums shrink-0">
+                      <div className="text-text-2">{formatEUR(c.out, { decimals: 0 })} hin</div>
+                      {c.in > 0 && <div className="text-text-3">{formatEUR(c.in, { decimals: 0 })} zurück</div>}
+                    </div>
+                    <button
+                      onClick={() => setNewAccount({ name: c.name, iban: c.iban, matchName: c.iban ? '' : c.name })}
+                      className="shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-medium border border-border text-text-2 hover:border-accent hover:text-accent transition-colors"
+                    >
+                      Als Konto anlegen
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* New account / new group */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setNewAccount({})}
+              className="flex items-center gap-2 px-5 py-3 rounded-xl text-[14px] font-semibold bg-accent text-white hover:bg-accent/90 shadow-xs transition-colors cursor-pointer"
+            >
+              <Plus size={18} />
+              Konto ohne Auszüge anlegen
+            </button>
             {showNewGroup ? (
               <div className="flex items-center gap-2">
                 <input
@@ -715,7 +781,7 @@ function AccountsPage() {
             ) : (
               <button
                 onClick={() => setShowNewGroup(true)}
-                className="flex items-center gap-2 px-5 py-3 rounded-xl text-[14px] font-semibold bg-accent text-white hover:bg-accent/90 shadow-xs transition-colors cursor-pointer"
+                className="flex items-center gap-2 px-5 py-3 rounded-xl text-[14px] font-semibold border border-border bg-surface text-text-2 hover:text-text hover:border-border-2 transition-colors cursor-pointer"
               >
                 <FolderPlus size={18} />
                 Neue Gruppe erstellen

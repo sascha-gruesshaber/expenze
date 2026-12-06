@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { chat, chatParamsFromRequestBody, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
+import { accountStates, flowSummary, rangeFromQuery } from './flows.js';
 import { createOpenaiChat } from '@tanstack/ai-openai';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
@@ -311,9 +312,28 @@ export function buildTools(userId: string) {
     return h.series.length ? { ...h, series: h.series.slice(-24) } : { series: [], note: 'Keine Salden in den importierten Daten' };
   }));
 
+  const getSavingsFlows = toolDefinition({
+    name: 'getSavingsFlows',
+    description: 'Geldflüsse im Zeitraum über alle Konten: Einnahmen, Ausgaben, wie viel gespart wurde (netto, Entnahmen abgezogen) und wohin (je Spar-/Anlagekonto, Rest auf dem Girokonto), Zuschuss zur Vermietung, Sparquote, Verlauf je Monat. Für „Wie viel habe ich gespart?“, „Wie viel ging aufs Tagesgeld / kam zurück?“, „Sparquote“.',
+    inputSchema: z.object({
+      dateFrom: z.string().optional().describe('YYYY-MM-DD'),
+      dateTo: z.string().optional().describe('YYYY-MM-DD'),
+      year: num.optional().describe('Jahr, wenn kein Datumsbereich'),
+      month: num.optional().describe('Monat 1–12 zusammen mit year'),
+    }),
+  }).server(safeU('getSavingsFlows', async (raw) => {
+    const q = Object.fromEntries(['dateFrom', 'dateTo', 'year', 'month'].filter(k => raw?.[k] != null).map(k => [k, String(raw[k])]));
+    const f = await flowSummary(userId, rangeFromQuery(q));
+    return {
+      ...f,
+      months: f.months.slice(-36),
+      note: 'saved.total = income − expenses − rental.net = saved.accounts (Spar-/Anlagekonten netto) + saved.category (Sparkategorien ohne Konto) + saved.rest (rechnerisch auf dem Girokonto geblieben). Kursgewinne sind nicht enthalten.',
+    };
+  }));
+
   const getAccounts = toolDefinition({
     name: 'getAccounts',
-    description: 'Konten und Kontogruppen mit IDs, Typ, aktuellem Saldo und Buchungsanzahl.',
+    description: 'Konten und Kontogruppen mit IDs, Typ (checking = Alltag, savings = Rücklage, investment = Anlage, rental = Vermietung), aktuellem Stand und Buchungsanzahl. virtual = Konto ohne Auszüge (Stand aus Stichtagswert plus zugeordneten Buchungen).',
     inputSchema: z.object({}).passthrough(),
   }).server(safeU('getAccounts', async () => {
     const accounts = await prisma.bankAccount.findMany({
@@ -321,12 +341,13 @@ export function buildTools(userId: string) {
       include: { group: { select: { id: true, name: true } }, _count: { select: { transactions: true } } },
       orderBy: [{ bank: 'asc' }, { name: 'asc' }],
     });
-    const out = [];
-    for (const a of accounts) {
-      const last = await prisma.transaction.findFirst({ where: { account_id: a.id, balance_after: { not: null } }, orderBy: [{ bu_date: 'desc' }, { id: 'desc' }], select: { balance_after: true, bu_date: true } });
-      out.push({ id: a.id, name: a.name, bank: a.bank, type: a.account_type, active: a.is_active, group: a.group, transactions: a._count.transactions, balance: last?.balance_after ?? null, balance_date: last?.bu_date ?? null });
-    }
-    return { accounts: out };
+    const states = await accountStates(userId);
+    return {
+      accounts: accounts.map(a => ({
+        id: a.id, name: a.name, bank: a.bank, type: a.account_type, virtual: a.is_virtual, active: a.is_active, group: a.group, transactions: a._count.transactions,
+        balance: states.get(a.id)?.balance ?? null, balance_date: states.get(a.id)?.balance_date ?? null,
+      })),
+    };
   }));
 
   const getBudgets = toolDefinition({
@@ -434,7 +455,7 @@ export function buildTools(userId: string) {
     return { proposal: 'budget', category: String(raw.category), amount: r2(amount), avg: c?.avg ?? 0, current_budget: c?.budget ?? null, reason: str(raw.reason) || null };
   }));
 
-  const readTools = { queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getBudgets };
+  const readTools = { queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getSavingsFlows, getBudgets };
   const base = [...Object.values(readTools), proposeCategoryChange, proposeRule, proposeBudget];
 
   // Rohdaten für eigene Berechnungen: einzelne Buchungen als schlanke Zeilen
@@ -461,6 +482,7 @@ export function buildTools(userId: string) {
     getMonthOverview: call(getMonthOverview),
     getBalanceHistory: call(getBalance),
     getAccounts: call(getAccounts),
+    getSavingsFlows: call(getSavingsFlows),
     getBudgets: call(getBudgets),
   };
 
@@ -471,7 +493,7 @@ Das Skript ist der Rumpf einer Funktion: Funktionen synchron aufrufen (kein awai
 Verfügbare Funktionen (Argumente wie bei den gleichnamigen Tools, alle Filterfelder optional):
 - transactions({dateFrom, dateTo, year, month, category, counterparty, search, direction, min, max, account_id, include_transfers}) → [{date, amount (immer positiv), direction ('debit' = Ausgabe, 'credit' = Einnahme), counterparty, category, account_id, account, purpose}], Umbuchungen standardmäßig ausgeschlossen, max. 3000
 - aggregate({...filter, groupBy: 'category'|'counterparty'|'month'|'year'|'weekday'|'account', limit}) → {total, metric, rows: [{key, expenses, income, count, share_pct}]}
-- comparePeriods({fromA, toA, fromB, toB, groupBy}), findRecurring({}), findAnomalies({}), getMonthOverview({month: 'YYYY-MM'}), getBalanceHistory({}), getAccounts({}), getBudgets({}), queryTransactions({...})
+- comparePeriods({fromA, toA, fromB, toB, groupBy}), findRecurring({}), findAnomalies({}), getMonthOverview({month: 'YYYY-MM'}), getBalanceHistory({}), getAccounts({}), getSavingsFlows({dateFrom, dateTo, year, month}), getBudgets({}), queryTransactions({...})
 Hilfsfunktionen: sum(arr, x => x.amount), avg(arr, f), round(n, 2), groupBy(arr, f) → {key: [...]}, console.log(...).
 Variablen nie wie eine Funktion benennen (nicht „const transactions = transactions(...)“, sondern z. B. „const txs = …“). Ausschlüsse aus der Frage (z. B. „ohne Miete“) im Skript umsetzen.
 Beispiel: const q1 = aggregate({groupBy: 'category', direction: 'debit', dateFrom: '2025-01-01', dateTo: '2025-03-31'}); const q2 = aggregate({groupBy: 'category', direction: 'debit', dateFrom: '2025-04-01', dateTo: '2025-06-30'}); return q2.rows.map(r => ({category: r.key, diff: round(r.expenses - (q1.rows.find(x => x.key === r.key)?.expenses || 0))})).sort((a, b) => b.diff - a.diff).slice(0, 3);`,
@@ -522,9 +544,9 @@ Arbeitsweise:
 - Nutze IMMER Tools, bevor du Zahlen nennst. Rate nie.
 - Filterfelder, die du nicht brauchst, setzt du auf null – keine Platzhalter wie 0, 1 oder 10000. Ohne account_id/group_id wird über alle Konten ausgewertet.
 - Für Fragen mit mehreren Schritten oder eigener Rechnung (Vergleich zweier Zeiträume, Durchschnitt ohne einen Monat, Prozente, Anteile, Einzelbuchungen filtern und zählen) schreibe ein Skript mit „runAnalysis“ und übernimm dessen Ergebnis. Rechne nie selbst im Text.
-- Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“, für Kontostände „getBalanceHistory“.
+- Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“, für Kontostände „getBalanceHistory“, für Sparen, Sparquote und Flüsse auf Spar-, Anlage- und Mietkonten „getSavingsFlows“.
 - Rechne nicht selbst nach, wenn ein Tool die Zahl liefert; übernimm Summen und Differenzen aus den Ergebnissen.
-- Sparkonten sind ohne account_id standardmäßig ausgeblendet; Umbuchungen zwischen eigenen Konten zählen nicht als Einnahme oder Ausgabe.
+- Spar-, Anlage- und Mietkonten sind ohne account_id standardmäßig ausgeblendet; Umbuchungen zwischen eigenen Konten zählen nicht als Einnahme oder Ausgabe. Überweisungen auf eigene Spar- und Anlagekonten sind Sparen, auf Mietkonten ein Zuschuss zur Vermietung: beides steht in „getSavingsFlows“, nicht in den Ausgaben.
 - Ändern kannst du nichts direkt. Wenn der Nutzer umkategorisieren, eine Regel anlegen oder ein Budget setzen will, nutze proposeCategoryChange, proposeRule oder proposeBudget. Der Nutzer bestätigt den Vorschlag in einer Karte unter deiner Antwort. Formuliere entsprechend („Ich habe dir einen Vorschlag vorbereitet …“).
 - Wenn eine Aussage auf gefilterten Buchungen beruht, verlinke die Liste mit dem „link“ aus dem Tool-Ergebnis als Markdown-Link, z. B. [42 Buchungen ansehen](/transactions?category=Lebensmittel).
 - Nenne bei Auffälligkeiten den konkreten Grund (Empfänger, Datum, Betrag).
