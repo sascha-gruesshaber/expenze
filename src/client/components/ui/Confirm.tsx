@@ -3,9 +3,13 @@ import { Trash2 } from 'lucide-react';
 import { useClickOutside } from '../../lib/useClickOutside';
 import { Button } from './Button';
 
+const POPOVER_WIDTH = 288;
+const MARGIN = 16;
+
 /**
  * Knopf mit Rückfrage: Der erste Klick öffnet daneben eine kleine Rückfrage, erst „Löschen“ darin führt die
- * Aktion aus. Esc oder ein Klick daneben bricht ab. Das einzige Bestätigungsmuster der App.
+ * Aktion aus. Esc, Scrollen oder ein Klick daneben bricht ab. Das einzige Bestätigungsmuster der App.
+ * Die Rückfrage liegt fixiert über der Seite, damit scrollende Listen sie nicht abschneiden.
  */
 export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, title, className = '', align = 'right', disabled, children }: {
   message: ReactNode;
@@ -17,36 +21,53 @@ export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, t
   disabled?: boolean;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
-  useClickOutside(ref, () => setOpen(false), open);
+  const open = pos !== null;
+  const close = () => setPos(null);
+  useClickOutside(ref, close, open);
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
   }, [open]);
+
+  const toggle = () => {
+    if (open || !ref.current) return close();
+    const r = ref.current.getBoundingClientRect();
+    const width = Math.min(POPOVER_WIDTH, window.innerWidth - 2 * MARGIN);
+    const left = align === 'right' ? r.right - width : r.left;
+    setPos({ top: r.bottom + 6, left: Math.min(Math.max(MARGIN, left), window.innerWidth - MARGIN - width) });
+  };
 
   const confirm = async () => {
     setBusy(true);
-    try { await onConfirm(); setOpen(false); } catch { /* Fehler meldet die Mutation */ } finally { setBusy(false); }
+    try { await onConfirm(); close(); } catch { /* Fehler meldet die Mutation */ } finally { setBusy(false); }
   };
 
   return (
     <span ref={ref} className="relative inline-flex">
-      <button type="button" title={title} aria-label={title} aria-expanded={open} disabled={disabled} onClick={() => setOpen(o => !o)} className={className}>
+      <button type="button" title={title} aria-label={title} aria-expanded={open} disabled={disabled} onClick={toggle} className={className}>
         {children}
       </button>
       {open && (
         <div
           role="alertdialog"
-          className={`absolute top-[calc(100%+6px)] ${align === 'right' ? 'right-0' : 'left-0'} z-40 w-72 max-w-[calc(100vw-2rem)] p-3 rounded-xl bg-surface border border-border shadow-card-hover animate-dropdown text-left`}
+          style={pos}
+          className={`fixed z-70 w-72 max-w-[calc(100vw-2rem)] p-3 rounded-xl bg-surface border border-border shadow-card-hover animate-dropdown text-left`}
         >
           <div className="text-[12px] text-text-2 leading-snug whitespace-normal">{message}</div>
           <div className="flex justify-end gap-2 mt-3">
-            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>Abbrechen</Button>
+            <Button size="sm" variant="ghost" onClick={close}>Abbrechen</Button>
             <Button size="sm" variant="danger" busy={busy} onClick={confirm} autoFocus>{confirmLabel}</Button>
           </div>
         </div>
