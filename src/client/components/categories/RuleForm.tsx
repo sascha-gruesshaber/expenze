@@ -116,7 +116,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
       </div>
 
       {/* Typ & Feld VOR dem Muster */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div>
           <label className={labelClass}>Typ</label>
           <select value={matchType} onChange={(e) => setMatchType(e.target.value)} className={inputClass}>

@@ -410,7 +410,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                           {m.removable && (
                             <button
                               onClick={(e) => { e.stopPropagation(); handleRemoveCustomModel(m.id); }}
-                              className="p-0.5 opacity-0 group-hover:opacity-100 text-text-3 hover:text-red-400 transition-all"
+                              className="p-1.5 md:p-0.5 md:opacity-0 md:group-hover:opacity-100 text-text-3 hover:text-red-400 transition-all"
                             ><X size={12} /></button>
                           )}
                         </button>

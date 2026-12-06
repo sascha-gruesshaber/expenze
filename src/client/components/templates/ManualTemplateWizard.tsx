@@ -171,8 +171,8 @@ export default function ManualTemplateWizard({ onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={(e) => e.target === e.currentTarget && requestClose()}>
-      <div className="bg-surface border border-border rounded-2xl shadow-xl w-[760px] max-h-[85vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={(e) => e.target === e.currentTarget && requestClose()}>
+      <div className="bg-surface border border-border rounded-2xl shadow-xl w-full max-w-[760px] max-h-[85dvh] flex flex-col">
         {showConfirm && <ConfirmCloseBar onConfirm={confirmClose} onCancel={cancelClose} />}
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-4 border-b border-border shrink-0">

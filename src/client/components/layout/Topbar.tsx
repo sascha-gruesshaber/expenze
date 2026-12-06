@@ -242,6 +242,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
         <div
           className="
             absolute right-0 top-[calc(100%+6px)] z-50
+            max-sm:fixed max-sm:inset-x-3 max-sm:top-14 max-sm:w-auto
             bg-white border border-border rounded-2xl shadow-lg
             w-[320px] overflow-hidden
             animate-dropdown
@@ -461,7 +462,7 @@ function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts,
         ) : (
           <Landmark size={13} className={isFiltered ? 'text-accent' : 'text-text-3 group-hover:text-text-2'} />
         )}
-        <span className="max-w-[100px] truncate hidden sm:inline">{label}</span>
+        <span className="max-w-[72px] sm:max-w-[100px] truncate">{label}</span>
         <ChevronDown size={12} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
 
@@ -470,7 +471,7 @@ function AccountPicker({ filters, setFilters, checkingAccounts, savingsAccounts,
           className="
             absolute right-0 top-[calc(100%+6px)] z-50
             bg-white border border-border rounded-2xl shadow-lg
-            w-[280px] overflow-hidden
+            w-[280px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto
             animate-dropdown
           "
         >

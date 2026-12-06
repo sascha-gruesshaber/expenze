@@ -67,7 +67,7 @@ function ChatPage() {
   const open = (id: string) => { setShowHistory(false); navigate({ to: '/chat', search: { thread: id } }); };
 
   return (
-    <div className="flex h-[calc(100vh-65px)] -m-6 -mt-6">
+    <div className="flex h-[calc(100dvh-65px)] -m-4 md:-m-6">
       <ThreadList
         threads={threads ?? []}
         activeId={thread}
@@ -121,8 +121,8 @@ function ThreadList({ threads, activeId, onOpen, onNew, className = '' }: {
             ) : (
               <>
                 <span className="flex-1 truncate" title={t.title}>{t.title}</span>
-                <button aria-label="Umbenennen" className="opacity-0 group-hover:opacity-100 p-0.5 text-text-3 hover:text-text" onClick={(e) => { e.stopPropagation(); setEditing(t.id); setTitle(t.title); }}><Pencil size={12} /></button>
-                <button aria-label="Löschen" className="opacity-0 group-hover:opacity-100 p-0.5 text-text-3 hover:text-exp-red" onClick={(e) => {
+                <button aria-label="Umbenennen" className="md:opacity-0 md:group-hover:opacity-100 p-1.5 md:p-0.5 text-text-3 hover:text-text" onClick={(e) => { e.stopPropagation(); setEditing(t.id); setTitle(t.title); }}><Pencil size={12} /></button>
+                <button aria-label="Löschen" className="md:opacity-0 md:group-hover:opacity-100 p-1.5 md:p-0.5 text-text-3 hover:text-exp-red" onClick={(e) => {
                   e.stopPropagation();
                   if (!confirm(`„${t.title}“ löschen?`)) return;
                   del.mutate(t.id);
@@ -248,7 +248,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
         </div>
       )}
 
-      <div className="border-t border-border bg-surface px-4 md:px-6 py-4">
+      <div className="border-t border-border bg-surface px-4 md:px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <form onSubmit={(e) => { e.preventDefault(); submit(input); }} className="max-w-3xl mx-auto flex gap-2">
           <textarea
             ref={inputRef}
@@ -488,10 +488,11 @@ function SampleList({ samples, more }: { samples: any[]; more: number }) {
   return (
     <div className="rounded-lg border border-border/60 divide-y divide-border/60 text-[12px]">
       {rows.map((s) => (
-        <div key={s.id} className="flex items-center gap-2 px-2.5 py-1.5">
-          <span className="text-text-3 w-[72px] shrink-0">{fmtDate(s.bu_date)}</span>
-          <span className="flex-1 truncate text-text-2">{s.counterparty || '—'}</span>
-          {s.category && <span className="text-text-3 truncate max-w-[110px]">{s.category}</span>}
+        <div key={s.id} className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 px-2.5 py-1.5">
+          {/* Schmal: Empfänger in eigener Zeile, darunter Datum und Betrag */}
+          <span className="order-first sm:order-none basis-full sm:basis-auto sm:flex-1 min-w-0 break-words sm:truncate text-text-2">{s.counterparty || '—'}</span>
+          <span className="order-first text-text-3 flex-1 sm:flex-none sm:w-[72px] shrink-0">{fmtDate(s.bu_date)}</span>
+          {s.category && <span className="hidden sm:inline text-text-3 truncate max-w-[110px]">{s.category}</span>}
           <span className={`tabular-nums shrink-0 ${s.direction === 'credit' ? 'text-accent' : 'text-text'}`}>
             {s.direction === 'credit' ? '+' : '−'}{formatEUR(s.amount)}
           </span>

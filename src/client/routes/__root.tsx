@@ -53,7 +53,7 @@ function RootLayout() {
   return (
     <SidebarProvider>
       <FilterContext.Provider value={{ filters, setFilters }}>
-        <div className="flex h-screen overflow-hidden bg-bg">
+        <div className="flex h-dvh overflow-hidden bg-bg">
           <Sidebar />
           <main className="flex-1 overflow-y-auto flex flex-col min-w-0">
             <Topbar filters={filters} setFilters={setFilters} />
