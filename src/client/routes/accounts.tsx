@@ -712,7 +712,7 @@ function AccountsPage() {
           )}
 
           {/* Vorschläge: Gegenkonten, die eigene Konten sein könnten */}
-          <CandidateList items={candidates?.items ?? []} ignored={candidates?.ignored ?? []} onCreate={setNewAccount} />
+          <CandidateList items={candidates?.items ?? []} ignored={candidates?.ignored ?? []} accounts={accounts} onCreate={setNewAccount} />
 
           {/* New account / new group */}
           <div className="flex flex-wrap items-center gap-2">

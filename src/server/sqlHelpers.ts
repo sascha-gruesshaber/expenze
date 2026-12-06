@@ -46,11 +46,15 @@ export function excludeTransfersSql(): string {
 export async function resolveAccountIds(query: Record<string, string>, userId: string): Promise<string | undefined> {
   const { group_id } = query;
   if (!group_id) return undefined;
+  // Unbekannte oder leere Gruppe: nichts treffen, nicht auf „alle Alltagskonten“ zurückfallen
+  const NONE = '-1';
+  const gid = parseInt(group_id);
+  if (!Number.isInteger(gid)) return NONE;
   const accounts = await prisma.bankAccount.findMany({
-    where: { group_id: parseInt(group_id), userId },
+    where: { group_id: gid, userId },
     select: { id: true },
   });
-  if (accounts.length === 0) return undefined;
+  if (accounts.length === 0) return NONE;
   return accounts.map(a => a.id).join(',');
 }
 

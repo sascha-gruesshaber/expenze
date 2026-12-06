@@ -1394,6 +1394,24 @@ export function useIgnoreCandidate() {
   });
 }
 
+/** „Keine Umbuchung“: Die Buchungen hinter einem Vorschlag werden wieder normale Buchungen. */
+export function useReleaseCandidate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => apiPost<{ released: number }>('/flows/candidates/release', { key }),
+    onSuccess: () => invalidateTransactionData(qc),
+  });
+}
+
+/** Die Buchungen hinter einem Vorschlag einem vorhandenen Konto zuordnen. */
+export function useAssignCandidate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { key: string; account_id: number }) => apiPost<{ linked: number }>('/flows/candidates/assign', v),
+    onSuccess: () => invalidateTransactionData(qc),
+  });
+}
+
 // ── PDF-Parser-Skripte (lernender PDF-Import) ───────────────────────
 
 export type PdfParserStatus = 'learning' | 'ready' | 'active' | 'attention' | 'disabled';
