@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedCategory, seedAccount, seedTransaction, seedRule } from './helpers.js';
+import { prisma } from '../prisma.js';
 
 beforeAll(async () => { await createTestApp(); });
 beforeEach(async () => { await cleanDatabase(); });
@@ -29,6 +30,19 @@ describe('GET /api/categories/overview', () => {
     expect(lebensmittel).toBeDefined();
     expect(lebensmittel.tx_count).toBe(1);
     expect(lebensmittel.total_debit).toBe(50);
+  });
+
+  it('zählt Umbuchungen in keiner Kategorie mit, auch nicht im Kategorie-Filter der Liste', async () => {
+    await seedCategory('Sonstiges', { category_type: 'fallback' });
+    const account = await seedAccount();
+    await seedTransaction(account.id, { category: 'Sonstiges', amount: 20 });
+    const transfer = await seedTransaction(account.id, { category: 'Sonstiges', amount: 500 });
+    await prisma.transaction.update({ where: { id: transfer.id }, data: { is_transfer: true } });
+
+    const overview = await api().get('/api/categories/overview');
+    expect(overview.body.find((c: any) => c.category === 'Sonstiges')).toMatchObject({ tx_count: 1, total_debit: 20 });
+    const page = await api().get('/api/transactions/page?category=Sonstiges');
+    expect(page.body.total).toBe(1);
   });
 });
 

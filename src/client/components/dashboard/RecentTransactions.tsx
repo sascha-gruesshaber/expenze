@@ -33,10 +33,10 @@ export function RecentTransactions({ transactions }: RecentTransactionsProps) {
               </div>
               <div className="text-[11px] text-text-3 flex items-center gap-1.5">
                 <span>{fmtDate(tx.bu_date)}</span>
-                {tx.category && (
+                {(Number(tx.is_transfer) || tx.category) && (
                   <>
                     <span className="text-border-2">·</span>
-                    <span>{tx.category}</span>
+                    <span>{Number(tx.is_transfer) ? 'Umbuchung' : tx.category}</span>
                   </>
                 )}
               </div>
