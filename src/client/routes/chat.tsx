@@ -39,6 +39,7 @@ const TOOL_LABELS: Record<string, string> = {
   proposeBudget: 'Budget vorbereitet',
   runAnalysis: 'Analyse berechnet',
   getBalanceHistory: 'Kontostände geladen',
+  getSavingsFlows: 'Sparen und Geldflüsse geladen',
 };
 
 const SUGGESTIONS = [

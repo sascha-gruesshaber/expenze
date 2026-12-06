@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Line } from 'react-chartjs-2';
 import {
@@ -9,6 +9,8 @@ import {
   type Anomaly, type CategoryMonthStat, type MonthOverview,
 } from '../../api/hooks';
 import { fmtDate, formatEUR } from '../../lib/format';
+import { parseAmount } from '../../lib/zones';
+import { useToast } from '../layout/Toast';
 import { ChartBox } from '../ChartBox';
 
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
@@ -165,7 +167,11 @@ export function BudgetCard({ overview, account }: { overview?: MonthOverview; ac
 
 function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: CategoryMonthStat; scaleMax: number; progress: number; editing: boolean; onEdit: (v: boolean) => void; search: Record<string, string> }) {
   const setBudget = useSetBudget();
-  const [value, setValue] = useState(String(c.budget ?? Math.round(c.avg)));
+  const { toast } = useToast();
+  const initial = String(c.budget ?? Math.round(c.avg));
+  const [value, setValue] = useState(initial);
+  // Beim Öffnen immer vom gespeicherten Stand ausgehen, nicht von einer abgebrochenen Eingabe
+  useEffect(() => { if (editing) setValue(initial); }, [editing, initial]);
   // Mit Budget: Fortschritt zum Budget. Ohne: Größe relativ zur größten Kategorie, Strich = Schnitt
   const ref = c.budget ?? scaleMax;
   const pct = Math.min(100, (c.spent / ref) * 100);
@@ -177,8 +183,10 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
   const delta = c.avg > 0 ? Math.round(((c.spent - c.avg) / c.avg) * 100) : null;
 
   const save = () => {
-    const n = parseFloat(value.replace(',', '.'));
-    setBudget.mutate({ category: c.category, amount: isNaN(n) ? null : n });
+    // parseAmount versteht „1.200“ und „1.200,50“; leer = Budget entfernen
+    const n = parseAmount(value);
+    if (value.trim() && (!Number.isFinite(n) || n < 0)) { toast('Bitte einen Betrag eingeben, z. B. 1.200', 'error'); return; }
+    setBudget.mutate({ category: c.category, amount: value.trim() ? n : null }, { onError: (e) => toast((e as Error).message, 'error') });
     onEdit(false);
   };
 

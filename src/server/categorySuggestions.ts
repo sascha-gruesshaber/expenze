@@ -315,12 +315,14 @@ export async function decideSuggestion(userId: string, id: number, input: z.infe
         ruleCreated = true;
       }
     }
-    await prisma.categorySuggestion.update({ where: { id }, data: { status: 'accepted', decided_tx_count: ids.length, decided_at: now(), suggested_category: category } });
+    await prisma.categorySuggestion.update({ where: { id }, data: { status: 'accepted', decided_tx_count: 0, decided_at: now(), suggested_category: category } });
   } else if (input.action === 'keep') {
-    // „Sonstiges ist richtig“: festschreiben, damit sie nicht mehr als offen gelten
+    // „Sonstiges ist richtig“: festschreiben, damit sie nicht mehr als offen gelten.
+    // decided_tx_count = 0 (wie bei „Annehmen“): Die Buchungen sind danach nicht mehr offen, jede neue
+    // Buchung dieses Empfängers ist also etwas Neues und soll wieder vorgeschlagen werden.
     const r = await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { category_source: 'user', category_locked: true } });
     updated = r.count;
-    await prisma.categorySuggestion.update({ where: { id }, data: { status: 'kept', decided_tx_count: ids.length, decided_at: now() } });
+    await prisma.categorySuggestion.update({ where: { id }, data: { status: 'kept', decided_tx_count: 0, decided_at: now() } });
   } else {
     await prisma.categorySuggestion.update({ where: { id }, data: { status: 'rejected', decided_tx_count: ids.length, decided_at: now() } });
   }
