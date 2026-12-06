@@ -1,9 +1,13 @@
 import { useState } from 'react';
-import { Landmark } from 'lucide-react';
 import { useCreateAccount, type Account } from '../../api/hooks';
 import { TYPE_OPTIONS, ZONE_MEANING, zoneOf, parseAmount } from '../../lib/zones';
 import { useToast } from '../layout/Toast';
-import { DialogBackdrop, FieldLabel, FieldInput, FieldSelect, FieldHint, splitList } from './dialogParts';
+import { Modal, ModalBody, ModalFooter, ModalHeader } from '../ui/Modal';
+import { Field, FieldHint, FieldInput, FieldSelect, splitList } from '../ui/Field';
+import { SectionLabel } from '../ui/Card';
+import { Button } from '../ui/Button';
+import { Notice } from '../ui/Notice';
+import { BalanceHint } from './cardParts';
 
 export interface NewAccountPreset {
   name?: string;
@@ -35,7 +39,6 @@ export function NewAccountDialog({ preset, onClose, onCreated }: {
 
   const amount = parseAmount(balance);
   const anchorOk = (!balance.trim() && !date) || (!isNaN(amount) && !!date);
-  const canSave = !!name.trim() && anchorOk && !create.isPending;
 
   const submit = () => {
     setError('');
@@ -59,87 +62,45 @@ export function NewAccountDialog({ preset, onClose, onCreated }: {
   };
 
   return (
-    <DialogBackdrop onClose={onClose}>
-      <div className="px-6 pt-5 pb-3 flex items-center gap-3 border-b border-border">
-        <div className="w-9 h-9 rounded-xl bg-accent/8 flex items-center justify-center">
-          <Landmark size={18} className="text-accent" />
-        </div>
-        <div>
-          <div className="text-[11px] font-medium text-text-3 uppercase tracking-wide">Konto ohne Auszüge</div>
-          <div className="font-heading font-semibold text-[15px] text-text">Neues Konto anlegen</div>
-        </div>
-      </div>
-
-      <div className="p-6 space-y-4 max-h-[70dvh] overflow-y-auto">
-        <div className="text-[12px] text-text-2 leading-snug">
-          Für Konten, deren Auszüge du nicht importierst. Überweisungen deiner anderen Konten an dieses Konto
-          werden ihm zugeordnet und zählen dann als Geldfluss statt als Ausgabe.
-        </div>
-
+    <Modal onClose={onClose} size="lg">
+      <ModalHeader title="Konto ohne Auszüge anlegen" onClose={onClose}>
+        <p className="text-[12px] text-text-3 mt-0.5 leading-snug">
+          Für Konten ohne Auszüge, z. B. Tagesgeld oder Depot. Überweisungen dorthin zählen dann als Sparen, nicht als Ausgabe.
+        </p>
+      </ModalHeader>
+      <ModalBody className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <FieldLabel>Kontoname</FieldLabel>
-            <FieldInput value={name} onChange={setName} placeholder="z. B. Tagesgeld" autoFocus />
-          </div>
-          <div>
-            <FieldLabel>Bank (optional)</FieldLabel>
-            <FieldInput value={bank} onChange={setBank} placeholder="z. B. ING" />
-          </div>
+          <Field label="Kontoname"><FieldInput value={name} onChange={setName} placeholder="z. B. Tagesgeld" autoFocus /></Field>
+          <Field label="Bank (optional)"><FieldInput value={bank} onChange={setBank} placeholder="z. B. ING" /></Field>
         </div>
-
-        <div>
-          <FieldLabel>Kontotyp</FieldLabel>
+        <Field label="Kontotyp" hint={ZONE_MEANING[zoneOf(accountType)]}>
           <FieldSelect value={accountType} onChange={setAccountType} options={TYPE_OPTIONS} />
-          <FieldHint>{ZONE_MEANING[zoneOf(accountType)]}</FieldHint>
-        </div>
+        </Field>
 
         <div className="pt-3 border-t border-border space-y-3">
-          <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide">Woran erkenne ich das Konto in deinen Buchungen?</div>
-          <div>
-            <FieldLabel>IBAN</FieldLabel>
-            <FieldInput value={iban} onChange={setIban} placeholder="DE89 3704 0044 0532 0130 00" />
-          </div>
-          <div>
-            <FieldLabel>Name des Empfängers (wenn die IBAN fehlt)</FieldLabel>
+          <SectionLabel>Woran erkenne ich das Konto in deinen Buchungen?</SectionLabel>
+          <Field label="IBAN"><FieldInput value={iban} onChange={setIban} placeholder="DE00 0000 0000 0000 0000 00" /></Field>
+          <Field label="Name des Empfängers (wenn die IBAN fehlt)" hint="Genau so, wie er in den Buchungen steht. Mehrere Namen mit Komma trennen.">
             <FieldInput value={names} onChange={setNames} placeholder="z. B. Trade Republic Bank GmbH" />
-            <FieldHint>Genau so, wie er in den Buchungen steht. Mehrere Namen mit Komma trennen.</FieldHint>
-          </div>
+          </Field>
         </div>
 
-        <div className="pt-3 border-t border-border space-y-3">
-          <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide">Kontostand (optional)</div>
+        <div className="pt-3 border-t border-border">
+          <SectionLabel>Kontostand (optional)</SectionLabel>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <FieldLabel>Stand in €</FieldLabel>
-              <FieldInput value={balance} onChange={setBalance} placeholder="z. B. 12.500,00" />
-            </div>
-            <div>
-              <FieldLabel>am (Tagesende)</FieldLabel>
-              <FieldInput value={date} onChange={setDate} type="date" />
-            </div>
+            <Field label="Stand in €"><FieldInput value={balance} onChange={setBalance} placeholder="z. B. 12.500,00" /></Field>
+            <Field label="am (Tagesende)"><FieldInput value={date} onChange={setDate} type="date" /></Field>
           </div>
-          <FieldHint>
-            Ein bekannter Stand an einem beliebigen Tag genügt, als Startwert oder als heutiger Wert. Der Stand an allen
-            anderen Tagen ergibt sich aus den zugeordneten Buchungen davor und danach.
-          </FieldHint>
-          {!anchorOk && <div className="text-[12px] text-exp-red">Bitte Stand und Datum zusammen angeben.</div>}
+          <FieldHint><BalanceHint accountType={accountType} /></FieldHint>
+          {!anchorOk && <div className="text-[12px] text-exp-red mt-1">Bitte Stand und Datum zusammen angeben.</div>}
         </div>
 
-        {error && <div className="px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-[12px] text-red-500">{error}</div>}
-      </div>
-
-      <div className="px-6 pb-5 pt-3 flex justify-end gap-2 border-t border-border">
-        <button onClick={onClose} className="px-4 py-2 rounded-xl text-[13px] font-medium text-text-2 hover:bg-surface-2 transition-colors">
-          Abbrechen
-        </button>
-        <button
-          onClick={submit}
-          disabled={!canSave}
-          className="px-4 py-2 rounded-xl text-[13px] font-medium bg-accent text-white hover:bg-accent/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-        >
-          {create.isPending ? 'Lege an…' : 'Konto anlegen'}
-        </button>
-      </div>
-    </DialogBackdrop>
+        {error && <Notice tone="error">{error}</Notice>}
+      </ModalBody>
+      <ModalFooter>
+        <Button variant="ghost" onClick={onClose}>Abbrechen</Button>
+        <Button onClick={submit} disabled={!name.trim() || !anchorOk} busy={create.isPending}>Konto anlegen</Button>
+      </ModalFooter>
+    </Modal>
   );
 }
