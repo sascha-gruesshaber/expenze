@@ -135,6 +135,33 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
     expect(await detectTransfers('test-user-id')).toBe(0);
   });
 
+  it('ordnet das Gegenstück zu, wenn nur eine Seite das andere Konto nennt', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
+    const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE44444444444444444444' });
+    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE33333333333333333333', account_type: 'rental' });
+    // Abgang nennt die IBAN des Haushaltskontos, der Zugang dort nur einen Namen
+    await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 1500, counterparty: 'Haushalt', counterparty_iban: 'DE44444444444444444444' });
+    const zuschuss = await seedTransaction(haus.id, { bu_date: '2025-01-02', amount: 1500, direction: 'credit', counterparty: 'Sascha' });
+    // gleich hohe Einzahlung von jemand anderem bleibt außen vor
+    const fremd = await seedTransaction(haus.id, { bu_date: '2025-01-03', amount: 1500, direction: 'credit', counterparty: 'Julia' });
+    // Zugang nennt die IBAN des Girokontos, der Abgang eine IBAN, die beim Mietkonto nicht hinterlegt ist
+    const anMiete = await seedTransaction(giro.id, { bu_date: '2025-01-10', amount: 400, counterparty: 'Ich', counterparty_iban: 'DE55555555555555555555' });
+    await seedTransaction(miete.id, { bu_date: '2025-01-13', amount: 400, direction: 'credit', counterparty: 'Ich', counterparty_iban: 'DE11111111111111111111' });
+    // Miete in gleicher Höhe von einem Fremden
+    const mieter = await seedTransaction(miete.id, { bu_date: '2025-01-10', amount: 400, direction: 'credit', counterparty: 'Mieter', counterparty_iban: 'DE99999999999999999999' });
+
+    expect(await detectTransfers('test-user-id')).toBe(4);
+    const link = async (id: number) => (await prisma.transaction.findUniqueOrThrow({ where: { id } })).transfer_account_id;
+    expect(await link(zuschuss.id)).toBe(giro.id);
+    expect(await link(fremd.id)).toBeNull();
+    expect(await link(anMiete.id)).toBe(miete.id);
+    expect(await link(mieter.id)).toBeNull();
+
+    // Ein zweiter Lauf findet nichts Neues: Das Paar ist vollständig, die fremde Einzahlung bleibt frei
+    expect(await detectTransfers('test-user-id')).toBe(0);
+    expect(await link(fremd.id)).toBeNull();
+  });
+
   it('lässt vom Nutzer festgelegte Buchungen in Ruhe', async () => {
     const giro = await seedGiro();
     const { body: acc } = await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
