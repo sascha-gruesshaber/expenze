@@ -1,19 +1,18 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Check, AlertCircle } from 'lucide-react';
+import { ChevronDown, ChevronUp, Check } from 'lucide-react';
+import type { ColumnMapping } from '../../../api/hooks';
+import { FieldInput, FieldLabel, FieldSelect, inputCls } from '../../ui/Field';
+import { Notice } from '../../ui/Notice';
 
-interface ColumnMapping {
-  column?: string;
-  fallbackIndex?: number;
-  defaultValue?: string;
-  joinColumns?: string[];
-  joinSeparator?: string;
-}
+/** Zuordnung im Entstehen: Die Spalte fehlt, solange noch nichts gewählt ist oder Spalten verbunden werden. */
+export type DraftMapping = Partial<ColumnMapping>;
+export type DraftColumns = Record<string, DraftMapping | undefined>;
 
 interface Props {
   headers: string[];
   sampleRows: string[][];
-  columns: Record<string, ColumnMapping | undefined>;
-  onUpdate: (columns: Record<string, ColumnMapping | undefined>) => void;
+  columns: DraftColumns;
+  onUpdate: (columns: DraftColumns) => void;
 }
 
 const FIELD_LABELS: Record<string, string> = {
@@ -25,8 +24,8 @@ const FIELD_LABELS: Record<string, string> = {
   bank_name: 'Bankname',
   value_date: 'Valutadatum',
   type: 'Buchungstext',
-  counterparty_iban: 'IBAN (Gegenkonto)',
-  counterparty_bic: 'BIC (Gegenkonto)',
+  counterparty_iban: 'IBAN des Empfängers',
+  counterparty_bic: 'BIC des Empfängers',
   purpose: 'Verwendungszweck',
   currency: 'Währung',
   balance_after: 'Saldo',
@@ -35,7 +34,7 @@ const FIELD_LABELS: Record<string, string> = {
   original_category: 'Originalkategorie',
 };
 
-const REQUIRED_FIELDS = ['bu_date', 'counterparty', 'amount'];
+export const REQUIRED_FIELDS = ['bu_date', 'counterparty', 'amount'];
 const OPTIONAL_FIELDS = [
   'account_number', 'iban', 'bank_name', 'value_date', 'type',
   'counterparty_iban', 'counterparty_bic', 'purpose', 'currency',
@@ -44,7 +43,7 @@ const OPTIONAL_FIELDS = [
 
 type MappingMode = 'single' | 'join' | 'default';
 
-function getPreviewValue(mapping: ColumnMapping | undefined, headers: string[], row: string[]): string {
+function getPreviewValue(mapping: DraftMapping | undefined, headers: string[], row: string[]): string {
   if (!mapping) return '–';
   if (mapping.defaultValue) return mapping.defaultValue;
   if (mapping.joinColumns && mapping.joinColumns.length > 0) {
@@ -68,14 +67,15 @@ function getPreviewValue(mapping: ColumnMapping | undefined, headers: string[], 
   return '–';
 }
 
-function getMappingMode(mapping: ColumnMapping | undefined): MappingMode {
+function getMappingMode(mapping: DraftMapping | undefined): MappingMode {
   if (!mapping) return 'single';
   if (mapping.defaultValue) return 'default';
   if (mapping.joinColumns && mapping.joinColumns.length > 0) return 'join';
   return 'single';
 }
 
-function isMapped(mapping: ColumnMapping | undefined): boolean {
+/** Feld hat eine Spalte, verbundene Spalten, eine Ersatzspalte oder einen Standardwert. */
+export function isMapped(mapping: DraftMapping | undefined): boolean {
   if (!mapping) return false;
   if (mapping.defaultValue) return true;
   if (mapping.column) return true;
@@ -90,8 +90,8 @@ function FieldRow({
   field: string;
   headers: string[];
   sampleRows: string[][];
-  mapping: ColumnMapping | undefined;
-  onChange: (mapping: ColumnMapping | undefined) => void;
+  mapping: DraftMapping | undefined;
+  onChange: (mapping: DraftMapping | undefined) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const isRequired = REQUIRED_FIELDS.includes(field);
@@ -105,16 +105,15 @@ function FieldRow({
   };
 
   return (
-    <div className={`rounded-xl border transition-colors ${
-      expanded ? 'border-accent/30 bg-accent/3' : mapped ? 'border-border bg-surface' : 'border-border bg-surface'
-    }`}>
+    <div className={`rounded-xl border transition-colors ${expanded ? 'border-accent/30 bg-accent/3' : 'border-border bg-surface'}`}>
       <button
         onClick={() => setExpanded(!expanded)}
+        aria-expanded={expanded}
         className="w-full flex items-center justify-between px-4 py-3 text-left"
       >
         <div className="flex items-center gap-2.5">
           {isRequired && (
-            <div className={`w-1.5 h-1.5 rounded-full ${mapped ? 'bg-accent' : 'bg-red-400'}`} />
+            <div className={`w-1.5 h-1.5 rounded-full ${mapped ? 'bg-accent' : 'bg-exp-red'}`} />
           )}
           <span className="text-[13px] font-medium text-text">{FIELD_LABELS[field] || field}</span>
           <span className="text-[11px] font-mono text-text-3">{field}</span>
@@ -123,7 +122,7 @@ function FieldRow({
           {mapped ? (
             <span className="flex items-center gap-1 text-[11px] font-mono text-accent">
               <Check size={12} />
-              {mapping?.column || mapping?.joinColumns?.join('+') || mapping?.defaultValue || `[${mapping?.fallbackIndex}]`}
+              {mapping?.column || mapping?.joinColumns?.join(' + ') || mapping?.defaultValue || `Spalte ${(mapping?.fallbackIndex ?? 0) + 1}`}
             </span>
           ) : (
             <span className="text-[11px] text-text-3">nicht zugeordnet</span>
@@ -134,7 +133,6 @@ function FieldRow({
 
       {expanded && (
         <div className="px-4 pb-4 space-y-3 border-t border-border/50 pt-3">
-          {/* Mode tabs */}
           <div className="flex gap-1">
             {(['single', 'join', 'default'] as MappingMode[]).map((m) => (
               <button
@@ -149,37 +147,31 @@ function FieldRow({
             ))}
           </div>
 
-          {/* Single column mode */}
           {mode === 'single' && (
             <div className="space-y-2">
-              <select
+              <FieldSelect
                 value={mapping?.column || ''}
-                onChange={(e) => onChange({ ...mapping, column: e.target.value, joinColumns: undefined, defaultValue: undefined })}
-                className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent cursor-pointer"
-              >
-                <option value="">— Spalte wählen —</option>
-                {headers.map((h) => (
-                  <option key={h} value={h}>{h}</option>
-                ))}
-              </select>
+                onChange={(v) => onChange({ ...mapping, column: v, joinColumns: undefined, defaultValue: undefined })}
+                options={[{ value: '', label: 'Spalte wählen…' }, ...headers.map(h => ({ value: h, label: h }))]}
+                className="text-[12px]"
+              />
               <div>
-                <label className="text-[11px] text-text-3">Fallback-Index (optional)</label>
+                <FieldLabel>Ersatzspalte (optional)</FieldLabel>
                 <input
                   type="number"
                   value={mapping?.fallbackIndex ?? ''}
                   onChange={(e) => onChange({ ...mapping, fallbackIndex: e.target.value ? parseInt(e.target.value) : undefined })}
-                  placeholder="z.B. 3"
+                  placeholder="z. B. 3"
                   min={0}
-                  className="w-full text-[12px] px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent mt-1"
+                  className={`${inputCls} py-1.5 text-[12px]`}
                 />
               </div>
             </div>
           )}
 
-          {/* Join mode */}
           {mode === 'join' && (
             <div className="space-y-2">
-              <div className="text-[11px] text-text-3 mb-1">Spalten auswählen (Klick zum Hinzufügen/Entfernen)</div>
+              <div className="text-[11px] text-text-3 mb-1">Spalten anklicken zum Hinzufügen oder Entfernen</div>
               <div className="flex flex-wrap gap-1.5">
                 {headers.map((h) => {
                   const selected = mapping?.joinColumns?.includes(h) ?? false;
@@ -201,27 +193,25 @@ function FieldRow({
                 })}
               </div>
               <div>
-                <label className="text-[11px] text-text-3">Trennzeichen</label>
-                <input
+                <FieldLabel>Trennzeichen</FieldLabel>
+                <FieldInput
                   value={mapping?.joinSeparator ?? ' '}
-                  onChange={(e) => onChange({ ...mapping, joinSeparator: e.target.value })}
-                  className="w-full text-[12px] font-mono px-3 py-1.5 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent mt-1"
+                  onChange={(v) => onChange({ ...mapping, joinSeparator: v })}
+                  className="py-1.5 text-[12px] font-mono"
                 />
               </div>
             </div>
           )}
 
-          {/* Default value mode */}
           {mode === 'default' && (
-            <input
+            <FieldInput
               value={mapping?.defaultValue ?? ''}
-              onChange={(e) => onChange({ defaultValue: e.target.value, column: undefined, joinColumns: undefined })}
-              placeholder="z.B. EUR"
-              className="w-full text-[12px] px-3 py-2 rounded-lg bg-surface-2 border border-border outline-hidden focus:border-accent"
+              onChange={(v) => onChange({ defaultValue: v, column: undefined, joinColumns: undefined })}
+              placeholder="z. B. EUR"
+              className="text-[12px]"
             />
           )}
 
-          {/* Live preview */}
           {sampleRows.length > 0 && (
             <div>
               <div className="text-[11px] font-medium text-text-3 mb-1">Vorschau</div>
@@ -235,11 +225,10 @@ function FieldRow({
             </div>
           )}
 
-          {/* Clear mapping */}
           {mapped && !isRequired && (
             <button
               onClick={() => onChange(undefined)}
-              className="text-[11px] text-text-3 hover:text-red-400 transition-colors"
+              className="text-[11px] text-text-3 hover:text-exp-red transition-colors"
             >
               Zuordnung entfernen
             </button>
@@ -253,7 +242,7 @@ function FieldRow({
 export default function ColumnMappingStep({ headers, sampleRows, columns, onUpdate }: Props) {
   const requiredMapped = REQUIRED_FIELDS.every((f) => isMapped(columns[f]));
 
-  const updateField = (field: string, mapping: ColumnMapping | undefined) => {
+  const updateField = (field: string, mapping: DraftMapping | undefined) => {
     const next = { ...columns };
     if (mapping) next[field] = mapping;
     else delete next[field];
@@ -262,16 +251,8 @@ export default function ColumnMappingStep({ headers, sampleRows, columns, onUpda
 
   return (
     <div className="space-y-4">
-      {!requiredMapped && (
-        <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20">
-          <AlertCircle size={14} className="text-amber-500 shrink-0 mt-0.5" />
-          <span className="text-[12px] text-amber-600">
-            Pflichtfelder (Buchungsdatum, Empfänger, Betrag) müssen zugeordnet werden.
-          </span>
-        </div>
-      )}
+      {!requiredMapped && <Notice tone="warn">Buchungsdatum, Empfänger und Betrag brauchen eine Spalte.</Notice>}
 
-      {/* Required fields */}
       <div>
         <div className="text-[12px] font-semibold text-text-2 mb-2">Pflichtfelder</div>
         <div className="space-y-2">
@@ -288,7 +269,6 @@ export default function ColumnMappingStep({ headers, sampleRows, columns, onUpda
         </div>
       </div>
 
-      {/* Optional fields */}
       <div>
         <div className="text-[12px] font-semibold text-text-2 mb-2">Optionale Felder</div>
         <div className="space-y-2">
@@ -307,6 +287,3 @@ export default function ColumnMappingStep({ headers, sampleRows, columns, onUpda
     </div>
   );
 }
-
-// Export for use in wizard validation
-export { REQUIRED_FIELDS, isMapped };
