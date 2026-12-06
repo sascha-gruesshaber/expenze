@@ -34,7 +34,15 @@ const inputCls = 'bg-surface border border-border text-text font-body text-[13px
 function DebouncedInput({ value, onCommit, ...props }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [local, setLocal] = useState(value);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => setLocal(value), [value]);
+  const committed = useRef(value);
+  useEffect(() => {
+    // Nur Änderungen von außen übernehmen (z. B. „Filter zurücksetzen“). Dann gilt auch eine noch
+    // ausstehende Eingabe nicht mehr, sonst käme der alte Text nach 300 ms zurück.
+    if (value === committed.current) return;
+    committed.current = value;
+    clearTimeout(timer.current);
+    setLocal(value);
+  }, [value]);
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <input
@@ -44,7 +52,7 @@ function DebouncedInput({ value, onCommit, ...props }: { value: string; onCommit
         const v = e.target.value;
         setLocal(v);
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => onCommit(v), 300);
+        timer.current = setTimeout(() => { committed.current = v; onCommit(v); }, 300);
       }}
     />
   );

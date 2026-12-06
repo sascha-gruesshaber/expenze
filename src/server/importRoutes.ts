@@ -7,9 +7,10 @@ import {
 } from './importManager.js';
 import { activateParser, countProofs, todayLocal } from './pdfLearning.js';
 import { getPdfAiSettings } from './pdfAi.js';
+import { demoteEmptiedAccounts, detectTransfers, releaseTwins } from './flows.js';
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 50 } });
 
 const getUserId = (req: Request) => (req as any).userId as string;
 const now = () => new Date().toISOString();
@@ -199,9 +200,16 @@ router.post('/imports/:id/pdf-template', async (req: Request, res: Response) => 
     return;
   }
   switch (choice) {
-    case 'template':
+    case 'template': {
+      // Seit der Frage kann die Vorlage ihre Beweise verloren haben oder ausgeschaltet worden sein
+      const samples = await prisma.pdfSample.findMany({ where: { parser_id: parser.id } });
+      if (!['ready', 'learning'].includes(parser.status) || countProofs(parser, samples) < 1) {
+        res.status(409).json({ error: 'Die Vorlage ist nicht mehr geprüft. Bitte diesen Auszug per KI lesen lassen.' });
+        return;
+      }
       await activateParser(parser.id);
       break;
+    }
     case 'ai_once':
       // Nur dieser Auszug per KI, beim nächsten wird wieder gefragt
       await prisma.importLog.update({ where: { id: job.id }, data: { status: 'queued', consent_reason: AI_ONCE_REASON, updated_at: now() } });
@@ -280,8 +288,12 @@ router.delete('/imports/:id', async (req: Request, res: Response) => {
     if (!job) { res.status(404).json({ error: 'Import nicht gefunden' }); return; }
 
     if (job.status !== 'done') {
-      if (job.status === 'importing') { res.status(409).json({ error: 'Import läuft gerade' }); return; }
-      await prisma.importLog.update({ where: { id: job.id }, data: { status: 'discarded', file_data: null, preview_json: null, updated_at: now() } });
+      // Mit Bedingung schreiben: Der Worker kann den Job seit dem Lesen übernommen haben
+      const discarded = await prisma.importLog.updateMany({
+        where: { id: job.id, status: { notIn: ['importing', 'done'] } },
+        data: { status: 'discarded', file_data: null, preview_json: null, updated_at: now() },
+      });
+      if (discarded.count === 0) { res.status(409).json({ error: 'Import läuft gerade' }); return; }
       // Ein abgebrochener Import kann schon Buchungen geschrieben haben: mit verwerfen
       const partial = await prisma.transaction.deleteMany({ where: { import_id: job.id } });
       res.json({ success: true, deleted_transactions: partial.count, filename: job.filename });
@@ -289,8 +301,17 @@ router.delete('/imports/:id', async (req: Request, res: Response) => {
     }
 
     const where = await importScope(job, userId);
+    // Was mit den Buchungen verschwindet, hat Spuren auf anderen Konten: automatisch gepaarte Gegenbuchungen
+    // wären sonst weiter Umbuchungen auf ein Konto, auf dem das Gegenstück fehlt
+    const going = await prisma.transaction.findMany({
+      where, select: { id: true, account_id: true, transfer_account_id: true, amount: true, direction: true, bu_date: true },
+    });
     const deleted = await prisma.transaction.deleteMany({ where });
     await prisma.importLog.delete({ where: { id: job.id } });
+    await releaseTwins(going.filter(t => t.transfer_account_id != null), false, true);
+    await demoteEmptiedAccounts(userId, [...new Set(going.map(t => t.account_id).filter((id): id is number => id != null))]);
+    // Was über IBAN oder Namen zum Konto gehört, wird gleich wieder verknüpft
+    await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));
     res.json({ success: true, deleted_transactions: deleted.count, filename: job.filename });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

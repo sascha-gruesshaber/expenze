@@ -174,11 +174,30 @@ export function parseCsvDate(dateStr: string): string | null {
   const de = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})$/);
   if (de) {
     const year = de[3].length === 4 ? de[3] : String((parseInt(de[3]) >= 70 ? 1900 : 2000) + parseInt(de[3]));
-    return `${year}-${de[2].padStart(2, '0')}-${de[1].padStart(2, '0')}`;
+    return validDate(`${year}-${de[2].padStart(2, '0')}-${de[1].padStart(2, '0')}`);
   }
   // ISO: JJJJ-MM-TT, auch mit Uhrzeit
   const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/);
-  return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : null;
+  return iso ? validDate(`${iso[1]}-${iso[2]}-${iso[3]}`) : null;
+}
+
+/** JJJJ-MM-TT nur, wenn es den Tag im Kalender gibt („2025-02-30“ → null). */
+export function validDate(iso: string): string | null {
+  const d = new Date(`${iso}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+/**
+ * Manche Banken (z. B. ING, DKB) stellen der Tabelle Zeilen mit Kontoangaben voran. Liefert den Text ab
+ * der Kopfzeile: der ersten Zeile mit mindestens vier Spalten. Dateien, die schon mit einer Tabellenzeile
+ * beginnen, bleiben unverändert.
+ */
+export function stripCsvPreamble(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const columns = (line: string) => Math.max(countChar(line, ';'), countChar(line, ',')) + 1;
+  if (!lines.length || columns(lines[0]) >= 3) return text;
+  const start = lines.slice(0, 40).findIndex(l => columns(l) >= 4);
+  return start > 0 ? lines.slice(start).join('\n') : text;
 }
 
 /**
@@ -220,7 +239,8 @@ export function decodeBuffer(buffer: Buffer): string {
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   // If UTF-8 decoding produced replacement characters, try Latin-1
   if (text.includes('\uFFFD')) {
-    text = buffer.toString('latin1');
+    // Windows-1252 statt Latin-1: Dort liegen € und typografische Zeichen auf 0x80–0x9F
+    text = new TextDecoder('windows-1252').decode(buffer);
     if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   }
   return text;

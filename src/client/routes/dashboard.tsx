@@ -22,7 +22,7 @@ function DashboardPage() {
   const { filters } = useFilters();
   const navigate = useNavigate();
   const { data: summary, isLoading: summaryLoading } = useSummary(filters.account);
-  const { data: monthly = [] } = useMonthlyAnalysis(filters.account);
+  const { data: monthly = [] } = useMonthlyAnalysis(filters.account, { dateFrom: filters.dateFrom, dateTo: filters.dateTo });
   const { data: recentTx = [] } = useTransactions({ ...filters, limit: '6' });
   // Monatsbezogene Auswertungen: gewählter Monat oder neuester Monat mit Daten
   const focusMonth = filters.year && filters.month ? `${filters.year}-${filters.month.padStart(2, '0')}` : undefined;

@@ -1,5 +1,6 @@
 import { detectParser, detectAllParsers, getParserByTemplateId } from './parsers/registry.js';
-import { decodeBuffer, guessHeaderLineIndex, normalizeHeaderLine, sliceFromLine } from './parsers/csvUtils.js';
+import { decodeBuffer, stripCsvPreamble, guessHeaderLineIndex, normalizeHeaderLine, sliceFromLine } from './parsers/csvUtils.js';
+import { parseWarnings } from './parsers/types.js';
 import { extractPdfText, convertPdfToCsv, validateSaldo } from './parsers/pdfParser.js';
 import { callAiForText, generateTemplateConfig, hasAiForUser } from './ai.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
@@ -88,14 +89,15 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   }
 
   // Non-PDF path (CSV, MT940, CAMT.052)
-  const rawText = decodeBuffer(buffer);
+  const rawText = ext === 'csv' ? stripCsvPreamble(decodeBuffer(buffer)) : decodeBuffer(buffer);
   const parser = templateId
     ? await getParserByTemplateId(rawText, templateId, userId)
     : await detectParser(rawText, userId);
 
   if (parser) {
     const transactions = parser.parse(rawText, filename);
-    return { transactions, rawText, detectedBank: parser.bankName };
+    // Saldo passt nicht oder Zeilen nicht lesbar: nicht still übernehmen, auch nicht beim Auto-Import
+    return { transactions, rawText, detectedBank: parser.bankName, saldoWarning: parseWarnings.get(transactions) };
   }
 
   // No built-in parser matched — try AI-generated template for CSV files
@@ -103,7 +105,7 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
     // Vorspann (Kontoinfo, Zeitraum, Leerzeilen) gehört nicht in die Probe, sonst hält die KI
     // ihn für die Kopfzeile. Die Probe beginnt an der geschätzten Kopfzeile.
     const fromHeader = sliceFromLine(rawText, guessHeaderLineIndex(rawText));
-    const sample = fromHeader.split(/\r?\n/).slice(0, 6).join('\n');
+    const sample = fromHeader.split(/\r?\n/).slice(0, 8).join('\n');
     const config = await generateTemplateConfig(sample, userId);
 
     // Erkennung über die ganze Kopfzeile, damit dieselbe Datei später sicher wiedererkannt wird
@@ -132,7 +134,7 @@ export async function detectTemplates(buffer: Buffer, filename: string, userId?:
     return [{ id: 'pdf-generic', name: 'PDF Import (KI)' }];
   }
   if (!SUPPORTED_EXTENSIONS.has(ext)) return [];
-  const rawText = decodeBuffer(buffer);
+  const rawText = ext === 'csv' ? stripCsvPreamble(decodeBuffer(buffer)) : decodeBuffer(buffer);
   const matches = await detectAllParsers(rawText, userId);
   return matches.map(m => ({ id: m.id, name: m.name }));
 }

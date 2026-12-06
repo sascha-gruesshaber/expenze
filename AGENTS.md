@@ -31,8 +31,12 @@ Run both type-checks and `npm test` before handing in. There is no linter.
 
 **Express 5 / Prisma / SQLite**
 - Wildcard routes use `{*splat}`; `req.params.id` is `string | string[]`, cast with `as string`.
+- Detect a client disconnect with `res.on('close')` + `!res.writableEnded`; `req.on('close')` does not fire once the body is read.
 - DB columns are camelCase (`userId`). Models with composite `@@unique` (Setting, Category): use `findFirst`, not `findUnique`.
 - Raw queries return BigInt: convert with `serialize()` before `res.json`.
+- User text in `LIKE` goes through `likePattern` (`sqlHelpers.ts`) with `ESCAPE '\'`. Unparsable ids in query params must match nothing (`-1`), never reach SQL as `NaN`.
+- Multi-step changes (category rename/delete, resets, account deletion) run in one `prisma.$transaction`.
+- `transactions.transfer_account_id` has no foreign key: delete accounts only through `unlinkAccount` (as `DELETE /accounts/:id` does).
 - In raw SQL use single quotes for strings, e.g. `strftime('%Y', …)`; double quotes are identifiers in SQLite.
 
 **UI**

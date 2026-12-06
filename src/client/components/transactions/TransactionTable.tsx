@@ -18,9 +18,11 @@ interface TransactionTableProps {
 
 /** Kleines Symbol, wer die Kategorie gesetzt hat. */
 export function SourceIcon({ tx }: { tx: Transaction }) {
-  if (tx.category_source === 'user' || tx.category_locked) return <span title="Von dir festgelegt"><Lock size={11} className="text-text-3" /></span>;
-  if (tx.category_source === 'ai') return <span title="Von der KI vorgeschlagen und übernommen"><Bot size={11} className="text-purple-400" /></span>;
+  // Die Herkunft zuerst: Ein übernommener KI-Vorschlag ist festgeschrieben, kommt aber von der KI
+  if (tx.category_source === 'user') return <span title="Von dir festgelegt"><Lock size={11} className="text-text-3" /></span>;
+  if (tx.category_source === 'ai') return <span title={tx.category_locked ? 'Von der KI vorgeschlagen, von dir übernommen' : 'Von der KI gesetzt'}><Bot size={11} className="text-purple-400" /></span>;
   if (tx.category_source === 'rule') return <span title="Durch eine Regel gesetzt"><Wand2 size={11} className="text-text-3" /></span>;
+  if (tx.category_locked) return <span title="Festgelegt"><Lock size={11} className="text-text-3" /></span>;
   return null;
 }
 

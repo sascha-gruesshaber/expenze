@@ -61,6 +61,7 @@ function parseDate(s, year) {
   if (y < 100) y += 2000;
   var d = Number(m[1]), mo = Number(m[2]);
   if (d < 1 || d > 31 || mo < 1 || mo > 12) return null;
+  if (new Date(Date.UTC(y, mo - 1, d)).getUTCMonth() !== mo - 1) return null; // 31.02. gibt es nicht
   return y + '-' + (mo < 10 ? '0' : '') + mo + '-' + (d < 10 ? '0' : '') + d;
 }
 /** Text zwischen zwei x-Positionen (pt) einer Zeile. */
@@ -130,7 +131,9 @@ export function validateResult(r: any): ScriptResult {
     if (!t || typeof t.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(t.date)) {
       throw new ScriptError(`Buchung ${i + 1}: "date" fehlt oder ist nicht YYYY-MM-DD (${JSON.stringify(t?.date)})`);
     }
-    if (amount === null || amount === 0) throw new ScriptError(`Buchung ${i + 1} (${t.date}): ungültiger Betrag ${JSON.stringify(t.amount)}`);
+    // Zeilen über 0,00 („Rechnungsabschluss“) sind keine Buchung: weglassen statt den ganzen Auszug zu verwerfen
+    if (amount === 0) return;
+    if (amount === null) throw new ScriptError(`Buchung ${i + 1} (${t.date}): ungültiger Betrag ${JSON.stringify(t.amount)}`);
     const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     const text = (v: unknown) => (typeof v === 'string' ? stripPageBreak(v) || null : null);
     txs.push({

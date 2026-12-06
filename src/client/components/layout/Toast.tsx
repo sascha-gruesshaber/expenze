@@ -65,7 +65,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         } ${interactive ? '' : 'pointer-events-none'} ${state.type === 'success' ? 'border-l-[3px] border-l-accent' : 'border-l-[3px] border-l-exp-red text-exp-red'}`}
       >
         <span className={`flex-1 min-w-[60%] ${state.type === 'success' ? 'text-text' : ''}`}>{state.message}</span>
-        {state.actions.map((a) => (
+        {/* Ausgeblendet bleiben die Knöpfe nicht per Tab erreichbar */}
+        {state.visible && state.actions.map((a) => (
           <button
             key={a.label}
             onClick={() => { hide(); a.onClick(); }}

@@ -472,6 +472,12 @@ async function importJob(jobId: number) {
     if (preview.generatedConfig) await saveGeneratedTemplate(preview.generatedConfig, override, userId);
 
     const imported = await prisma.transaction.count({ where: { import_id: jobId } });
+    // Wurde der Job währenddessen verworfen, bleibt er verworfen; seine Buchungen gehen mit
+    const stillOurs = await prisma.importLog.count({ where: { id: jobId, status: 'importing' } });
+    if (!stillOurs) {
+      await prisma.transaction.deleteMany({ where: { import_id: jobId } });
+      return;
+    }
     await setJob(jobId, {
       status: 'done',
       imported_at: now(),
@@ -488,7 +494,7 @@ async function importJob(jobId: number) {
     await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));
   } catch (err: any) {
     console.error(`[Import ${jobId}] Import fehlgeschlagen:`, err);
-    await setJob(jobId, { status: 'error', error: err.message || 'Unbekannter Fehler' });
+    await prisma.importLog.updateMany({ where: { id: jobId, status: 'importing' }, data: { status: 'error', error: err.message || 'Unbekannter Fehler', updated_at: now() } });
   } finally {
     progress.delete(jobId);
   }

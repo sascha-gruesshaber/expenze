@@ -1,5 +1,5 @@
 import type { ParsedTransaction } from './types.js';
-import { categorize, computeHash } from './types.js';
+import { categorize, computeHash, parseWarnings } from './types.js';
 
 /**
  * CAMT.052 (ISO 20022) parser — generic for all banks.
@@ -19,7 +19,8 @@ function decodeEntities(s: string): string {
 }
 
 function getTag(xml: string, tag: string): string {
-  const re = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i');
+  // Mit Wortgrenze: „Cd“ darf nicht „CdOrPrtry“ treffen, „Amt“ nicht ein längeres Element
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i');
   const m = xml.match(re);
   if (!m) return '';
   const inner = m[1].trim();
@@ -29,10 +30,10 @@ function getTag(xml: string, tag: string): string {
 
 function getAllTags(xml: string, tag: string): string[] {
   const results: string[] = [];
-  const re = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'gi');
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'gi');
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml)) !== null) {
-    results.push(m[1]);
+    results.push(m[1].includes('<') ? m[1] : decodeEntities(m[1]));
   }
   return results;
 }
@@ -235,7 +236,8 @@ function balanceOf(rptXml: string, codes: string[]): number | null {
   for (const bal of getAllBlocks(rptXml, 'Bal')) {
     const code = getTag(getTag(bal, 'Tp'), 'Cd');
     if (!codes.includes(code)) continue;
-    const value = parseFloat(getTag(bal, 'Amt'));
+    // Ohne den Kreditrahmen (<CdtLine><Amt>): Sein Betrag ist kein Saldo
+    const value = parseFloat(getTag(bal.replace(/<CdtLine[\s\S]*?<\/CdtLine>/gi, ''), 'Amt'));
     if (isNaN(value)) continue;
     return getTag(bal, 'CdtDbtInd') === 'DBIT' ? -value : value;
   }
@@ -249,15 +251,28 @@ function balanceOf(rptXml: string, codes: string[]): number | null {
 function applyRunningBalance(rptXml: string, txs: ParsedTransaction[]) {
   const opening = balanceOf(rptXml, ['OPBD', 'PRCD']);
   const closing = balanceOf(rptXml, ['CLBD']);
-  if (opening === null || closing === null || txs.length === 0) return;
+  if (opening === null || closing === null || txs.length === 0) return null;
+  // Die Summe hängt nicht von der Reihenfolge ab, die Zwischensalden schon: nur rechnen, wenn die Datei
+  // durchgehend aufsteigend oder absteigend (neueste zuerst) sortiert ist
+  const dates = txs.map(t => t.bu_date || '');
+  const ascending = dates.every((d, i) => i === 0 || dates[i - 1] <= d);
+  const descending = dates.every((d, i) => i === 0 || dates[i - 1] >= d);
+  const ordered = ascending ? txs : descending ? [...txs].reverse() : null;
   let run = opening;
-  const balances = txs.map(t => (run = Math.round((run + (t.direction === 'credit' ? t.amount : -t.amount)) * 100) / 100));
-  if (Math.abs(run - closing) >= 0.005) return;
-  txs.forEach((t, i) => { if (t.balance_after === null) t.balance_after = balances[i]; });
+  const balances = (ordered ?? txs).map(t => (run = Math.round((run + (t.direction === 'credit' ? t.amount : -t.amount)) * 100) / 100));
+  if (Math.abs(run - closing) >= 0.005) return `Anfangssaldo und Buchungen ergeben ${run.toFixed(2)}, der Auszug nennt ${closing.toFixed(2)}`;
+  ordered?.forEach((t, i) => { if (t.balance_after === null) t.balance_after = balances[i]; });
+  return null;
 }
 
-export function parseCAMT052(text: string, filename: string): ParsedTransaction[] {
+export function parseCAMT052(input: string, filename: string): ParsedTransaction[] {
   const transactions: ParsedTransaction[] = [];
+  const problems: string[] = [];
+  // Namespace-Präfixe (<camt:Rpt>) entfernen und CDATA in normalen Text wandeln, damit die Suche nach
+  // Elementnamen beides versteht
+  const text = input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_m, c: string) => c.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+    .replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, '<$1');
 
   // Find all Report blocks
   const rptBlocks = getAllBlocks(text, 'Rpt');
@@ -275,10 +290,12 @@ export function parseCAMT052(text: string, filename: string): ParsedTransaction[
         reportTxs.push(tx);
       }
     }
-    applyRunningBalance(rptXml, reportTxs);
+    const problem = applyRunningBalance(rptXml, reportTxs);
+    if (problem) problems.push(problem);
     transactions.push(...reportTxs);
   }
 
+  if (problems.length) parseWarnings.set(transactions, `${[...new Set(problems)].join('; ')}. Bitte prüfen, ob Buchungen fehlen.`);
   return transactions;
 }
 

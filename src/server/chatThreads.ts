@@ -24,7 +24,9 @@ chatRouter.get('/chat/threads/:id', async (req: Request, res: Response) => {
   });
   // Unbekannte ID = neue, noch nicht gespeicherte Unterhaltung
   if (!thread) { res.json({ id: req.params.id, title: 'Neue Unterhaltung', messages: [] }); return; }
-  res.json({ id: thread.id, title: thread.title, updated_at: thread.updated_at, messages: thread.messages.map(m => JSON.parse(m.data)) });
+  // Eine unlesbare Nachricht darf nicht den ganzen Verlauf unladbar machen
+  const messages = thread.messages.flatMap(m => { try { return [JSON.parse(m.data)]; } catch { return []; } });
+  res.json({ id: thread.id, title: thread.title, updated_at: thread.updated_at, messages });
 });
 
 const SaveThread = z.object({

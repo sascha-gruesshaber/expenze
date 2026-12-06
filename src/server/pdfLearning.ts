@@ -37,10 +37,26 @@ const MAX_TEXT_ROUNDS = 2;
 let chain: Promise<void> = Promise.resolve();
 const pending = new Set<string>();
 
+let runningKey: string | null = null;
+const rerun = new Map<string, () => Promise<void>>();
+
 function background(key: string, fn: () => Promise<void>) {
-  if (pending.has(key)) return;
+  if (pending.has(key)) {
+    // Eine Prüfung, die gerade läuft, hat den Stand vor dieser Anforderung gelesen: danach noch einmal.
+    // Nur für die Prüfung ohne KI, sonst kostete ein Doppelklick zwei KI-Läufe.
+    if (key.startsWith('pruefen-') && runningKey === key) rerun.set(key, fn);
+    return;
+  }
   pending.add(key);
-  chain = chain.then(fn).catch(err => console.error(`[PDF-Lernen] ${key}:`, err?.message || err)).finally(() => { pending.delete(key); });
+  chain = chain
+    .then(() => { runningKey = key; return fn(); })
+    .catch(err => console.error(`[PDF-Lernen] ${key}:`, err?.message || err))
+    .finally(() => {
+      runningKey = null;
+      pending.delete(key);
+      const again = rerun.get(key);
+      if (again) { rerun.delete(key); background(key, again); }
+    });
 }
 
 /** Für Tests: auf alle Hintergrundarbeiten warten. */
@@ -237,8 +253,20 @@ async function tryParser(p: { script: string; anchors: string | null }, layout: 
   }
   const s = saldoCheck(result);
   if (result.transactions.length === 0) return { ok: false, message: 'keine Buchungen erkannt' };
+  // Ein Skript, das Werte fest eingebaut hat, bestünde die Saldo-Probe mit seinen eigenen Salden
+  if (!amountsFromLayout(result, layout)) return { ok: false, message: 'Die Beträge des Skripts stehen nicht in diesem Auszug – Layout geändert?' };
   if (!s.ok) return { ok: false, message: (!s.checked ? 'Anfangs- oder Endsaldo nicht erkannt (bei den bestätigten Auszügen vorhanden) – Layout geändert?' : s.message) || 'Saldo-Probe fehlgeschlagen' };
   return { ok: true, result, saldo: s };
+}
+
+/** Stehen (fast) alle gelesenen Beträge so im Auszug? Schutz vor fest eingebauten Werten. */
+export function amountsFromLayout(result: ScriptResult, layout: PdfLayout): boolean {
+  const text = layout.lines.map(l => l.text).join('\n').replace(/[\s\u00a0]/g, '');
+  const found = result.transactions.filter(t => {
+    const de = Math.abs(t.amount).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return text.includes(de) || text.includes(de.replace(/\./g, '')) || text.includes(Math.abs(t.amount).toFixed(2));
+  }).length;
+  return found >= Math.ceil(result.transactions.length * 0.9);
 }
 
 /**
@@ -302,7 +330,8 @@ export async function readPdfForImport(userId: string, buffer: Buffer, filename:
       if (!(await tryParser(p, layout)).ok) continue;
       if (p.ai_until_day && p.ai_until_day >= todayLocal()) break;
       if (p.ai_runs_left > 0) {
-        await prisma.pdfParser.update({ where: { id: p.id }, data: { ai_runs_left: { decrement: 1 } } });
+        // Erst zählen, wenn die KI wirklich liest: Ohne Zustimmung kommt der Job nach der Rückfrage noch einmal hier vorbei
+        if (opts.aiAllowed) await prisma.pdfParser.update({ where: { id: p.id }, data: { ai_runs_left: { decrement: 1 } } });
         break;
       }
       return { templateChoice: { parser_id: p.id, name: p.name } };
@@ -419,6 +448,12 @@ async function createParser(userId: string, sampleId: number) {
   try {
     const samples: CoderSample[] = [{ label: sample.filename, layout: parseJson(sample.layout_json, {} as PdfLayout), reference: parseJson(sample.reference_json, {} as ScriptResult) }];
     const draft = await writeScript(userId, settings.scriptModel, samples);
+    // Auch die erste Version darf die Referenz nicht auswendig gelernt haben
+    const hard = hardcodingProblem(draft.script, samples.map(s => s.reference!).filter(Boolean));
+    if (hard) {
+      await prisma.pdfParser.update({ where: { id: parser.id }, data: { cost_usd: { increment: draft.cost_usd } } });
+      throw new Error(hard);
+    }
     await prisma.pdfParser.update({
       where: { id: parser.id },
       data: {
@@ -478,7 +513,7 @@ async function evaluate(script: string, version: number, samples: { id: number; 
 }
 
 /** Prüfen, ggf. reparieren (mehrere Runden), Status neu berechnen. */
-export async function improveParser(parserId: number, reason: string) {
+export async function improveParser(parserId: number, reason: string, opts: { repair?: boolean } = {}) {
   let parser = await prisma.pdfParser.findUnique({ where: { id: parserId } });
   if (!parser) return;
   const settings = await getPdfAiSettings(parser.userId);
@@ -499,7 +534,10 @@ export async function improveParser(parserId: number, reason: string) {
     let textTried = textRounds > 0;
     const needsWork = (o: CheckOutcome) => !o.ok || (!!o.textProblem && textRounds < MAX_TEXT_ROUNDS);
 
-    for (let round = 1; round <= MAX_REPAIR_ROUNDS && outcomes.some(needsWork) && refs.length > 0; round++) {
+    // Reparieren schickt das Layout an das Coder-Modell: nicht mehr, wenn die KI-Zustimmung widerrufen wurde
+    const consent = (await prisma.setting.findFirst({ where: { userId: parser.userId, key: 'ai_import_allowed' } }))?.value !== 'false';
+    const repair = opts.repair !== false && consent;
+    for (let round = 1; repair && round <= MAX_REPAIR_ROUNDS && outcomes.some(needsWork) && refs.length > 0; round++) {
       const work = outcomes.filter(needsWork);
       const textOnly = work.every(o => o.ok);
       await prisma.pdfParser.update({ where: { id: parserId }, data: { progress: textOnly
@@ -544,7 +582,8 @@ export async function improveParser(parserId: number, reason: string) {
 
     for (const o of outcomes) {
       const check: SampleCheck = o.textProblem && textTried ? { ...o.check, text_tried: true } : o.check;
-      await prisma.pdfSample.update({ where: { id: o.sampleId }, data: { check_json: JSON.stringify(check) } });
+      // updateMany: Ein inzwischen gelöschter Auszug darf den Lauf (und das reparierte Skript) nicht verwerfen
+      await prisma.pdfSample.updateMany({ where: { id: o.sampleId }, data: { check_json: JSON.stringify(check) } });
     }
     await saveKnownFurniture(parser.userId, parserId, knownFurnitureLines(outcomes.map(o => o.layout)));
     // Layout-Merkmale nur behalten, wenn sie auf allen korrekt gelesenen Auszügen zutreffen
@@ -555,8 +594,9 @@ export async function improveParser(parserId: number, reason: string) {
     parser = await prisma.pdfParser.findUniqueOrThrow({ where: { id: parserId } });
     let status = parser.status;
     if (status === 'learning' || status === 'ready') status = proofs >= settings.proofsRequired && failing.length === 0 ? 'ready' : 'learning';
-    else if (status === 'active' && failing.some(f => f.reference)) status = 'attention';
-    else if (status === 'attention' && failing.length === 0) status = 'active';
+    // Freigeschaltet bleibt nur, was mindestens einen gültigen Beweis hat
+    else if (status === 'active' && (failing.some(f => f.reference) || proofs === 0)) status = 'attention';
+    else if (status === 'attention' && failing.length === 0 && proofs >= 1) status = 'active';
 
     await prisma.pdfParser.update({
       where: { id: parserId },
@@ -654,7 +694,10 @@ export function startRewrite(parserId: number) {
       const all = await prisma.pdfSample.findMany({ where: { parser_id: parserId } });
       const before = (await evaluate(parser.script, parser.version, all)).filter(o => o.ok).length;
       const after = (await evaluate(draft.script, parser.version + 1, all)).filter(o => o.ok).length;
-      if (after >= before) {
+      const hard = hardcodingProblem(draft.script, samples.map(s => parseJson(s.reference_json, {} as ScriptResult)).filter(r => Array.isArray(r.transactions)));
+      if (hard) {
+        await prisma.pdfParser.update({ where: { id: parserId }, data: { cost_usd: { increment: draft.cost_usd }, last_error: `Neue Version verworfen: ${hard}` } });
+      } else if (after >= before) {
         const history = parseJson<any[]>(parser.history, []);
         history.push({ version: parser.version, script: parser.script, model: parser.model, created_at: now(), reason: 'neu geschrieben' });
         await prisma.pdfParser.update({
@@ -685,7 +728,7 @@ export async function activateParser(parserId: number) {
   });
 }
 
-/** Nur deterministisch neu prüfen (z. B. nach Änderung der Beweis-Schwelle). */
+/** Nur deterministisch neu prüfen (z. B. nach Änderung der Beweis-Schwelle): kein KI-Aufruf, keine Reparatur. */
 export function startRecheck(parserId: number) {
-  background(`pruefen-${parserId}`, () => improveParser(parserId, 'Prüfung'));
+  background(`pruefen-${parserId}`, () => improveParser(parserId, 'Prüfung', { repair: false }));
 }

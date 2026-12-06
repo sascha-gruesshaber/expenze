@@ -434,7 +434,7 @@ export function useImportJob(id: number | null) {
 }
 
 export function invalidateTransactionData(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'accountGroups', 'categoryOverview', 'insights', 'suggestions', 'flows', 'flowAnalysis', 'dailySpending', 'categoryMonthly', 'budgets']) {
+  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'accountGroups', 'categoryOverview', 'insights', 'suggestions', 'suggestionTx', 'rulePreview', 'flows', 'flowAnalysis', 'dailySpending', 'categoryMonthly', 'budgets']) {
     qc.invalidateQueries({ queryKey: [key] });
   }
 }
@@ -653,13 +653,14 @@ export function useSummary(account?: string) {
   });
 }
 
-export function useMonthlyAnalysis(account?: string) {
+export function useMonthlyAnalysis(account?: string, range?: { dateFrom?: string; dateTo?: string }) {
   const params = new URLSearchParams();
   if (account) accountParams(params, account);
+  if (range?.dateFrom && range?.dateTo) { params.set('dateFrom', range.dateFrom); params.set('dateTo', range.dateTo); }
   const qs = params.toString();
 
   return useQuery<MonthlyData[]>({
-    queryKey: ['monthly', account || ''],
+    queryKey: ['monthly', account || '', range?.dateFrom && range?.dateTo ? `${range.dateFrom}|${range.dateTo}` : ''],
     queryFn: () => apiFetch(`/analysis/monthly${qs ? `?${qs}` : ''}`),
   });
 }
@@ -714,11 +715,7 @@ export function useUpdateCategory() {
   return useMutation({
     mutationFn: ({ id, category }: { id: number; category: string }) =>
       apiPatch<{ success: boolean }>(`/transactions/${id}/category`, { category }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      qc.invalidateQueries({ queryKey: ['categoryList'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -904,10 +901,7 @@ export function useRecategorize() {
     mutationFn: (data: RecategorizeRequest) =>
       apiPost<{ success: boolean; updated: number }>('/transactions/recategorize', data),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      qc.invalidateQueries({ queryKey: ['categoryList'] });
-      qc.invalidateQueries({ queryKey: ['categoryOverview'] });
+      invalidateTransactionData(qc);
       qc.invalidateQueries({ queryKey: ['categoryRules'] });
     },
   });

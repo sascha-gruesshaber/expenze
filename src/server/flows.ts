@@ -298,6 +298,8 @@ const TWIN_WINDOW = 5 * DAY;
 export async function releaseTwins(
   rows: { id: number; account_id: number | null; transfer_account_id: number | null; amount: number | null; direction: string | null; bu_date: string | null }[],
   lock: boolean,
+  /** Nur automatisch verknüpfte Gegenbuchungen freigeben (von Hand gesetzte Gegenkonten bleiben) */
+  autoOnly = false,
 ) {
   const previous: { id: number; category: string | null; category_source: string | null; category_locked: boolean; is_transfer: boolean; transfer_account_id: number | null; transfer_locked: boolean }[] = [];
   const taken = new Set(rows.map(r => r.id));
@@ -307,6 +309,7 @@ export async function releaseTwins(
     const twins = await prisma.transaction.findMany({
       where: {
         account_id: r.transfer_account_id, transfer_account_id: r.account_id, is_transfer: true,
+        ...(autoOnly ? { transfer_locked: false } : {}),
         direction: r.direction === 'debit' ? 'credit' : 'debit', bu_date: { not: null }, id: { notIn: [...taken] },
       },
       select: { id: true, amount: true, bu_date: true, category: true, category_source: true, category_locked: true, is_transfer: true, transfer_account_id: true, transfer_locked: true },
@@ -367,6 +370,18 @@ export async function linkMarked(userId: string, ids: number[]) {
     select: { id: true, account_id: true, transfer_account_id: true, amount: true, direction: true, bu_date: true },
   });
   return relinkTwins(linked);
+}
+
+/**
+ * Ein Import wurde rückgängig gemacht: Ein Konto, das dadurch keine Buchungen mehr hat, aber einen Stand
+ * zum Stichtag, ist wieder ein Konto ohne Auszüge. Sonst hätte es keinen Kontostand mehr.
+ */
+export async function demoteEmptiedAccounts(userId: string, accountIds: number[]) {
+  if (!accountIds.length) return;
+  await prisma.bankAccount.updateMany({
+    where: { userId, id: { in: accountIds }, is_virtual: false, anchor_balance: { not: null }, transactions: { none: {} } },
+    data: { is_virtual: true },
+  });
 }
 
 /** Ein Konto ohne Auszüge, in das importiert wurde, ist ab dann ein normales Konto. */

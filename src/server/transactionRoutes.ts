@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from './prisma.js';
-import { serialize, ensureCategoryExists, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
+import { serialize, ensureCategoryExists, resolveAccountIds, accountFilterSql, likePattern } from './sqlHelpers.js';
 import { detectTransfers, releaseRecategorizedTransfers, releaseTwins, relinkTwins, linkMarked } from './flows.js';
 
 const router = Router();
@@ -33,14 +33,15 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
   if (q.category) { where += ' AND t.category = ? AND t.is_transfer = 0'; params.push(q.category); }
   if (q.counterparty) { where += ' AND t.counterparty = ?'; params.push(q.counterparty); }
   if (q.search) {
-    const like = `%${q.search}%`;
+    const like = likePattern(q.search);
     // Betrag als Suchbegriff („63,27“, „-63.27“, „63,27 €“) findet auch die Buchung mit diesem Betrag
     const amountMatch = q.search.trim().match(/^[-−+]?\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*€?$/);
     // „1.200“ ist ein Tausenderpunkt, „12.50“ ein Dezimalpunkt
     const german = amountMatch && (amountMatch[1].includes(',') || /^\d{1,3}(\.\d{3})+$/.test(amountMatch[1]));
     const amount = amountMatch ? parseFloat(german ? amountMatch[1].replace(/\./g, '').replace(',', '.') : amountMatch[1]) : NaN;
-    where += ` AND (t.description LIKE ? OR t.counterparty LIKE ? OR t.purpose LIKE ? OR REPLACE(COALESCE(t.counterparty_iban, ''), ' ', '') LIKE ? OR t.note LIKE ?${isNaN(amount) ? '' : ' OR ABS(t.amount - ?) < 0.005'})`;
-    params.push(like, like, like, `%${q.search.replace(/\s/g, '')}%`, like);
+    const E = ` ESCAPE '\\'`;
+    where += ` AND (t.description LIKE ?${E} OR t.counterparty LIKE ?${E} OR t.purpose LIKE ?${E} OR REPLACE(COALESCE(t.counterparty_iban, ''), ' ', '') LIKE ?${E} OR t.note LIKE ?${E}${isNaN(amount) ? '' : ' OR ABS(t.amount - ?) < 0.005'})`;
+    params.push(like, like, like, likePattern(q.search.replace(/\s/g, '')), like);
     if (!isNaN(amount)) params.push(amount);
   }
   const min = parseFloat(String(q.min ?? '').replace(',', '.'));
@@ -52,7 +53,7 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
   if (q.transfer === 'only') where += ' AND t.is_transfer = 1';
   if (q.transfer === 'exclude') where += ' AND t.is_transfer = 0';
   if (q.transfer === 'open') where += ' AND t.is_transfer = 1 AND t.transfer_account_id IS NULL';
-  if (q.import_id) { where += ' AND t.import_id = ?'; params.push(parseInt(q.import_id)); }
+  if (q.import_id) { const id = parseInt(q.import_id); where += ' AND t.import_id = ?'; params.push(Number.isInteger(id) ? id : -1); }
   if (q.locked === '0' || q.locked === '1') { where += ' AND t.category_locked = ?'; params.push(parseInt(q.locked)); }
   if (q.not_category) { where += " AND COALESCE(t.category, '') != ?"; params.push(q.not_category); }
   return { where, params };
@@ -115,13 +116,13 @@ router.get('/transactions/export.csv', async (req: Request, res: Response) => {
     // Texte aus Auszügen, die mit = + - @ beginnen, würde Excel als Formel auswerten: Apostroph davor
     const text = (v: unknown) => {
       const s = v === null || v === undefined ? '' : String(v);
-      return quote(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s);
+      return quote(/^\s*[=+\-@]|^[\t\r]/.test(s) ? `'${s}` : s);
     };
     const header = ['Buchungstag', 'Valuta', 'Konto', 'Empfänger', 'IBAN', 'Typ', 'Beschreibung', 'Verwendungszweck', 'Betrag', 'Währung', 'Kategorie', 'Umbuchung', 'Notiz'];
     const lines = rows.map(r => [
       esc(r.bu_date), esc(r.value_date), text(r.account_name), text(r.counterparty), text(r.counterparty_iban), text(r.type), text(r.description), text(r.purpose),
       esc(((r.direction === 'debit' ? -1 : 1) * Number(r.amount || 0)).toFixed(2).replace('.', ',')),
-      esc(r.currency || 'EUR'), text(r.category), Number(r.is_transfer) ? 'ja' : '', text(r.note),
+      text(r.currency || 'EUR'), text(r.category), Number(r.is_transfer) ? 'ja' : '', text(r.note),
     ].join(';'));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="expenze-export-${new Date().toISOString().slice(0, 10)}.csv"`);
@@ -138,7 +139,8 @@ router.patch('/transactions/:id', async (req: Request, res: Response) => {
     const id = parseInt(req.params.id as string);
     const tx = await prisma.transaction.findFirst({ where: { id, account: { userId } } });
     if (!tx) { res.status(404).json({ error: 'Transaktion nicht gefunden' }); return; }
-    const { category, note, is_transfer, category_locked, transfer_account_id } = req.body || {};
+    const { note, is_transfer, category_locked, transfer_account_id } = req.body || {};
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 100) : undefined;
     const data: any = {};
     // Gegenkonto von Hand: die automatische Erkennung lässt die Buchung danach in Ruhe
     if (typeof transfer_account_id === 'number') {
@@ -190,7 +192,8 @@ const SNAPSHOT = { id: true, category: true, category_source: true, category_loc
 router.post('/transactions/bulk', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { ids, filter, category, is_transfer } = req.body as { ids?: number[]; filter?: Record<string, string>; category?: string; is_transfer?: boolean };
+    const { ids, filter, is_transfer } = req.body as { ids?: number[]; filter?: Record<string, string>; category?: string; is_transfer?: boolean };
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 100) : '';
     let candidateIds: number[];
     if (filter && typeof filter === 'object') {
       const { where, params } = await buildTransactionFilter(filter, userId);
@@ -243,6 +246,10 @@ router.post('/transactions/restore', async (req: Request, res: Response) => {
     const own = new Map((await prisma.transaction.findMany({ where: { id: { in: items.map(i => Number(i.id)).filter(Number.isInteger) }, account: { userId } }, select: { id: true, account_id: true } })).map(t => [t.id, t.account_id]));
     const valid = items.filter(i => own.has(Number(i.id)));
     const SOURCES = new Set(['rule', 'ai', 'user', 'import']);
+    // Wurde die Kategorie inzwischen gelöscht oder umbenannt, gibt es sie nach „Rückgängig“ wieder
+    for (const name of new Set(valid.map(i => (typeof i.category === 'string' ? i.category.trim().slice(0, 100) : '')).filter(Boolean))) {
+      await ensureCategoryExists(name, userId);
+    }
     // Gegenkonto nur übernehmen, wenn es (noch) ein eigenes Konto ist; sonst bleibt die Umbuchung offen
     const accounts = new Set((await prisma.bankAccount.findMany({ where: { userId }, select: { id: true } })).map(a => a.id));
     const counter = (i: { id: number; is_transfer: boolean; transfer_account_id?: number | null }) =>
@@ -251,7 +258,7 @@ router.post('/transactions/restore', async (req: Request, res: Response) => {
     await prisma.$transaction(valid.map(i => prisma.transaction.update({
       where: { id: Number(i.id) },
       data: {
-        category: typeof i.category === 'string' ? i.category.slice(0, 200) : null,
+        category: typeof i.category === 'string' && i.category.trim() ? i.category.trim().slice(0, 100) : null,
         category_source: i.category_source && SOURCES.has(i.category_source) ? i.category_source : null,
         category_locked: !!i.category_locked, is_transfer: !!i.is_transfer,
         // ältere Snapshots kennen Gegenkonto und Festlegung noch nicht: dann unverändert lassen

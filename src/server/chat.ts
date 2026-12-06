@@ -96,9 +96,12 @@ function transactionsLink(q: Record<string, string | undefined>): string {
   return `/transactions${s ? '?' + s : ''}`;
 }
 
-async function filteredIds(q: Record<string, string | undefined>, userId: string, limit = 1000): Promise<number[]> {
+const MAX_PROPOSAL_IDS = 5000;
+
+async function filteredIds(q: Record<string, string | undefined>, userId: string, limit = MAX_PROPOSAL_IDS + 1): Promise<number[]> {
   const { where, params } = await buildTransactionFilter(q, userId);
-  const rows: any[] = await prisma.$queryRawUnsafe(`SELECT t.id${FROM}${where} ORDER BY t.bu_date DESC LIMIT ?`, ...params, limit);
+  // Umbuchungen bekommen keine Kategorie: vor der Obergrenze ausschließen, sonst fehlen echte Treffer
+  const rows: any[] = await prisma.$queryRawUnsafe(`SELECT t.id${FROM}${where}${excludeTransfersSql()} ORDER BY t.bu_date DESC LIMIT ?`, ...params, limit);
   return rows.map(r => Number(r.id));
 }
 
@@ -140,14 +143,14 @@ async function aggregateRows(userId: string, q: Record<string, string | undefine
   return {
     metric,
     total: r2(total),
-    rows: rows.slice(0, chronological ? 60 : limit).map(r => ({
+    rows: (chronological ? rows.slice(-60) : rows.slice(0, limit)).map(r => ({
       key: groupBy === 'weekday' ? WEEKDAYS[Number(r.key)] : r.key,
       expenses: r2(r.expenses),
       income: r2(r.income),
       count: Number(r.count),
       share_pct: total ? Math.round((Number(r[metric]) / total) * 1000) / 10 : 0,
     })),
-    more: rows.length > limit && !chronological ? rows.length - limit : 0,
+    more: chronological ? Math.max(0, rows.length - 60) : Math.max(0, rows.length - limit),
   };
 }
 
@@ -290,7 +293,7 @@ export function buildTools(userId: string) {
 
   const getAnomalies = toolDefinition({
     name: 'findAnomalies',
-    description: 'Findet Auffälligkeiten der letzten Wochen (bezogen auf die neueste Buchung): ungewöhnlich hohe Beträge, Kategorien deutlich über dem Schnitt, neue Abos, Preiserhöhungen. amount = Auswirkung aufs Jahr in EUR.',
+    description: 'Findet Auffälligkeiten der letzten Wochen (bezogen auf die neueste Buchung): ungewöhnlich hohe Beträge, Kategorien deutlich über dem Schnitt, neue Abos, Preiserhöhungen. amount je nach Art: bei Einzelbuchung und Kategorie der Betrag über dem Üblichen, bei neuem Abo und Preiserhöhung die Mehrkosten pro Jahr (EUR).',
     inputSchema: z.object({ ...scopeFields }),
   }).server(safeU('findAnomalies', async (raw) => ({ items: await findAnomalies(userId, await scopeFrom(raw, userId)) })));
 
@@ -311,7 +314,8 @@ export function buildTools(userId: string) {
     inputSchema: z.object({ ...scopeFields }),
   }).server(safeU('getBalanceHistory', async (raw) => {
     const h = await balanceHistory(userId, await scopeFrom(raw, userId));
-    return h.series.length ? { ...h, series: h.series.slice(-24) } : { series: [], note: 'Keine Salden in den importierten Daten' };
+    if (!h.series.length) return { series: [], note: 'Keine Salden in den importierten Daten' };
+    return { ...h, series: h.series.slice(-24), ...(h.series.length > 24 ? { note: `Nur die letzten 24 von ${h.series.length} Monaten` } : {}) };
   }));
 
   const getSavingsFlows = toolDefinition({
@@ -329,6 +333,7 @@ export function buildTools(userId: string) {
     return {
       ...f,
       months: f.months.slice(-36),
+      ...(f.months.length > 36 ? { months_note: `Verlauf: nur die letzten 36 von ${f.months.length} Monaten; die Summen gelten für den ganzen Zeitraum` } : {}),
       note: 'saved.total = income − expenses − rental.net = saved.accounts (Spar-/Anlagekonten netto) + saved.rest (rechnerisch auf dem Girokonto geblieben, einschließlich Umbuchungen ohne zugeordnetes Gegenkonto). Kursgewinne sind nicht enthalten.',
     };
   }));
@@ -372,8 +377,9 @@ export function buildTools(userId: string) {
       reason: z.string().optional().describe('Kurze Begründung für den Nutzer'),
     }),
   }).server(safeU('proposeCategoryChange', async (raw) => {
-    const category = str(raw.new_category);
+    const category = str(raw.new_category)?.trim();
     if (!category) return { error: 'new_category fehlt' };
+    if (category.length > 100) return { error: 'new_category ist zu lang' };
     let ids: number[];
     if (Array.isArray(raw.transaction_ids) && raw.transaction_ids.length) {
       ids = raw.transaction_ids.map((x: any) => parseInt(String(x))).filter((x: number) => !isNaN(x));
@@ -381,6 +387,7 @@ export function buildTools(userId: string) {
       const q = pickFilter(raw);
       if (!Object.values(q).some(Boolean)) return { error: 'Bitte Filter oder transaction_ids angeben' };
       ids = await filteredIds(q, userId);
+      if (ids.length > MAX_PROPOSAL_IDS) return { error: `Mehr als ${MAX_PROPOSAL_IDS} Buchungen: bitte Filter eingrenzen` };
     }
     const txs = await prisma.transaction.findMany({
       // Umbuchungen zählen in keiner Kategorie; eine Kategorie würde eine offene Umbuchung zur Ausgabe machen
@@ -416,28 +423,34 @@ export function buildTools(userId: string) {
     }),
   }).server(safeU('proposeRule', async (raw) => {
     const rule = {
-      pattern: String(raw.pattern || ''),
+      pattern: String(raw.pattern || '').trim(),
       match_field: ['counterparty', 'description', 'counterparty_iban', 'creditor_id'].includes(raw.match_field) ? raw.match_field : 'counterparty',
       match_type: ['keyword', 'exact', 'regex'].includes(raw.match_type) ? raw.match_type : 'keyword',
-      category: String(raw.category || ''),
+      category: String(raw.category || '').trim(),
     };
     if (!rule.pattern || !rule.category) return { error: 'pattern und category sind nötig' };
+    if (rule.pattern.length > 200 || rule.category.length > 100) return { error: 'pattern oder category ist zu lang' };
     if (rule.match_type === 'regex') { try { new RegExp(rule.pattern); } catch { return { error: 'Ungültiger regulärer Ausdruck' }; } }
+    // Wie beim Anwenden der Regeln: Umbuchungen bekommen keine Kategorie
     const txs = await prisma.transaction.findMany({
-      where: { account: { userId } },
-      select: { id: true, bu_date: true, counterparty: true, description: true, amount: true, direction: true, category: true, counterparty_iban: true, creditor_id: true },
+      where: { account: { userId }, is_transfer: false },
+      select: { id: true, bu_date: true, counterparty: true, description: true, amount: true, direction: true, category: true, category_locked: true, counterparty_iban: true, creditor_id: true },
       orderBy: { bu_date: 'desc' },
     });
     const hits = txs.filter(t => ruleMatches(rule as any, { description: t.description || '', counterparty: t.counterparty || '', counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id }));
-    const duplicate = await prisma.categoryRule.findFirst({ where: { userId, pattern: rule.pattern, match_field: rule.match_field, category: rule.category } });
+    const duplicate = await prisma.categoryRule.findFirst({ where: { userId, pattern: rule.pattern, match_field: rule.match_field, match_type: rule.match_type, category: rule.category } });
+    const differing = hits.filter(t => t.category !== rule.category);
     return {
       proposal: 'rule',
       rule,
       reason: str(raw.reason) || null,
       matches: hits.length,
-      differing: hits.filter(t => t.category !== rule.category).length,
-      samples: hits.slice(0, 6).map(({ description, counterparty_iban, creditor_id, ...t }) => t),
+      // Von Hand festgelegte Kategorien ändert eine Regel nicht
+      differing: differing.filter(t => !t.category_locked).length,
+      locked: differing.filter(t => t.category_locked).length,
+      samples: hits.slice(0, 6).map(({ description, counterparty_iban, creditor_id, category_locked, ...t }) => t),
       already_exists: !!duplicate,
+      category_exists: !!(await prisma.category.findFirst({ where: { userId, name: rule.category } })),
       note_for_assistant: 'Vorschlag wird als Karte angezeigt. Der Nutzer legt die Regel selbst an.',
     };
   }));
@@ -501,7 +514,7 @@ export function buildTools(userId: string) {
     description: `Führt ein kurzes JavaScript aus, das Daten abfragt und selbst rechnet. Für Fragen, die mehrere Abfragen kombinieren oder abgeleitete Werte brauchen (Differenzen zwischen Zeiträumen, Durchschnitte ohne Ausreißer, Anteile, Rankings nach berechneten Werten, Filter auf Einzelbuchungen).
 Das Skript ist der Rumpf einer Funktion: Funktionen synchron aufrufen (kein await) und das fertige, kleine Ergebnis mit return zurückgeben.
 Verfügbare Funktionen (Argumente wie bei den gleichnamigen Tools, alle Filterfelder optional):
-- transactions({dateFrom, dateTo, year, month, category, counterparty, search, direction, min, max, account_id, include_transfers}) → [{date, amount (immer positiv), direction ('debit' = Ausgabe, 'credit' = Einnahme), counterparty, category, account_id, account, purpose}], Umbuchungen standardmäßig ausgeschlossen, max. 3000
+- transactions({dateFrom, dateTo, year, month, category, counterparty, search, direction, min, max, account_id, group_id, include_transfers}) → [{date, amount (immer positiv), direction ('debit' = Ausgabe, 'credit' = Einnahme), counterparty, category, account_id, account, purpose, is_transfer}], Umbuchungen standardmäßig ausgeschlossen. Bei mehr als ${MAX_SCRIPT_ROWS} Treffern Fehler: dann je Jahr abfragen
 - aggregate({...filter, groupBy: 'category'|'counterparty'|'month'|'year'|'weekday'|'account', limit}) → {total, metric, rows: [{key, expenses, income, count, share_pct}]}
 - comparePeriods({fromA, toA, fromB, toB, groupBy}), findRecurring({}), findAnomalies({}), getMonthOverview({month: 'YYYY-MM'}), getBalanceHistory({}), getAccounts({}), getSavingsFlows({dateFrom, dateTo, year, month}), getBudgets({}), queryTransactions({...})
 Hilfsfunktionen: sum(arr, x => x.amount), avg(arr, f), round(n, 2), groupBy(arr, f) → {key: [...]}, console.log(...).
@@ -552,7 +565,7 @@ Kategorien: ${categories.map(c => c.name + (TYPE_LABEL[c.category_type] ? ` (${T
 
 Arbeitsweise:
 - Nutze IMMER Tools, bevor du Zahlen nennst. Rate nie.
-- Filterfelder, die du nicht brauchst, setzt du auf null – keine Platzhalter wie 0, 1 oder 10000. Ohne account_id/group_id wird über alle Konten ausgewertet.
+- Filterfelder, die du nicht brauchst, setzt du auf null – keine Platzhalter wie 0, 1 oder 10000. Ohne account_id/group_id zählen nur die Alltagskonten (siehe unten).
 - Für Fragen mit mehreren Schritten oder eigener Rechnung (Vergleich zweier Zeiträume, Durchschnitt ohne einen Monat, Prozente, Anteile, Einzelbuchungen filtern und zählen) schreibe ein Skript mit „runAnalysis“ und übernimm dessen Ergebnis. Rechne nie selbst im Text.
 - Für Summen und Rankings „aggregate“, für einzelne Buchungen „queryTransactions“, für Vergleiche „comparePeriods“, für Abos/Fixkosten „findRecurring“, für „Was ist auffällig?“ „findAnomalies“, für Monatsbilanz und Budgets „getMonthOverview“, für Kontostände „getBalanceHistory“, für Sparen, Sparquote und Flüsse auf Spar-, Anlage- und Mietkonten „getSavingsFlows“.
 - Rechne nicht selbst nach, wenn ein Tool die Zahl liefert; übernimm Summen und Differenzen aus den Ergebnissen.
@@ -570,7 +583,8 @@ Antwortstil:
 }
 
 /** Obergrenze für `transactions()` im Analyse-Skript (Sandbox hat 64 MB). */
-const MAX_SCRIPT_ROWS = 20000;
+// Passt mit Abstand in die 64 MB der Sandbox (Zeile ≈ 250 Byte als JSON, ein Mehrfaches als Objekt)
+const MAX_SCRIPT_ROWS = 10000;
 
 /** Chat-Adapter für den KI-Anbieter des Nutzers. */
 function chatAdapter(cfg: AiConfig & { model: string }): { adapter: any; modelOptions?: Record<string, unknown>; reasoning?: 'low' } {
@@ -620,7 +634,7 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
     const lastUser = params.messages.map(m => m.role).lastIndexOf('user');
     const messages = params.messages.map((m, i) =>
       i < lastUser && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600
-        ? { ...m, content: m.content.slice(0, 600) + ' … (gekürzt)' }
+        ? { ...m, content: JSON.stringify({ truncated: true, note: 'Älteres Tool-Ergebnis gekürzt; bei Bedarf Tool erneut aufrufen', preview: m.content.slice(0, 600) }) }
         : m);
     const model = cfg.model;
     // Wie bei den übrigen KI-Aufrufen: Bankdaten gehen bei OpenRouter nur an Anbieter ohne Datenspeicherung. Die Vorgabe geht
@@ -632,7 +646,14 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
 
     const { adapter, modelOptions, reasoning } = chatAdapter(cfg);
     const abortController = new AbortController();
-    req.on('close', () => abortController.abort());
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    // Verbindung weg, bevor die Antwort fertig ist (Stopp, Tab zu): Modell-Aufruf und Tools abbrechen.
+    // „close“ der Anfrage käme dafür zu früh bzw. gar nicht, der Body ist längst gelesen.
+    res.on('close', () => {
+      if (res.writableEnded) return;
+      abortController.abort();
+      reader?.cancel().catch(() => undefined);
+    });
 
     const stream = chat({
       adapter,
@@ -651,13 +672,14 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
 
-    const reader = sseResponse.body?.getReader();
+    reader = sseResponse.body?.getReader();
     if (!reader) { res.end(); return; }
+    const pump = reader;
     const decoder = new TextDecoder();
     (async () => {
       try {
         while (true) {
-          const { done, value } = await reader.read();
+          const { done, value } = await pump.read();
           if (done || abortController.signal.aborted) break;
           res.write(decoder.decode(value, { stream: true }));
         }

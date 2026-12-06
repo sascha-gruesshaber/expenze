@@ -100,7 +100,8 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
       const res = await bulk.mutateAsync({ ids: [transaction.id], category });
       const cp = transaction.counterparty?.trim();
       let others = 0;
-      const otherFilter = cp ? { counterparty: cp, locked: '0', not_category: category } : null;
+      // Umbuchungen gehören zu keiner Kategorie: nicht mitzählen und nicht mitändern
+      const otherFilter = cp ? { counterparty: cp, locked: '0', not_category: category, transfer: 'exclude' } : null;
       if (otherFilter) {
         const page = await apiFetch<{ total: number }>(`/transactions/page?${new URLSearchParams({ ...otherFilter, limit: '1' })}`);
         others = page.total;

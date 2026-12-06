@@ -1,5 +1,5 @@
 import type { ParsedTransaction } from './types.js';
-import { categorize, computeHash } from './types.js';
+import { categorize, computeHash, parseWarnings } from './types.js';
 
 /**
  * MT940 / SWIFT parser — generic for all banks.
@@ -11,6 +11,8 @@ interface MT940Statement {
   entries: MT940Entry[];
   openingBalance: number | null;  // :60F:
   closingBalance: number | null;  // :62F:
+  currency: string | null;
+  unreadable: number;
 }
 
 interface MT940Entry {
@@ -131,6 +133,22 @@ function parseLine61(line: string): {
 
 // ── Main parser ───────────────────────────────────────────────────
 
+/**
+ * :25: nennt das Konto als „BLZ/Kontonummer“, als IBAN oder als „BIC/IBAN“, manchmal mit angehängter
+ * Währung („…EUR“). Ohne diese Zerlegung entstünde ein zweites Konto und nichts gälte als Dublette.
+ */
+export function parseAccountId(raw: string): { accountNumber: string; iban: string | null } {
+  const parts = raw.replace(/\s/g, '').split('/');
+  const last = parts[parts.length - 1].replace(/(?<=\d)[A-Z]{3}$/, '');
+  if (/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(last)) return { accountNumber: last.slice(-10).replace(/^0+/, ''), iban: last };
+  return { accountNumber: parts.length > 1 ? last.replace(/^0+/, '') : last, iban: null };
+}
+
+/** Währung aus :60F:/:62F: („C250101USD100,00“ → USD) */
+function balanceCurrency(content: string): string | null {
+  return content.trim().match(/^[CD]\d{6}([A-Z]{3})/)?.[1] ?? null;
+}
+
 /** :60F:/:62F: „C250101EUR1000,00“ → +1000 (D = negativ) */
 function parseBalance(content: string): number | null {
   const m = content.trim().match(/^([CD])\d{6}[A-Z]{3}([\d,.]+)/);
@@ -154,6 +172,8 @@ function parseStatement(block: string): MT940Statement {
   for (const line of lines) {
     if (/^:\d{2}[A-Z]?:/.test(line)) {
       mergedLines.push(line);
+    } else if (line.trim() === '-') {
+      continue; // Trennzeile am Ende des Auszugs, kein Text
     } else if (mergedLines.length > 0) {
       mergedLines[mergedLines.length - 1] += line;
     }
@@ -163,11 +183,15 @@ function parseStatement(block: string): MT940Statement {
   let closingBalance: number | null = null;
   let current61: ReturnType<typeof parseLine61> = null;
   let current86 = '';
+  let currency: string | null = null;
+  let unreadable = 0;
 
   const flushEntry = () => {
     if (!current61) return;
     const subfields = parseSubfields(current86);
-    const fullPurpose = extractPurpose(subfields);
+    // Freier Text ohne ?-Felder (z. B. Kartenzahlungen mancher Banken) ist der Verwendungszweck
+    const freeText = current86 && !/\?\d{2}/.test(current86);
+    const fullPurpose = freeText ? current86.replace(/\s+/g, ' ').trim() : extractPurpose(subfields);
     const counterpartyName = [
       subfields.get('32') || '',
       subfields.get('33') || '',
@@ -197,11 +221,12 @@ function parseStatement(block: string): MT940Statement {
       typeCode: current61.typeCode,
       reference: current61.reference,
       details: current86,
-      counterparty: counterpartyName || current61.reference,
+      // Ohne Namen bleibt der Empfänger leer: Die Referenz („NONREF“, „KREF+…“) würde fremde Buchungen gruppieren
+      counterparty: counterpartyName,
       counterpartyIban: ibanMatch ? ibanMatch[1].replace(/\s/g, '') : null,
       counterpartyBic: bicMatch ? bicMatch[1] : null,
       purpose: fullPurpose,
-      type: subfields.get('00') || mapTypeCode(current61.typeCode),
+      type: (freeText ? '' : subfields.get('00')) || mapTypeCode(current61.typeCode),
       creditorId: credMatch ? credMatch[1] : null,
       mandateReference: mrefMatch ? mrefMatch[1] : null,
     });
@@ -219,17 +244,21 @@ function parseStatement(block: string): MT940Statement {
     } else if (tag === '61') {
       flushEntry();
       current61 = parseLine61(content.trim());
+      if (!current61) unreadable++;
     } else if (tag === '86') {
-      current86 = content.trim();
+      // Nur der Text direkt nach einer Buchung gehört zu ihr; :86: nach dem Schlusssaldo ist ein Hinweis der Bank
+      if (current61 && !current86) current86 = content.trim();
     } else if (tag === '60F' || tag === '60M') {
       openingBalance = parseBalance(content);
-    } else if (tag === '62F' || tag === '62M') {
-      closingBalance = parseBalance(content);
+      currency = balanceCurrency(content) ?? currency;
+    } else if (tag === '62F' || tag === '62M' || tag === '64' || tag === '65') {
+      flushEntry();
+      if (tag.startsWith('62')) closingBalance = parseBalance(content);
     }
   }
   flushEntry();
 
-  return { accountId, entries, openingBalance, closingBalance };
+  return { accountId, entries, openingBalance, closingBalance, currency, unreadable };
 }
 
 function mapTypeCode(code: string): string {
@@ -247,13 +276,12 @@ function mapTypeCode(code: string): string {
 export function parseMT940(text: string, filename: string): ParsedTransaction[] {
   const statements = splitStatements(text);
   const transactions: ParsedTransaction[] = [];
+  const problems: string[] = [];
 
   for (const block of statements) {
     const stmt = parseStatement(block);
-    const accountParts = stmt.accountId.split('/');
-    const accountNumber = accountParts.length > 1
-      ? accountParts[1].replace(/^0+/, '')
-      : stmt.accountId;
+    const { accountNumber, iban } = parseAccountId(stmt.accountId);
+    if (stmt.unreadable) problems.push(`${stmt.unreadable} Buchungszeile(n) nicht lesbar`);
 
     // Laufender Saldo aus dem Anfangssaldo, nur wenn er zum Schlusssaldo passt
     const balances: (number | null)[] = [];
@@ -264,7 +292,10 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         balances.push(run);
       }
       const consistent = stmt.closingBalance === null || Math.abs(run - stmt.closingBalance) < 0.005;
-      if (!consistent) balances.fill(null);
+      if (!consistent) {
+        balances.fill(null);
+        problems.push(`Anfangssaldo und Buchungen ergeben ${run.toFixed(2)}, der Auszug nennt ${stmt.closingBalance!.toFixed(2)}`);
+      }
     }
 
     for (const [idx, entry] of stmt.entries.entries()) {
@@ -296,7 +327,7 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         counterparty_iban: entry.counterpartyIban,
         counterparty_bic: entry.counterpartyBic,
         purpose: entry.purpose || null,
-        currency: 'EUR',
+        currency: stmt.currency || 'EUR',
         balance_after: balances[idx] ?? null,
         creditor_id: entry.creditorId,
         mandate_reference: entry.mandateReference,
@@ -306,12 +337,13 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         category,
         source_file: filename,
         hash,
-        iban: null,
+        iban,
         bank_name: 'MT940',
       });
     }
   }
 
+  if (problems.length) parseWarnings.set(transactions, `${[...new Set(problems)].join('; ')}. Bitte prüfen, ob Buchungen fehlen.`);
   return transactions;
 }
 
