@@ -67,7 +67,8 @@ export function serializeMatchRules(input: unknown): string | null {
  * Verknüpft Buchungen mit dem eigenen Gegenkonto (transfer_account_id) und markiert sie als Umbuchung:
  *  1. IBAN des Gegenkontos gehört zu einem eigenen Konto (auch Konto ohne Auszüge),
  *  2. Name des Gegenkontos steht in den Erkennungsregeln eines Kontos,
- *  3. Abgang auf Konto A und Zugang gleicher Höhe auf Konto B innerhalb von ±3 Tagen.
+ *  3. Abgang auf Konto A und Zugang gleicher Höhe auf Konto B innerhalb von ±3 Tagen,
+ *  4. Gegenstück gleicher Höhe (±5 Tage) zu einer Buchung, die schon diesem Konto zugeordnet ist.
  * Verknüpfte Buchungen bekommen die Umbuchungskategorie; eine Sparkategorie zu einem Spar- oder
  * Anlagekonto bleibt stehen. Vom Nutzer festgelegte Buchungen (transfer_locked) und gesperrte
  * Kategorien bleiben unverändert.
@@ -133,6 +134,52 @@ export async function detectTransfers(userId: string): Promise<number> {
       link.set(debit.id, match.account_id!);
       link.set(match.id, debit.account_id!);
     }
+  }
+
+  // 4. Gegenstück einer schon zugeordneten Buchung: Nennt die eine Seite das andere Konto (per IBAN oder
+  // Regel), die andere Seite aber nicht, gehört die Buchung gleicher Höhe dort trotzdem dazu. Das gilt
+  // auch, wenn sie eine IBAN nennt, die beim Konto nicht hinterlegt ist: Die Gegenseite ist der Beleg.
+  const realIds = real.map(a => a.id);
+  const linkedBefore = await prisma.transaction.findMany({
+    where: { account_id: { in: realIds }, transfer_account_id: { in: realIds }, bu_date: { not: null } },
+    select: { id: true, account_id: true, transfer_account_id: true, amount: true, direction: true, bu_date: true },
+  });
+  const isReal = new Set(realIds);
+  interface Side { id: number; account: number; target: number; cents: number; direction: string | null; t: number }
+  const sides: Side[] = [
+    ...linkedBefore.map(tx => ({ id: tx.id, account: tx.account_id!, target: tx.transfer_account_id!, cents: cents(tx.amount), direction: tx.direction, t: Date.parse(tx.bu_date!) })),
+    ...candidates.filter(tx => tx.bu_date && isReal.has(link.get(tx.id) ?? -1))
+      .map(tx => ({ id: tx.id, account: tx.account_id!, target: link.get(tx.id)!, cents: cents(tx.amount), direction: tx.direction, t: Date.parse(tx.bu_date!) })),
+  ].sort((a, b) => a.t - b.t);
+  const opposite = (d: string | null) => (d === 'debit' ? 'credit' : 'debit');
+  const sidesByKey = new Map<string, Side[]>();
+  for (const s of sides) {
+    const k = `${s.account}|${s.target}|${s.direction}|${s.cents}`;
+    sidesByKey.set(k, [...(sidesByKey.get(k) || []), s]);
+  }
+  const used = new Set<number>();
+  const nearest = <T extends { id: number; t: number }>(list: T[] | undefined, t: number) =>
+    (list || []).filter(x => !used.has(x.id) && Math.abs(x.t - t) <= 5 * DAY).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+  // Seiten, deren Gegenstück schon zugeordnet ist, sind erledigt
+  const alone: Side[] = [];
+  for (const s of sides) {
+    if (used.has(s.id)) continue;
+    used.add(s.id);
+    const twin = nearest(sidesByKey.get(`${s.target}|${s.account}|${opposite(s.direction)}|${s.cents}`), s.t);
+    if (twin) used.add(twin.id);
+    else alone.push(s);
+  }
+  const free = new Map<string, { id: number; t: number }[]>();
+  for (const tx of candidates) {
+    if (link.has(tx.id) || !tx.bu_date || cents(tx.amount) < 100) continue;
+    const k = `${tx.account_id}|${tx.direction}|${cents(tx.amount)}`;
+    free.set(k, [...(free.get(k) || []), { id: tx.id, t: Date.parse(tx.bu_date) }]);
+  }
+  for (const s of alone) {
+    const twin = nearest(free.get(`${s.target}|${opposite(s.direction)}|${s.cents}`), s.t);
+    if (!twin) continue;
+    used.add(twin.id);
+    link.set(twin.id, s.account);
   }
 
   if (link.size === 0) return 0;
