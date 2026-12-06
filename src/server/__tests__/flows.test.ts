@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
 import { prisma } from '../prisma.js';
-import { detectTransfers } from '../flows.js';
+import { detectTransfers, releaseRecategorizedTransfers } from '../flows.js';
 
 beforeAll(async () => {
   await createTestApp();
@@ -160,6 +160,41 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
     // Ein zweiter Lauf findet nichts Neues: Das Paar ist vollständig, die fremde Einzahlung bleibt frei
     expect(await detectTransfers('test-user-id')).toBe(0);
     expect(await link(fremd.id)).toBeNull();
+  });
+
+  it('hebt die Umbuchung auf, wenn der Nutzer eine andere Kategorie setzt und kein Gegenkonto dranhängt', async () => {
+    await seedCategory('Umbuchung', { category_type: 'transfer' });
+    const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE44444444444444444444' });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE22222222222222222222', account_type: 'savings' });
+    const mark = (id: number, extra = {}) => prisma.transaction.update({ where: { id }, data: { is_transfer: true, ...extra } });
+    const state = async (id: number) => {
+      const t = await prisma.transaction.findUniqueOrThrow({ where: { id } });
+      return { is_transfer: t.is_transfer, transfer_account_id: t.transfer_account_id, transfer_locked: t.transfer_locked, category: t.category };
+    };
+    const seedIn = (day: string) => seedTransaction(haus.id, { bu_date: day, amount: 1000, direction: 'credit', counterparty: 'Julia', category: 'Umbuchung' });
+    const [einzeln, sammel, bleibt, verknuepft, bestand] = await Promise.all(['2025-01-01', '2025-02-01', '2025-03-01', '2025-04-01', '2025-05-01'].map(seedIn));
+    for (const t of [einzeln, sammel, bleibt, bestand]) await mark(t.id);
+    await mark(verknuepft.id, { transfer_account_id: spar.id });
+
+    // Einzeln
+    const res = await api().patch(`/api/transactions/${einzeln.id}`).send({ category: 'Einzahlungen Julia' });
+    expect(res.body).toMatchObject({ category: 'Einzahlungen Julia', is_transfer: false, transfer_locked: true });
+    // Umbuchungskategorie lässt die Markierung stehen
+    await api().patch(`/api/transactions/${bleibt.id}`).send({ category: 'Umbuchung' });
+    expect(await state(bleibt.id)).toMatchObject({ is_transfer: true, transfer_locked: false });
+
+    // Sammelaktion: die verknüpfte Buchung behält ihr Gegenkonto, Rückgängig stellt alles wieder her
+    const bulk = await api().post('/api/transactions/bulk').send({ ids: [sammel.id, verknuepft.id], category: 'Einzahlungen Julia' });
+    expect(await state(sammel.id)).toMatchObject({ is_transfer: false, transfer_locked: true });
+    expect(await state(verknuepft.id)).toMatchObject({ is_transfer: true, transfer_account_id: spar.id });
+    await api().post('/api/transactions/restore').send({ items: bulk.body.previous });
+    expect(await state(sammel.id)).toMatchObject({ is_transfer: true, transfer_locked: false, category: 'Umbuchung' });
+
+    // Bestand: schon umkategorisiert, Markierung hängt noch
+    await prisma.transaction.update({ where: { id: bestand.id }, data: { category: 'Einzahlungen Julia', category_source: 'user', category_locked: true } });
+    expect(await releaseRecategorizedTransfers('test-user-id')).toBe(1);
+    expect(await state(bestand.id)).toMatchObject({ is_transfer: false, transfer_locked: true });
+    expect(await state(sammel.id)).toMatchObject({ is_transfer: true });
   });
 
   it('lässt vom Nutzer festgelegte Buchungen in Ruhe', async () => {
