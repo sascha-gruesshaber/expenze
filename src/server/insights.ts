@@ -1,5 +1,7 @@
 import { prisma } from './prisma.js';
 import { NON_EVERYDAY_TYPES, virtualBalancesByMonth, zoneFlowsByMonth } from './flows.js';
+import type { Scope } from './sqlHelpers.js';
+import { monthEnd, round2 } from './util.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -22,13 +24,9 @@ const median = (xs: number[]) => {
   const m = Math.floor(s.length / 2);
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
-const round2 = (n: number) => Math.round(n * 100) / 100;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const deDate = (d: string) => d.split('-').reverse().join('.');
 const deNum = (n: number) => n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** Welche Konten in die Auswertung eingehen (wie der globale Kontofilter). */
-export interface Scope { accountIds?: number[]; includeSavings?: boolean }
 
 function accountWhere(userId: string, scope?: Scope) {
   if (scope?.accountIds?.length) return { userId, id: { in: scope.accountIds } };
@@ -300,7 +298,7 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
   const cur = month || latest?.slice(0, 7) || new Date().toISOString().slice(0, 7);
   const [y, m] = cur.split('-').map(Number);
   const start = new Date(Date.UTC(y, m - 7, 1)).toISOString().slice(0, 10);
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const end = monthEnd(cur);
   const txs = (await analysisTransactions(userId, start, scope)).filter(t => t.bu_date && t.bu_date <= end);
   const prev = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(y, m - 2 - i, 1)).toISOString().slice(0, 7));
 
@@ -450,7 +448,7 @@ export async function categoryTrend(userId: string, monthCount = 12, scope?: Sco
   if (!latest) return { months: [], rows: [], totals: [] };
   const [y, m] = latest.split('-').map(Number);
   const months = Array.from({ length: monthCount }, (_, i) => new Date(Date.UTC(y, m - monthCount + i, 1)).toISOString().slice(0, 7));
-  const end = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const end = monthEnd(latest.slice(0, 7));
   const txs = (await analysisTransactions(userId, `${months[0]}-01`, scope)).filter(t => t.bu_date && t.bu_date <= end);
 
   const debitSum = new Map<string, number>();

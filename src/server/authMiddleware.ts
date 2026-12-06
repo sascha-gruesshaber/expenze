@@ -2,20 +2,27 @@ import { Request, Response, NextFunction } from 'express';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth } from './auth.js';
 
+declare global {
+  namespace Express {
+    interface Request {
+      /** Von requireAuth gesetzt; alle API-Routen laufen dahinter. */
+      userId: string;
+    }
+  }
+}
+
+const SIGNED_OUT = { error: 'Bitte melde dich neu an.' };
+
 export async function requireAuth(req: Request, res: Response, next: NextFunction) {
   try {
-    const session = await auth.api.getSession({
-      headers: fromNodeHeaders(req.headers),
-    });
+    const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     if (!session) {
-      res.status(401).json({ error: 'Nicht authentifiziert' });
+      res.status(401).json(SIGNED_OUT);
       return;
     }
-    (req as any).userId = session.user.id;
-    (req as any).userEmail = session.user.email;
-    (req as any).userName = session.user.name;
+    req.userId = session.user.id;
     next();
   } catch {
-    res.status(401).json({ error: 'Nicht authentifiziert' });
+    res.status(401).json(SIGNED_OUT);
   }
 }

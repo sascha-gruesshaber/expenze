@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase } from './helpers.js';
 import { ensureBuiltinTemplates } from '../parsers/registry.js';
+import { prisma } from '../prisma.js';
 
 beforeAll(async () => {
   await createTestApp();
@@ -136,5 +137,15 @@ describe('POST /api/bank-templates/test', () => {
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(2);
     expect(res.body.transactions).toHaveLength(2);
+  });
+});
+
+describe('PATCH /api/bank-templates/:id', () => {
+  it('ändert keine eingebauten Vorlagen', async () => {
+    const builtin = await prisma.bankTemplate.findFirst({ where: { is_builtin: true } });
+    if (!builtin) return;
+    const res = await api().patch(`/api/bank-templates/${builtin.id}`).send({ name: 'Gekapert' });
+    expect(res.status).toBe(404);
+    expect((await prisma.bankTemplate.findUnique({ where: { id: builtin.id } }))!.name).toBe(builtin.name);
   });
 });

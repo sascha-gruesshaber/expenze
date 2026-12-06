@@ -5,6 +5,8 @@ import { rmSync } from 'fs';
 import { prisma } from '../prisma.js';
 import type { Express } from 'express';
 
+export const USER = 'test-user-id';
+
 let app: Express | null = null;
 
 export async function createTestApp(): Promise<Express> {
@@ -21,10 +23,10 @@ export async function createTestApp(): Promise<Express> {
 
   // Ensure test user exists
   await prisma.user.upsert({
-    where: { id: 'test-user-id' },
+    where: { id: USER },
     update: {},
     create: {
-      id: 'test-user-id',
+      id: USER,
       name: 'Test User',
       email: 'test@example.com',
       emailVerified: false,
@@ -37,7 +39,7 @@ export async function createTestApp(): Promise<Express> {
   app.use(express.json({ limit: '20mb' }));
 
   // Dynamic import so vi.mock is applied
-  const { default: routes } = await import('../routes.js');
+  const { default: routes } = await import('../routes/index.js');
   app.use('/api', routes);
 
   return app;
@@ -73,12 +75,12 @@ export async function seedAccount(overrides: Partial<{
   return prisma.bankAccount.create({
     data: {
       name: overrides.name ?? 'Test Konto',
-      iban: overrides.iban ?? 'DE89370400440532013000',
+      iban: overrides.iban ?? 'DE00370400440532013000',
       bank: overrides.bank ?? 'Testbank',
       account_type: overrides.account_type ?? 'checking',
       is_active: overrides.is_active ?? true,
       created_at: new Date().toISOString(),
-      userId: 'test-user-id',
+      userId: USER,
     },
   });
 }
@@ -116,7 +118,7 @@ export async function seedCategory(name: string, overrides: Partial<{
       name,
       is_default: overrides.is_default ?? false,
       category_type: overrides.category_type ?? 'default',
-      userId: 'test-user-id',
+      userId: USER,
       created_at: new Date().toISOString(),
     },
   });
@@ -130,7 +132,7 @@ export async function seedDefaultCategories() {
         name: cat.name,
         is_default: true,
         category_type: cat.type,
-        userId: 'test-user-id',
+        userId: USER,
         created_at: new Date().toISOString(),
       },
     });
@@ -146,7 +148,7 @@ export async function seedImportLog(overrides: Partial<{
       imported_at: new Date().toISOString(),
       records_imported: overrides.records_imported ?? 5,
       records_skipped: overrides.records_skipped ?? 0,
-      userId: 'test-user-id',
+      userId: USER,
     },
   });
 }
@@ -162,7 +164,7 @@ export async function seedRule(overrides: Partial<{
       match_type: overrides.match_type ?? 'regex',
       priority: overrides.priority ?? 100,
       is_default: false,
-      userId: 'test-user-id',
+      userId: USER,
       created_at: new Date().toISOString(),
     },
   });

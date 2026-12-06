@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase } from './helpers.js';
+import { createTestApp, api, cleanDatabase, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 import type { PdfLayout, PdfLine } from '../parsers/pdfLayout.js';
 import type { ScriptResult } from '../parsers/pdfScript.js';
@@ -102,7 +102,6 @@ import { readPdfForImport, backgroundIdle, startReverify } from '../pdfLearning.
 import { runPdfScript } from '../parsers/pdfScript.js';
 import { compare, consensus, saldoCheck } from '../parsers/pdfCompare.js';
 
-const USER = 'test-user-id';
 
 /** Modelle lesen korrekt, außer `wrongModel` (lässt die letzte Buchung weg). */
 function modelsRead(wrongModel?: string) {
@@ -384,7 +383,7 @@ describe('Rückfrage beim Import, wenn eine geprüfte Vorlage passt', () => {
     await drain();
     list = await jobs();
     expect(list.jobs.map(j => j.status)).toEqual(['needs_review', 'needs_review']);
-    expect(list.jobs.every(j => j.bank.startsWith('PDF-Skript'))).toBe(true);
+    expect(list.jobs.every(j => j.bank.startsWith('PDF-Vorlage'))).toBe(true);
     expect(ai.extract).not.toHaveBeenCalled();
     expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.status).toBe('active');
   });

@@ -65,9 +65,10 @@ export const auth = betterAuth({
             subject: 'Dein Login-Link für expenze',
             html: `<p>Klicke <a href="${url}">hier</a> um dich bei expenze einzuloggen.</p><p>Oder kopiere diesen Link: ${url}</p>`,
           });
-          console.log(`  Magic link sent to ${email}`);
+          console.log('  Login-Link verschickt');
         } else {
-          console.log(`\n  Magic Link for ${email}:\n  ${url}\n`);
+          // Ohne SMTP (z. B. beim Entwickeln) kommt der Link nur hier an
+          console.log(`\n  Login-Link:\n  ${url}\n`);
         }
       },
     }),

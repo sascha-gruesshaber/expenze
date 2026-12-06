@@ -123,3 +123,19 @@ describe('POST /api/categories/:id/delete', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('POST /api/categories/:id/delete nach „Sonstiges“', () => {
+  it('Löschen nach „Sonstiges“ gibt die Buchungen wieder frei und entfernt die Regeln', async () => {
+    await seedCategory('Sonstiges');
+    const cat = await seedCategory('Hobby');
+    const acc = await seedAccount();
+    const tx = await seedTransaction(acc.id, { category: 'Hobby' });
+    await prisma.transaction.update({ where: { id: tx.id }, data: { category_locked: true, category_source: 'user' } });
+    await seedRule({ category: 'Hobby', pattern: 'BASTEL' });
+    const res = await api().post(`/api/categories/${cat.id}/delete`).send({ replacement_category: '   ' });
+    expect(res.status).toBe(200);
+    const after = await prisma.transaction.findUnique({ where: { id: tx.id } });
+    expect(after).toMatchObject({ category: 'Sonstiges', category_locked: false, category_source: null });
+    expect(await prisma.categoryRule.count({ where: { category: { in: ['Hobby', 'Sonstiges'] } } })).toBe(0);
+  });
+});

@@ -1,22 +1,12 @@
-import { Router, Request, Response } from 'express';
-import { chat, chatParamsFromRequestBody, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
+import { toolDefinition } from '@tanstack/ai';
 import { accountStates, flowSummary, rangeFromQuery } from './flows.js';
-import { createOpenaiChat, createOpenaiChatCompletions } from '@tanstack/ai-openai';
-import { createAnthropicChat } from '@tanstack/ai-anthropic';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { assertZdrModel } from './ai.js';
-import { requireAiConfig, ZDR_PROVIDER, type AiConfig } from './aiProvider.js';
-import { serialize, excludeTransfersSql } from './sqlHelpers.js';
-import { buildTransactionFilter } from './transactionRoutes.js';
-import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
+import { serialize, NO_TRANSFERS, scopeFromQuery, type Scope } from './sqlHelpers.js';
+import { buildTransactionFilter } from './routes/transactions.js';
+import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory } from './insights.js';
 import { ruleMatches } from './parsers/types.js';
 import { runAnalysisScript } from './chatScript.js';
-
-const chatRouter = Router();
-const getUserId = (req: Request) => (req as any).userId as string;
-
-// ── Helpers ─────────────────────────────────────────────────────────
 
 /** LLMs schicken gern Zahlen statt Strings — alles zu String oder undefined. */
 function str(v: unknown): string | undefined {
@@ -54,14 +44,7 @@ const scopeFields = {
   group_id: num.optional().describe('Nur diese Kontogruppe'),
 };
 
-async function scopeFrom(raw: any, userId: string): Promise<Scope | undefined> {
-  if (raw?.group_id) {
-    const accounts = await prisma.bankAccount.findMany({ where: { userId, group_id: parseInt(String(raw.group_id)) }, select: { id: true } });
-    return { accountIds: accounts.length ? accounts.map(a => a.id) : [-1] };
-  }
-  if (raw?.account_id) return { accountIds: [parseInt(String(raw.account_id))] };
-  return undefined;
-}
+const scopeFrom = (raw: any, userId: string): Promise<Scope> => scopeFromQuery({ group_id: raw?.group_id, account_id: raw?.account_id }, userId);
 
 /** „6“, „2025-6“, „2025-06“ → „2025-06“ (Jahr ohne Angabe: Jahr der neuesten Daten). */
 function normMonth(v: unknown, latest: string | null): string | undefined {
@@ -101,14 +84,14 @@ const MAX_PROPOSAL_IDS = 5000;
 async function filteredIds(q: Record<string, string | undefined>, userId: string, limit = MAX_PROPOSAL_IDS + 1): Promise<number[]> {
   const { where, params } = await buildTransactionFilter(q, userId);
   // Umbuchungen bekommen keine Kategorie: vor der Obergrenze ausschließen, sonst fehlen echte Treffer
-  const rows: any[] = await prisma.$queryRawUnsafe(`SELECT t.id${FROM}${where}${excludeTransfersSql()} ORDER BY t.bu_date DESC LIMIT ?`, ...params, limit);
+  const rows: any[] = await prisma.$queryRawUnsafe(`SELECT t.id${FROM}${where}${NO_TRANSFERS} ORDER BY t.bu_date DESC LIMIT ?`, ...params, limit);
   return rows.map(r => Number(r.id));
 }
 
 function safe<T>(name: string, fn: (raw: any) => Promise<T>) {
   return async (raw: any) => {
     try {
-      console.log(`[Chat Tool] ${name}`, JSON.stringify(raw ?? {}).slice(0, 300));
+      console.log(`[Chat Tool] ${name}`);
       return await fn(raw ?? {});
     } catch (err: any) {
       console.error(`[Chat Tool] ${name} error:`, err.message);
@@ -133,7 +116,7 @@ async function aggregateRows(userId: string, q: Record<string, string | undefine
   const sql = `SELECT ${expr} as key,
       COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses,
       COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount ELSE 0 END), 0) as income,
-      COUNT(*) as count${FROM}${where}${excludeTransfersSql()}
+      COUNT(*) as count${FROM}${where}${NO_TRANSFERS}
     GROUP BY key`;
   const rows: any[] = serialize(await prisma.$queryRawUnsafe(sql, ...params));
   const metric = q.direction === 'credit' ? 'income' : 'expenses';
@@ -208,7 +191,7 @@ export function buildTools(userId: string) {
     const totals: any[] = await prisma.$queryRawUnsafe(
       `SELECT COUNT(*) as total,
         COALESCE(SUM(CASE WHEN t.direction = 'credit' THEN t.amount ELSE 0 END), 0) as income,
-        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses${FROM}${where}${excludeTransfersSql()}`,
+        COALESCE(SUM(CASE WHEN t.direction = 'debit' THEN t.amount ELSE 0 END), 0) as expenses${FROM}${where}${NO_TRANSFERS}`,
       ...sumParams,
     );
     const all: any[] = await prisma.$queryRawUnsafe(`SELECT COUNT(*) as total, COALESCE(SUM(t.amount), 0) as sum${FROM}${where}`, ...params);
@@ -484,7 +467,7 @@ export function buildTools(userId: string) {
     const args = await clean(raw);
     const q = pickFilter(args);
     const { where, params } = await buildTransactionFilter(q, userId);
-    const transfers = args.include_transfers ? '' : excludeTransfersSql();
+    const transfers = args.include_transfers ? '' : NO_TRANSFERS;
     const rows: any[] = await prisma.$queryRawUnsafe(
       `SELECT t.bu_date as date, t.amount, t.direction, t.counterparty, COALESCE(t.category, 'Sonstiges') as category, t.account_id, a.name as account,
          SUBSTR(COALESCE(t.purpose, t.description, ''), 1, 80) as purpose, t.is_transfer${FROM}${where}${transfers} ORDER BY t.bu_date ASC LIMIT ${MAX_SCRIPT_ROWS + 1}`,
@@ -535,7 +518,7 @@ Beispiel: const q1 = aggregate({groupBy: 'category', direction: 'debit', dateFro
   return [...base, runAnalysis];
 }
 
-// ── System prompt ───────────────────────────────────────────────────
+// ── Systemprompt ────────────────────────────────────────────────────
 
 export async function buildSystemPrompt(userId: string): Promise<string> {
   const now = new Date();
@@ -585,113 +568,3 @@ Antwortstil:
 /** Obergrenze für `transactions()` im Analyse-Skript (Sandbox hat 64 MB). */
 // Passt mit Abstand in die 64 MB der Sandbox (Zeile ≈ 250 Byte als JSON, ein Mehrfaches als Objekt)
 const MAX_SCRIPT_ROWS = 10000;
-
-/** Chat-Adapter für den KI-Anbieter des Nutzers. */
-function chatAdapter(cfg: AiConfig & { model: string }): { adapter: any; modelOptions?: Record<string, unknown>; reasoning?: 'low' } {
-  const key = cfg.apiKey ?? 'kein-key';
-  switch (cfg.provider) {
-    case 'anthropic':
-      return { adapter: createAnthropicChat(cfg.model as any, key), reasoning: cfg.disableThinking ? 'low' : undefined };
-    case 'custom':
-      // Eigene Server (llama.cpp, Ollama, vLLM) sprechen Chat Completions, nicht die Responses-API
-      return {
-        adapter: createOpenaiChatCompletions(cfg.model as any, key, { baseURL: cfg.baseUrl! }),
-        modelOptions: cfg.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
-      };
-    case 'openai':
-      return { adapter: createOpenaiChat(cfg.model as any, key) };
-    case 'openrouter':
-    default:
-      // OpenRouter-Routing; wird unverändert in den Request übernommen
-      return { adapter: createOpenaiChat(cfg.model as any, key, { baseURL: cfg.baseUrl! }), modelOptions: { provider: ZDR_PROVIDER } };
-  }
-}
-
-// ── POST /api/chat ──────────────────────────────────────────────────
-
-chatRouter.post('/chat', async (req: Request, res: Response) => {
-  const userId = getUserId(req);
-
-  let cfg: AiConfig & { model: string };
-  try {
-    cfg = await requireAiConfig(userId);
-  } catch (err: any) {
-    res.status(400).json({ error: err.message });
-    return;
-  }
-
-  try {
-    let params: Awaited<ReturnType<typeof chatParamsFromRequestBody>>;
-    try {
-      params = await chatParamsFromRequestBody(req.body);
-    } catch (err: any) {
-      res.status(400).json({ error: 'Ungültige Chat-Anfrage: ' + (err.message || err) });
-      return;
-    }
-    const { threadId } = params;
-    // Gespeicherte Verläufe werden jedes Mal komplett gesendet: Tool-Ergebnisse vor der
-    // letzten Nutzerfrage kürzen, die Antworttexte enthalten das Wesentliche ohnehin.
-    const lastUser = params.messages.map(m => m.role).lastIndexOf('user');
-    const messages = params.messages.map((m, i) =>
-      i < lastUser && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600
-        ? { ...m, content: JSON.stringify({ truncated: true, note: 'Älteres Tool-Ergebnis gekürzt; bei Bedarf Tool erneut aufrufen', preview: m.content.slice(0, 600) }) }
-        : m);
-    const model = cfg.model;
-    // Wie bei den übrigen KI-Aufrufen: Bankdaten gehen bei OpenRouter nur an Anbieter ohne Datenspeicherung. Die Vorgabe geht
-    // immer mit, auch wenn die ZDR-Liste gerade nicht abrufbar ist; ein Modell ohne ZDR wird abgelehnt.
-    if (cfg.zdr) {
-      try { await assertZdrModel(model); } catch (err: any) { res.status(400).json({ error: err.message }); return; }
-    }
-    console.log('[Chat] Request from user', userId, '| provider:', cfg.provider, '| model:', model, '| messages:', messages.length);
-
-    const { adapter, modelOptions, reasoning } = chatAdapter(cfg);
-    const abortController = new AbortController();
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    // Verbindung weg, bevor die Antwort fertig ist (Stopp, Tab zu): Modell-Aufruf und Tools abbrechen.
-    // „close“ der Anfrage käme dafür zu früh bzw. gar nicht, der Body ist längst gelesen.
-    res.on('close', () => {
-      if (res.writableEnded) return;
-      abortController.abort();
-      reader?.cancel().catch(() => undefined);
-    });
-
-    const stream = chat({
-      adapter,
-      messages,
-      threadId,
-      tools: buildTools(userId),
-      systemPrompts: [await buildSystemPrompt(userId)],
-      abortController,
-      ...(modelOptions ? { modelOptions: modelOptions as any } : {}),
-      ...(reasoning ? { reasoning: reasoning as any } : {}),
-    });
-
-    const sseResponse = toServerSentEventsResponse(stream, { abortController });
-    sseResponse.headers.forEach((v: string, k: string) => res.setHeader(k, v));
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    reader = sseResponse.body?.getReader();
-    if (!reader) { res.end(); return; }
-    const pump = reader;
-    const decoder = new TextDecoder();
-    (async () => {
-      try {
-        while (true) {
-          const { done, value } = await pump.read();
-          if (done || abortController.signal.aborted) break;
-          res.write(decoder.decode(value, { stream: true }));
-        }
-      } catch (err: any) {
-        console.error('[Chat] Stream error:', err.message || err);
-      }
-      res.end();
-    })();
-  } catch (err: any) {
-    console.error('[Chat] Error:', err.message || err);
-    if (!res.headersSent) res.status(500).json({ error: 'Chat-Fehler: ' + (err.message || 'Unbekannter Fehler') });
-  }
-});
-
-export { chatRouter };

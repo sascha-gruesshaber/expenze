@@ -2,6 +2,8 @@ import { prisma } from './prisma.js';
 import { stripPageBreak } from './parsers/pdfScript.js';
 import { knownFurnitureLines, pageFurniture, stripFurniture } from './parsers/pdfFurniture.js';
 import type { PdfLayout } from './parsers/pdfLayout.js';
+import { getSetting, setSetting } from './settings.js';
+import { nowIso } from './util.js';
 
 const CLEANED_KEY = 'pdf_furniture_cleaned';
 
@@ -10,7 +12,7 @@ const CLEANED_KEY = 'pdf_furniture_cleaned';
  * kommen aus den gespeicherten Auszügen (PdfSample) des jeweiligen Imports.
  */
 export async function cleanFurnitureTexts(userId: string): Promise<number> {
-  if (await prisma.setting.findFirst({ where: { userId, key: CLEANED_KEY } })) return 0;
+  if (await getSetting(userId, CLEANED_KEY)) return 0;
   const samples = await prisma.pdfSample.findMany({ where: { userId }, select: { parser_id: true, import_id: true, layout_json: true } });
   const groups = new Map<number, { import_id: number | null; layout: PdfLayout }[]>();
   for (const s of samples) {
@@ -49,7 +51,7 @@ export async function cleanFurnitureTexts(userId: string): Promise<number> {
     }
   }
   // Erst abhaken, wenn es etwas zu lernen gab – sonst beim nächsten Start mit mehr Auszügen noch einmal versuchen
-  if (learned) await prisma.setting.create({ data: { userId, key: CLEANED_KEY, value: new Date().toISOString() } });
+  if (learned) await setSetting(userId, CLEANED_KEY, nowIso());
   return changed;
 }
 

@@ -1,12 +1,7 @@
 import type { ParsedTransaction } from './types.js';
-import { categorize, computeHash, parseWarnings } from './types.js';
+import { computeHash, parseWarnings } from './types.js';
 
-/**
- * CAMT.052 (ISO 20022) parser — generic for all banks.
- * Handles .xml files with camt.052 namespace.
- */
-
-// ── Simple XML helper (no dependency needed) ──────────────────────
+/** CAMT.052 (ISO 20022, .xml), für alle Banken gleich. */
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 /** XML-Entities in Textwerten auflösen („H&amp;M“ → „H&M“). */
@@ -38,7 +33,7 @@ function getAllTags(xml: string, tag: string): string[] {
   return results;
 }
 
-/** Find all top-level occurrences of an exact tag (handles same-tag nesting) */
+/** Alle äußersten Vorkommen eines Elements (auch wenn es sich selbst enthält). */
 function getAllBlocks(xml: string, tag: string): string[] {
   const results: string[] = [];
   const openRe = new RegExp(`<${tag}[\\s>]`, 'g');
@@ -46,7 +41,6 @@ function getAllBlocks(xml: string, tag: string): string[] {
   let m: RegExpExecArray | null;
   while ((m = openRe.exec(xml)) !== null) {
     const start = m.index;
-    // Find matching close tag counting nested opens
     let depth = 1;
     let searchPos = start + m[0].length;
     const nestedRe = new RegExp(`<${tag}[\\s>]|</${tag}>`, 'g');
@@ -76,8 +70,6 @@ function getAttr(xml: string, tag: string, attr: string): string {
   const m = xml.match(re);
   return m ? m[1] : '';
 }
-
-// ── CAMT.052 parsing ──────────────────────────────────────────────
 
 interface CamtAccount {
   iban: string;
@@ -113,63 +105,53 @@ function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | 
   const valDate = dateOf(getTag(ntryXml, 'ValDt'));
   const addtlInfo = getTag(ntryXml, 'AddtlNtryInf');
 
-  // Transaction details
   const txDtls = getTag(ntryXml, 'TxDtls');
   const rltdPties = getTag(txDtls, 'RltdPties');
 
-  // Counterparty: for debits the creditor is the counterparty, for credits the debtor
+  // Gegenpartei: bei Abgängen der Zahlungsempfänger, bei Eingängen der Zahler
   let counterparty = '';
   let counterpartyIban = '';
   let counterpartyBic = '';
 
   if (direction === 'debit') {
-    // We're paying → creditor is counterparty
     const cdtr = getTag(rltdPties, 'Cdtr');
     counterparty = getTag(cdtr, 'Nm');
     counterpartyIban = getTag(getTag(rltdPties, 'CdtrAcct'), 'IBAN');
     const cdtrAgt = getTag(getTag(txDtls, 'RltdAgts'), 'CdtrAgt');
     counterpartyBic = getTag(cdtrAgt, 'BICFI');
-    // Fallback: UltmtCdtr
     if (!counterparty) {
       counterparty = getTag(getTag(rltdPties, 'UltmtCdtr'), 'Nm');
     }
   } else {
-    // We're receiving → debtor is counterparty
     const dbtr = getTag(rltdPties, 'Dbtr');
     counterparty = getTag(dbtr, 'Nm');
     counterpartyIban = getTag(getTag(rltdPties, 'DbtrAcct'), 'IBAN');
     const dbtrAgt = getTag(getTag(txDtls, 'RltdAgts'), 'DbtrAgt');
     counterpartyBic = getTag(dbtrAgt, 'BICFI');
-    // Fallback: UltmtDbtr
     if (!counterparty) {
       counterparty = getTag(getTag(rltdPties, 'UltmtDbtr'), 'Nm');
     }
   }
 
-  // Filter out account holder names used as counterparty (own account info)
+  // Der eigene Kontoinhaber ist keine Gegenpartei
   if (counterparty.startsWith('/CDGM/') || counterparty === 'ISSUER') {
     counterparty = '';
   }
 
-  // Remittance info (purpose)
   const rmtInf = getTag(txDtls, 'RmtInf');
   const ustrdParts = getAllTags(rmtInf, 'Ustrd');
   const purpose = ustrdParts.join(' ').trim();
 
-  // Creditor ID and mandate reference
   const refs = getTag(txDtls, 'Refs');
   const mandateRef = getTag(refs, 'MndtId') || null;
-  // Creditor ID from party identification
   const counterpartyParty = direction === 'debit'
     ? getTag(rltdPties, 'Cdtr')
     : getTag(rltdPties, 'Dbtr');
   const creditorId = getTag(getTag(getTag(counterpartyParty, 'PrvtId'), 'Othr'), 'Id') || null;
 
-  // Type from AddtlNtryInf or proprietary code
   const prtryCd = getTag(getTag(ntryXml, 'Prtry'), 'Cd');
   const type = addtlInfo || mapPrtryCode(prtryCd) || 'Sonstiges';
 
-  // Build description
   const description = [type, purpose]
     .filter(Boolean)
     .join(' ')
@@ -177,14 +159,11 @@ function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | 
     .substring(0, 400)
     .trim();
 
-  // Fallback counterparty from purpose
+  // Ohne Namen: Gegenpartei vorn aus dem Verwendungszweck
   if (!counterparty && purpose) {
-    // Try to extract a name from the beginning of purpose text
     const nameMatch = purpose.match(/^([A-ZÄÖÜ][A-Za-zäöüßÄÖÜ\s&.,-]+?)(?:\/|\s{2,}|EREF|MREF|KREF|CRED|SVWZ)/);
     if (nameMatch) counterparty = nameMatch[1].trim();
   }
-
-  const category = categorize(description + ' ' + counterparty);
 
   const accountNumber = account.iban.replace(/^[A-Z]{2}\d{2}/, '').replace(/^0+/, '');
 
@@ -214,7 +193,6 @@ function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | 
     original_category: null,
     amount,
     direction,
-    category,
     source_file: '',
     hash,
     iban: account.iban,
@@ -224,7 +202,7 @@ function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | 
 
 function mapPrtryCode(code: string): string {
   if (!code) return '';
-  // Proprietary codes like "NDDT+105+00931" or "NTRF+166+00931"
+  // Eigene Codes der Bank, z. B. „NDDT+105+00931“
   if (code.startsWith('NDDT')) return 'Lastschrift';
   if (code.startsWith('NTRF')) return 'Überweisung';
   if (code.startsWith('NMSC')) return 'Sonstiges';
@@ -274,7 +252,6 @@ export function parseCAMT052(input: string, filename: string): ParsedTransaction
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_m, c: string) => c.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
     .replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, '<$1');
 
-  // Find all Report blocks
   const rptBlocks = getAllBlocks(text, 'Rpt');
   if (rptBlocks.length === 0) return [];
 

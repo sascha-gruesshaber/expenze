@@ -25,9 +25,10 @@ import {
   extractWithModel, getPdfAiSettings, hardcodingProblem, repairScript, writeScript,
   type CoderSample, type RepairCase,
 } from './pdfAi.js';
-import { computeHash, categorize, type ParsedTransaction } from './parsers/types.js';
+import { computeHash, type ParsedTransaction } from './parsers/types.js';
+import { getSetting, setSetting } from './settings.js';
+import { nowIso as now, parseJson, todayLocal } from './util.js';
 
-const now = () => new Date().toISOString();
 const MAX_REPAIR_ROUNDS = 4;
 /** Reparaturrunden, wenn nur noch Seitenköpfe im Buchungstext stören (der Import entfernt sie ohnehin). */
 const MAX_TEXT_ROUNDS = 2;
@@ -66,12 +67,11 @@ export function backgroundIdle(): Promise<void> {
 
 /** Nach einem Neustart hängengebliebene „busy“-Markierungen lösen. */
 export async function resetBusyParsers() {
-  await prisma.pdfParser.updateMany({ where: { busy: true }, data: { busy: false, progress: null, last_error: 'Unterbrochen durch Neustart' } });
+  await prisma.pdfParser.updateMany({ where: { busy: true }, data: { busy: false, progress: null, last_error: 'Durch einen Neustart unterbrochen. Bitte noch einmal starten.' } });
 }
 
 // ── Hilfen ───────────────────────────────────────────────────────────
 
-const parseJson = <T>(s: string | null | undefined, d: T): T => { try { return s ? JSON.parse(s) as T : d; } catch { return d; } };
 
 function keywordsMatch(keywords: string[], text: string): boolean {
   if (!keywords.length) return false;
@@ -108,8 +108,7 @@ const FURNITURE_KEY = 'pdf_furniture';
 
 /** Je Vorlage die Zeilen, die in ihren Auszügen als Seitenkopf/Fußzeile erkannt wurden. */
 async function loadKnownFurniture(userId: string): Promise<Record<string, KnownLine[]>> {
-  const row = await prisma.setting.findFirst({ where: { userId, key: FURNITURE_KEY } });
-  const v = parseJson<Record<string, unknown>>(row?.value, {});
+  const v = parseJson<Record<string, unknown>>(await getSetting(userId, FURNITURE_KEY), {});
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
   return Object.fromEntries(Object.entries(v).map(([id, lines]) => [id, sanitizeKnownLines(lines)]));
 }
@@ -120,10 +119,7 @@ async function saveKnownFurniture(userId: string, parserId: number, lines: Known
   // Einträge gelöschter Vorlagen fallen weg
   const alive = new Set((await prisma.pdfParser.findMany({ where: { userId }, select: { id: true } })).map(p => String(p.id)));
   for (const id of Object.keys(all)) if (!alive.has(id)) delete all[id];
-  const value = JSON.stringify(all);
-  const row = await prisma.setting.findFirst({ where: { userId, key: FURNITURE_KEY } });
-  if (row) await prisma.setting.update({ where: { id: row.id }, data: { value } });
-  else await prisma.setting.create({ data: { userId, key: FURNITURE_KEY, value } });
+  await setSetting(userId, FURNITURE_KEY, JSON.stringify(all));
 }
 
 /**
@@ -160,7 +156,6 @@ export function toParsedTransactions(r: ScriptResult, filename: string, bankFall
       counterparty,
       amount,
       direction,
-      category: categorize(description + ' ' + counterparty),
       source_file: filename,
       counterparty_iban: t.iban || null,
       counterparty_bic: null,
@@ -226,11 +221,6 @@ export function countProofs(parser: { version: number }, samples: { status: stri
     const c = parseJson<any>(s.check_json, null);
     return c && c.version === parser.version && c.equal && c.saldo_ok;
   }).length;
-}
-
-/** Heutiges Datum (YYYY-MM-DD) in der Zeitzone des Nutzers, für „Heute weiter mit KI“. */
-export function todayLocal(d = new Date()): string {
-  return d.toLocaleDateString('sv-SE', { timeZone: process.env.TZ || 'Europe/Berlin' });
 }
 
 type ParserTry =
@@ -441,7 +431,7 @@ async function createParser(userId: string, sampleId: number) {
   const parser = await prisma.pdfParser.create({
     data: {
       userId, name: 'Neues PDF-Layout', keywords: '[]', script: 'function parse(doc) { return { transactions: [] }; }', version: 0,
-      status: 'learning', busy: true, progress: `Skript wird geschrieben (${settings.scriptModel})…`, created_at: now(), updated_at: now(),
+      status: 'learning', busy: true, progress: `Vorlage wird erstellt (${settings.scriptModel})…`, created_at: now(), updated_at: now(),
     },
   });
   await prisma.pdfSample.update({ where: { id: sampleId }, data: { parser_id: parser.id } });
@@ -535,7 +525,7 @@ export async function improveParser(parserId: number, reason: string, opts: { re
     const needsWork = (o: CheckOutcome) => !o.ok || (!!o.textProblem && textRounds < MAX_TEXT_ROUNDS);
 
     // Reparieren schickt das Layout an das Coder-Modell: nicht mehr, wenn die KI-Zustimmung widerrufen wurde
-    const consent = (await prisma.setting.findFirst({ where: { userId: parser.userId, key: 'ai_import_allowed' } }))?.value !== 'false';
+    const consent = (await getSetting(parser.userId, 'ai_import_allowed')) !== 'false';
     const repair = opts.repair !== false && consent;
     for (let round = 1; repair && round <= MAX_REPAIR_ROUNDS && outcomes.some(needsWork) && refs.length > 0; round++) {
       const work = outcomes.filter(needsWork);
@@ -686,7 +676,7 @@ export function startRewrite(parserId: number) {
       await prisma.pdfParser.update({ where: { id: parserId }, data: { last_error: 'Kein bestätigter Auszug vorhanden – zuerst „Mit KI nachprüfen“' } });
       return;
     }
-    await prisma.pdfParser.update({ where: { id: parserId }, data: { busy: true, progress: `Skript wird neu geschrieben (${settings.scriptModel})…` } });
+    await prisma.pdfParser.update({ where: { id: parserId }, data: { busy: true, progress: `Vorlage wird neu erstellt (${settings.scriptModel})…` } });
     try {
       const draft = await writeScript(parser.userId, settings.scriptModel, samples.map(s => ({
         label: s.filename, layout: parseJson(s.layout_json, {} as PdfLayout), reference: parseJson(s.reference_json, {} as ScriptResult),
@@ -710,7 +700,7 @@ export function startRewrite(parserId: number) {
           },
         });
       } else {
-        await prisma.pdfParser.update({ where: { id: parserId }, data: { cost_usd: { increment: draft.cost_usd }, last_error: `Neue Version war schlechter (${after} statt ${before} korrekte Auszüge) und wurde verworfen` } });
+        await prisma.pdfParser.update({ where: { id: parserId }, data: { cost_usd: { increment: draft.cost_usd }, last_error: `Neue Version war schlechter (${after} statt ${before} ${before === 1 ? 'korrekter Auszug' : 'korrekte Auszüge'}) und wurde verworfen` } });
       }
     } catch (err: any) {
       await prisma.pdfParser.update({ where: { id: parserId }, data: { busy: false, progress: null, last_error: err.message } });

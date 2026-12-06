@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, cleanDatabase, seedAccount, seedImportLog, seedTransaction } from './helpers.js';
+import { createTestApp, cleanDatabase, seedAccount, seedImportLog, seedTransaction, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 import type { PdfLayout, PdfLine } from '../parsers/pdfLayout.js';
 import type { ScriptResult } from '../parsers/pdfScript.js';
@@ -96,7 +96,6 @@ vi.mock('../pdfAi.js', async (orig) => {
 import { improveParser, readPdfForImport, backgroundIdle } from '../pdfLearning.js';
 import { cleanFurnitureTexts } from '../cleanup.js';
 
-const USER = 'test-user-id';
 const now = () => new Date().toISOString();
 
 async function seedParser(script: string, status = 'active') {

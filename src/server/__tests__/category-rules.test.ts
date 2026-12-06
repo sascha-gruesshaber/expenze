@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedRule, seedCategory, seedAccount, seedTransaction } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedRule, seedCategory, seedAccount, seedTransaction, USER } from './helpers.js';
 
 beforeAll(async () => { await createTestApp(); });
 beforeEach(async () => { await cleanDatabase(); });
@@ -121,30 +121,30 @@ describe('Regeln: Prüfung und Standardregeln', () => {
     const { prisma } = await import('../prisma.js');
     const { seedDefaultCategoriesForUser } = await import('../seedCategories.js');
     const { categorizeWithRulesDetailed } = await import('../parsers/types.js');
-    await seedDefaultCategoriesForUser('test-user-id');
+    await seedDefaultCategoriesForUser(USER);
     await seedRule({ category: 'Reisen', pattern: 'REWE Reisen', match_field: 'both', match_type: 'keyword', priority: 100 });
-    const rules = await prisma.categoryRule.findMany({ where: { userId: 'test-user-id' } }) as any[];
+    const rules = await prisma.categoryRule.findMany({ where: { userId: USER } }) as any[];
     expect(Math.min(...rules.filter(r => r.is_default).map(r => r.priority))).toBeGreaterThan(1000);
     // eigene Regel gewinnt gegen die pauschale Standardregel; Standardregel greift auch nur über den Empfänger
     expect(categorizeWithRulesDetailed('Buchung', 'REWE Reisen GmbH', rules).category).toBe('Reisen');
     expect(categorizeWithRulesDetailed('Kartenzahlung', 'REWE Markt', rules).category).toBe('Lebensmittel');
 
     // Gelöschte Standardkategorie und -regel bleiben nach einem Neustart weg
-    const gone = await prisma.category.findFirstOrThrow({ where: { userId: 'test-user-id', is_default: true, name: { not: 'Sonstiges' } } });
+    const gone = await prisma.category.findFirstOrThrow({ where: { userId: USER, is_default: true, name: { not: 'Sonstiges' } } });
     await prisma.category.delete({ where: { id: gone.id } });
-    await prisma.categoryRule.deleteMany({ where: { userId: 'test-user-id', category: gone.name } });
-    await seedDefaultCategoriesForUser('test-user-id');
-    expect(await prisma.category.count({ where: { userId: 'test-user-id', name: gone.name } })).toBe(0);
-    expect(await prisma.categoryRule.count({ where: { userId: 'test-user-id', category: gone.name } })).toBe(0);
+    await prisma.categoryRule.deleteMany({ where: { userId: USER, category: gone.name } });
+    await seedDefaultCategoriesForUser(USER);
+    expect(await prisma.category.count({ where: { userId: USER, name: gone.name } })).toBe(0);
+    expect(await prisma.categoryRule.count({ where: { userId: USER, category: gone.name } })).toBe(0);
   });
 
   it('schiebt alte Standardregeln einmalig hinter die eigenen', async () => {
     const { prisma } = await import('../prisma.js');
     const { seedDefaultCategoriesForUser } = await import('../seedCategories.js');
     await seedCategory('Lebensmittel');
-    const old = await prisma.categoryRule.create({ data: { category: 'Lebensmittel', pattern: 'REWE|LIDL', match_field: 'description', match_type: 'regex', priority: 10, is_default: true, userId: 'test-user-id', created_at: new Date().toISOString() } });
-    await seedDefaultCategoriesForUser('test-user-id');
-    await seedDefaultCategoriesForUser('test-user-id');
+    const old = await prisma.categoryRule.create({ data: { category: 'Lebensmittel', pattern: 'REWE|LIDL', match_field: 'description', match_type: 'regex', priority: 10, is_default: true, userId: USER, created_at: new Date().toISOString() } });
+    await seedDefaultCategoriesForUser(USER);
+    await seedDefaultCategoriesForUser(USER);
     expect(await prisma.categoryRule.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({ priority: 1010, match_field: 'both' });
   });
 });

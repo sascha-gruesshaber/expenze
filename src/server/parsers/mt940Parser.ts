@@ -1,10 +1,7 @@
 import type { ParsedTransaction } from './types.js';
-import { categorize, computeHash, parseWarnings } from './types.js';
+import { computeHash, parseWarnings } from './types.js';
 
-/**
- * MT940 / SWIFT parser — generic for all banks.
- * Handles .mta / .sta files.
- */
+/** MT940 / SWIFT (.sta, .mta), für alle Banken gleich. */
 
 interface MT940Statement {
   accountId: string;        // :25: field (bank code / account number)
@@ -32,20 +29,17 @@ interface MT940Entry {
   mandateReference: string | null;
 }
 
-// ── :86: subfield parser ──────────────────────────────────────────
-
 function parseSubfields(raw: string): Map<string, string> {
   const fields = new Map<string, string>();
-  // The :86: line starts with optional GVC code (3 digits), then ?00...
+  // :86: beginnt mit dem Geschäftsvorfallcode (3 Ziffern), dann ?00, ?10 …
   const parts = raw.split(/\?(\d{2})/);
-  // parts[0] = GVC code prefix (e.g. "105"), parts[1] = "00", parts[2] = value, ...
   if (parts[0]) {
     fields.set('gvc', parts[0].trim());
   }
   for (let i = 1; i < parts.length - 1; i += 2) {
     const key = parts[i];
     const value = parts[i + 1] || '';
-    // Subfields ?20-?29 are continuation of purpose, ?32-?33 are counterparty name, etc.
+    // ?20–?29 Verwendungszweck, ?32–?33 Name der Gegenpartei
     const existing = fields.get(key);
     if (existing) {
       fields.set(key, existing + value);
@@ -57,7 +51,6 @@ function parseSubfields(raw: string): Map<string, string> {
 }
 
 function extractPurpose(subfields: Map<string, string>): string {
-  // Concatenate ?20 through ?29 and ?60-?63
   const parts: string[] = [];
   for (let i = 20; i <= 29; i++) {
     const val = subfields.get(String(i).padStart(2, '0'));
@@ -69,23 +62,11 @@ function extractPurpose(subfields: Map<string, string>): string {
   }
   const raw = parts.join('');
 
-  // Extract SVWZ+ (Verwendungszweck) if present
   const svwzMatch = raw.match(/SVWZ\+(.+?)(?:\s+(?:EREF|KREF|MREF|CRED|IBAN|BIC|ABWA)[:+]|$)/s);
   if (svwzMatch) return svwzMatch[1].trim();
 
   return raw.trim();
 }
-
-function extractFromPurpose(text: string, key: string): string | null {
-  const pattern = new RegExp(`${key}[+:]\\s*([^\\s]+(?:\\s+[^\\s]+)*)`, 'i');
-  const m = text.match(pattern);
-  if (!m) return null;
-  // Clean up — stop at next known key
-  const val = m[1].split(/\s+(?:EREF|KREF|MREF|CRED|SVWZ|PURP|IBAN|BIC|ABWA)[+:]/)[0];
-  return val.trim() || null;
-}
-
-// ── :61: transaction line parser ──────────────────────────────────
 
 function parseLine61(line: string): {
   valueDate: string;
@@ -95,7 +76,7 @@ function parseLine61(line: string): {
   typeCode: string;
   reference: string;
 } | null {
-  // Format: YYMMDD[MMDD][C|D|RC|RD][letter?]Amount[,decimals]NtypeREF
+  // JJMMTT[MMTT][C|D|RC|RD][Buchstabe?]Betrag[,Dezimalen]NtypREF
   const m = line.match(
     /^(\d{6})(\d{4})?(R?[CD])([A-Z]?)(\d+,\d{0,2})([A-Z][A-Z0-9]{3})(.*)/
   );
@@ -109,19 +90,18 @@ function parseLine61(line: string): {
 
   const amount = parseFloat(amountStr.replace(',', '.'));
 
-  // Value date: YYMMDD → YYYY-MM-DD
   const vy = parseInt(valueDateRaw.substring(0, 2), 10);
   const vm = valueDateRaw.substring(2, 4);
   const vd = valueDateRaw.substring(4, 6);
   const fullYear = vy >= 70 ? 1900 + vy : 2000 + vy;
   const valueDate = `${fullYear}-${vm}-${vd}`;
 
-  // Book date: MMDD (use value date year)
+  // Buchungstag MMTT, Jahr aus der Valuta
   let bookDate = valueDate;
   if (bookDateRaw) {
     const bm = bookDateRaw.substring(0, 2);
     const bd = bookDateRaw.substring(2, 4);
-    // Handle year boundary (Dec value date, Jan book date)
+    // Jahreswechsel: Valuta im Dezember, Buchung im Januar
     let by = fullYear;
     if (parseInt(vm) === 12 && parseInt(bm) === 1) by = fullYear + 1;
     if (parseInt(vm) === 1 && parseInt(bm) === 12) by = fullYear - 1;
@@ -130,8 +110,6 @@ function parseLine61(line: string): {
 
   return { valueDate, bookDate, direction, amount, typeCode, reference };
 }
-
-// ── Main parser ───────────────────────────────────────────────────
 
 /**
  * :25: nennt das Konto als „BLZ/Kontonummer“, als IBAN oder als „BIC/IBAN“, manchmal mit angehängter
@@ -158,7 +136,7 @@ function parseBalance(content: string): number | null {
 }
 
 function splitStatements(text: string): string[] {
-  // Split by the "-" separator between statements
+  // Auszüge sind durch „-“ getrennt
   return text.split(/\n-\s*\n/).filter(s => s.includes(':20:'));
 }
 
@@ -167,7 +145,7 @@ function parseStatement(block: string): MT940Statement {
   let accountId = '';
   const entries: MT940Entry[] = [];
 
-  // Merge multi-line fields: field tags start with ":"
+  // Folgezeilen gehören zum vorigen Feld (Felder beginnen mit „:“)
   const mergedLines: string[] = [];
   for (const line of lines) {
     if (/^:\d{2}[A-Z]?:/.test(line)) {
@@ -306,8 +284,6 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         .substring(0, 400)
         .trim();
 
-      const category = categorize(description + ' ' + entry.counterparty);
-
       const hash = computeHash([
         accountNumber,
         entry.bookDateRaw,
@@ -334,7 +310,6 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         original_category: null,
         amount: entry.amount,
         direction: entry.direction,
-        category,
         source_file: filename,
         hash,
         iban,

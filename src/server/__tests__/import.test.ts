@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedImportLog } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedImportLog, USER } from './helpers.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from '../parsers/registry.js';
 
 const TEST_CSV_HEADER = 'Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Bankname Auftragskonto;Buchungstag;Valutadatum;Name Zahlungsbeteiligter;IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag;Waehrung;Saldo nach Buchung;Bemerkung;Kategorie;Steuerrelevant;Glaeubiger ID;Mandatsreferenz';
 const TEST_CSV = [
   TEST_CSV_HEADER,
-  'Max Mustermann;DE89370400440532013000;COBADEFFXXX;Testbank;15.01.2025;15.01.2025;REWE MARKT;DE11111111111111111111;COBADEFFXXX;Lastschrift;Einkauf REWE;-42,50;EUR;1000,00;;;;DE123;REF001',
+  'Max Mustermann;DE00370400440532013000;COBADEFFXXX;Testbank;15.01.2025;15.01.2025;REWE MARKT;DE11111111111111111111;COBADEFFXXX;Lastschrift;Einkauf REWE;-42,50;EUR;1000,00;;;;DE123;REF001',
 ].join('\n');
 
 beforeAll(async () => {
@@ -46,7 +46,7 @@ beforeEach(async () => {
       }),
       is_builtin: false,
       enabled: true,
-      userId: 'test-user-id',
+      userId: USER,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     },
@@ -158,7 +158,7 @@ describe('Import: Konto, Abbruch, Sackgassen', () => {
     const { prisma } = await import('../prisma.js');
     await prisma.bankTemplate.create({
       data: {
-        id: 'test-ohne-konto', name: 'Ohne Konto', is_builtin: false, enabled: true, userId: 'test-user-id',
+        id: 'test-ohne-konto', name: 'Ohne Konto', is_builtin: false, enabled: true, userId: USER,
         created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         config: JSON.stringify({
           detection: { headerStartsWith: NO_ACCOUNT_HEADER }, csv: { delimiter: ';', minColumnsPerRow: 4 },
@@ -190,12 +190,12 @@ describe('Import: Konto, Abbruch, Sackgassen', () => {
     const { prisma } = await import('../prisma.js');
     const tx = (bank: string) => ({ account_number: 'unknown', iban: null, bank_name: bank, bu_date: '2025-01-15', amount: 12.5, direction: 'debit', hash: `h-${bank}` }) as any;
     const a = await seedAccount({ name: 'A', bank: 'Bank A', iban: '' });
-    const first = await planDuplicates([tx('Bank A')], 'test-user-id');
+    const first = await planDuplicates([tx('Bank A')], USER);
     await seedTransaction(a.id, { bu_date: '2025-01-15', amount: 12.5, dedup_key: first.dedupKeys[0] });
     expect(await prisma.transaction.count()).toBe(1);
 
-    expect((await planDuplicates([tx('Bank A')], 'test-user-id')).isDuplicate).toEqual([true]);
-    expect((await planDuplicates([tx('Bank B')], 'test-user-id')).isDuplicate).toEqual([false]);
+    expect((await planDuplicates([tx('Bank A')], USER)).isDuplicate).toEqual([true]);
+    expect((await planDuplicates([tx('Bank B')], USER)).isDuplicate).toEqual([false]);
   });
 
   it('überspringt Zeilen ohne lesbaren Betrag', async () => {
@@ -235,7 +235,7 @@ describe('Import: Konto, Abbruch, Sackgassen', () => {
     const plan = await planDuplicates([
       { ...base, iban: 'DE22222222222222222222' } as any,
       { ...base, iban: 'DE11111111111111111111' } as any,
-    ], 'test-user-id');
+    ], USER);
     expect(plan.isDuplicate).toEqual([false, true]);
   });
 });
