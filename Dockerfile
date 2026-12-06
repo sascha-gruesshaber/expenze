@@ -15,7 +15,7 @@ COPY prisma.config.ts ./
 RUN npx prisma generate
 
 COPY . .
-RUN npx vite build
+RUN npx vite build && npm prune --omit=dev
 
 # ── Stage 2: Runtime ──────────────────────────────────────────────────
 FROM node:24-slim
