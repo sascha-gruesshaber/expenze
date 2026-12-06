@@ -27,6 +27,8 @@ export const ATTENTION_STATUSES: ImportStatus[] = ['conflict', 'ai_consent', 'te
 export const templateReason = (parserId: number) => `template:${parserId}`;
 /** consent_reason: diesen Auszug ohne Rückfrage per KI lesen */
 export const AI_ONCE_REASON = 'pdf_ai_once';
+/** consent_reason: wie 'pdf' (wartet auf die KI-Zustimmung), danach aber ohne Rückfrage zur Vorlage */
+export const AI_ONCE_CONSENT = 'pdf_once';
 
 /** Wartende Importe einer Vorlage wieder einreihen (nach Freischalten oder „weiter mit KI“). */
 export async function resumeTemplateJobs(userId: string, parserId: number) {
@@ -93,19 +95,31 @@ export function disambiguateHashes(transactions: ParsedTransaction[]): void {
  */
 export async function planDuplicates(transactions: ParsedTransaction[], userId: string): Promise<{ dedupKeys: string[]; isDuplicate: boolean[] }> {
   const dedupKeys = transactions.map(tx => computeDedupKey(tx));
-  const unique = [...new Set(dedupKeys.filter(Boolean))];
   const dbCount = new Map<string, number>();
   const existingHashes = new Set<string>();
 
-  for (let i = 0; i < unique.length; i += 500) {
-    const batch = unique.slice(i, i + 500);
-    const rows = await prisma.transaction.findMany({
-      where: { dedup_key: { in: batch }, account: { userId } },
-      select: { dedup_key: true, hash: true },
-    });
-    for (const r of rows) {
-      if (r.dedup_key) dbCount.set(r.dedup_key, (dbCount.get(r.dedup_key) || 0) + 1);
-      if (r.hash) existingHashes.add(r.hash);
+  // Nennt die Datei kein Konto, enthält der Schlüssel keins: Dann zählen nur Buchungen derselben Bank als
+  // vorhanden, sonst wäre eine gleich hohe Buchung vom selben Tag bei einer anderen Bank eine „Dublette“.
+  const noAccount = (tx: ParsedTransaction) => !tx.iban && (!tx.account_number || tx.account_number === 'unknown');
+  const scopes = new Map<string | null, Set<string>>();
+  transactions.forEach((tx, i) => {
+    if (!dedupKeys[i]) return;
+    const bank = noAccount(tx) ? tx.bank_name || '' : null;
+    if (!scopes.has(bank)) scopes.set(bank, new Set());
+    scopes.get(bank)!.add(dedupKeys[i]);
+  });
+  for (const [bank, keys] of scopes) {
+    const unique = [...keys];
+    for (let i = 0; i < unique.length; i += 500) {
+      const batch = unique.slice(i, i + 500);
+      const rows = await prisma.transaction.findMany({
+        where: { dedup_key: { in: batch }, account: bank === null ? { userId } : { userId, bank } },
+        select: { dedup_key: true, hash: true },
+      });
+      for (const r of rows) {
+        if (r.dedup_key) dbCount.set(r.dedup_key, (dbCount.get(r.dedup_key) || 0) + 1);
+        if (r.hash) existingHashes.add(r.hash);
+      }
     }
   }
 
@@ -282,7 +296,7 @@ async function parseJob(jobId: number) {
     const templateId = job.template_id || undefined;
 
     if (!templateId && ext !== 'pdf') {
-      const matching = await detectTemplates(buffer, filename);
+      const matching = await detectTemplates(buffer, filename, userId);
       if (matching.length > 1) {
         await setJob(jobId, { status: 'conflict', matching_templates: JSON.stringify(matching) });
         return;
@@ -296,9 +310,11 @@ async function parseJob(jobId: number) {
     let pdfInfo: PdfReadInfo | undefined;
     if (ext === 'pdf') {
       // Freigeschaltetes Skript braucht keine KI; sonst lesen mehrere Modelle gegen (nur mit Zustimmung)
-      const read = await readPdfForImport(userId, buffer, filename, { aiAllowed, importId: jobId, skipTemplateQuestion: job.consent_reason === AI_ONCE_REASON });
+      const once = job.consent_reason === AI_ONCE_REASON || job.consent_reason === AI_ONCE_CONSENT;
+      const read = await readPdfForImport(userId, buffer, filename, { aiAllowed, importId: jobId, skipTemplateQuestion: once });
       if (read.needsConsent) {
-        await setJob(jobId, { status: 'ai_consent', consent_reason: 'pdf' });
+        // „Nur diesmal mit KI“ gilt auch nach der Zustimmung noch: sonst käme die Frage zur Vorlage erneut
+        await setJob(jobId, { status: 'ai_consent', consent_reason: once ? AI_ONCE_CONSENT : 'pdf' });
         return;
       }
       if (read.templateChoice) {

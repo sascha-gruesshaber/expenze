@@ -62,8 +62,22 @@ function ReviewPage() {
   };
 
   const highConfidence = useMemo(() => items.filter(s => s.confidence === 'high' && s.suggested_category !== 'Sonstiges'), [items]);
-  const acceptAllHigh = () => {
-    for (const s of highConfidence) act(s, 'accept');
+  // Nacheinander: Gleichzeitige Anfragen legten dieselbe Kategorie oder Regel doppelt an und überholten sich
+  const [acceptingAll, setAcceptingAll] = useState(false);
+  const acceptAllHigh = async () => {
+    setAcceptingAll(true);
+    let done = 0, updated = 0, failed = 0;
+    for (const s of highConfidence) {
+      const row = rowOf(s);
+      if (!row.category) continue;
+      try {
+        const r = await decide.mutateAsync({ id: s.id, action: 'accept', category: row.category, create_rule: row.createRule });
+        done++; updated += r.updated;
+      } catch { failed++; }
+    }
+    setAcceptingAll(false);
+    if (failed) toast(`${done} übernommen, ${failed} fehlgeschlagen`, 'error');
+    else toast(`${done} Vorschläge übernommen · ${updated} Buchungen`);
   };
 
   // Tastatur: j/k bzw. Pfeile, Enter = übernehmen, x = ablehnen, s = Sonstiges passt
@@ -73,6 +87,8 @@ function ReviewPage() {
       const t = e.target as HTMLElement;
       // Auch auf Knöpfen und Links nichts abfangen: Enter auf „Ablehnen“ soll ablehnen, nicht übernehmen
       if (t.closest?.('input, select, textarea, button, a, [role="button"]')) return;
+      // Strg+S, Cmd+X usw. gehören dem Browser
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const s = items[active];
       if (!s) return;
       if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(items.length - 1, a + 1)); }
@@ -105,7 +121,7 @@ function ReviewPage() {
             {highConfidence.length > 1 && (
               <button
                 onClick={acceptAllHigh}
-                disabled={decide.isPending}
+                disabled={decide.isPending || acceptingAll}
                 className="px-3 py-2 text-[12px] font-medium rounded-xl border border-accent/40 text-accent hover:bg-accent/5 inline-flex items-center gap-1.5"
               >
                 <CheckCheck size={14} /> {highConfidence.length} sichere übernehmen

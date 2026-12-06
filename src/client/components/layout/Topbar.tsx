@@ -345,7 +345,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
           ) : (
             /* ── Date range mode ── */
             <div className="p-4 space-y-3">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="flex-1">
                   <label className="block text-[10px] font-semibold text-text-3 uppercase tracking-wide mb-1">Von</label>
                   <input
@@ -355,7 +355,7 @@ function PeriodPicker({ filters, setFilters, availableYears, monthsByYear, label
                     className="w-full px-2.5 py-2 rounded-lg bg-surface-2 border border-border text-[12px] text-text outline-hidden focus:border-accent transition-colors"
                   />
                 </div>
-                <ArrowRight size={14} className="text-text-3 mt-4 shrink-0" />
+                <ArrowRight size={14} className="hidden sm:block text-text-3 mt-4 shrink-0" />
                 <div className="flex-1">
                   <label className="block text-[10px] font-semibold text-text-3 uppercase tracking-wide mb-1">Bis</label>
                   <input

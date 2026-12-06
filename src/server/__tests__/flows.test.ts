@@ -295,6 +295,92 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
   });
 });
 
+describe('Von Hand markierte Umbuchungen', () => {
+  const GIRO = 'DE11111111111111111111';
+  const SPAR = 'DE22222222222222222222';
+  const get = (id: number) => prisma.transaction.findUniqueOrThrow({ where: { id } });
+
+  it('ordnet beim Markieren gleich das passende eigene Konto zu, einzeln und in der Sammelaktion', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: GIRO });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: SPAR, account_type: 'savings' });
+    const a = await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich', counterparty_iban: SPAR });
+    const b = await seedTransaction(giro.id, { bu_date: '2025-02-02', amount: 500, counterparty: 'Ich', counterparty_iban: SPAR });
+    const fremd = await seedTransaction(giro.id, { bu_date: '2025-02-03', amount: 70, counterparty: 'Vermieter', counterparty_iban: 'DE99999999999999999999' });
+    // Wie nach „Keine Umbuchung“: gesperrt, die Erkennung lässt sie in Ruhe
+    await prisma.transaction.updateMany({ data: { transfer_locked: true } });
+
+    const one = await api().patch(`/api/transactions/${a.id}`).send({ is_transfer: true });
+    expect(one.body).toMatchObject({ is_transfer: true, transfer_account_id: spar.id });
+
+    const bulk = await api().post('/api/transactions/bulk').send({ ids: [b.id, fremd.id, 'x'], is_transfer: true });
+    expect(bulk.status).toBe(200);
+    expect(await get(b.id)).toMatchObject({ is_transfer: true, transfer_account_id: spar.id });
+    expect(await get(fremd.id)).toMatchObject({ is_transfer: true, transfer_account_id: null });
+    expect((await api().get('/api/flows?year=2025')).body.saved.accounts).toBe(1000);
+
+    await api().post('/api/transactions/restore').send({ items: bulk.body.previous });
+    expect(await get(b.id)).toMatchObject({ is_transfer: false, transfer_account_id: null });
+  });
+
+  it('verknüpft die freigegebene Gegenbuchung wieder, wenn die Umbuchung erneut markiert wird', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: GIRO });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: SPAR, account_type: 'savings' });
+    const ab = await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich', counterparty_iban: SPAR });
+    const zu = await seedTransaction(spar.id, { bu_date: '2025-01-03', amount: 500, direction: 'credit', counterparty: 'Ich' });
+    expect(await detectTransfers('test-user-id')).toBe(2);
+
+    await api().patch(`/api/transactions/${ab.id}`).send({ is_transfer: false });
+    expect(await get(zu.id)).toMatchObject({ is_transfer: false, transfer_locked: true });
+
+    await api().patch(`/api/transactions/${ab.id}`).send({ is_transfer: true });
+    expect(await get(ab.id)).toMatchObject({ is_transfer: true, transfer_account_id: spar.id });
+    expect(await get(zu.id)).toMatchObject({ is_transfer: true, transfer_account_id: giro.id, transfer_locked: false });
+    // Einmal gespart, nicht zusätzlich als Einnahme des Sparkontos
+    const flows = (await api().get('/api/flows?year=2025')).body;
+    expect(flows.saved.accounts).toBe(500);
+    expect(flows.income).toBe(0);
+  });
+
+  it('nimmt auch eine von Hand verknüpfte Gegenbuchung mit, wenn die Umbuchung aufgehoben wird', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: GIRO });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: SPAR, account_type: 'savings' });
+    const ab = await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich' });
+    const zu = await seedTransaction(spar.id, { bu_date: '2025-01-03', amount: 500, direction: 'credit', counterparty: 'Ich' });
+    await api().patch(`/api/transactions/${ab.id}`).send({ transfer_account_id: spar.id });
+    await api().patch(`/api/transactions/${zu.id}`).send({ transfer_account_id: giro.id });
+    expect(await get(zu.id)).toMatchObject({ is_transfer: true, transfer_locked: true });
+
+    await api().patch(`/api/transactions/${ab.id}`).send({ is_transfer: false });
+    expect(await get(zu.id)).toMatchObject({ is_transfer: false, transfer_account_id: null });
+  });
+
+  it('hält eine zugeordnete Umbuchung fest und stellt bei „Rückgängig“ nur Gültiges wieder her', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: GIRO });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: SPAR, account_type: 'savings' });
+    const tx = await seedTransaction(giro.id, { amount: 500, counterparty: 'Depotbank' });
+    await api().patch(`/api/transactions/${tx.id}`).send({ is_transfer: true });
+    const { body } = await api().get('/api/flows/candidates');
+    await api().post('/api/flows/candidates/assign').send({ key: body.items[0].key, account_id: spar.id });
+    expect(await get(tx.id)).toMatchObject({ transfer_account_id: spar.id, transfer_locked: true });
+
+    // Das eigene Konto ist kein Gegenkonto, eine erfundene Herkunft wird nicht übernommen
+    const item = { id: tx.id, category: 'Sonstiges', category_source: 'hacker', category_locked: false, is_transfer: true, transfer_account_id: giro.id, transfer_locked: false };
+    await api().post('/api/transactions/restore').send({ items: [item] });
+    expect(await get(tx.id)).toMatchObject({ is_transfer: true, transfer_account_id: null, category_source: null });
+  });
+
+  it('lehnt unbekannte Kontotypen ab', async () => {
+    const giro = await seedAccount({ name: 'Giro', iban: GIRO });
+    expect((await api().patch(`/api/accounts/${giro.id}`).send({ account_type: 'quatsch' })).status).toBe(400);
+    expect((await api().post('/api/account-groups').send({ name: 'G', accountIds: [giro.id], account_type: 'quatsch' })).status).toBe(400);
+    const group = await prisma.accountGroup.create({ data: { name: 'Leer', userId: 'test-user-id' } });
+    expect((await api().patch(`/api/account-groups/${group.id}`).send({ account_type: 'quatsch' })).status).toBe(400);
+    expect((await get_account(giro.id)).account_type).toBe('checking');
+  });
+});
+
+const get_account = (id: number) => prisma.bankAccount.findUniqueOrThrow({ where: { id } });
+
 describe('Zonen in den übrigen Auswertungen', () => {
   it('blendet Mietkonten standardmäßig aus und zeigt Sparen im Verlauf netto', async () => {
     await seedGiro();

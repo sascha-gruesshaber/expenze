@@ -70,13 +70,13 @@ export function NewAccountDialog({ preset, onClose, onCreated }: {
         </div>
       </div>
 
-      <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+      <div className="p-6 space-y-4 max-h-[70dvh] overflow-y-auto">
         <div className="text-[12px] text-text-2 leading-snug">
           Für Konten, deren Auszüge du nicht importierst. Überweisungen deiner anderen Konten an dieses Konto
           werden ihm zugeordnet und zählen dann als Geldfluss statt als Ausgabe.
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <FieldLabel>Kontoname</FieldLabel>
             <FieldInput value={name} onChange={setName} placeholder="z. B. Tagesgeld" autoFocus />
@@ -108,7 +108,7 @@ export function NewAccountDialog({ preset, onClose, onCreated }: {
 
         <div className="pt-3 border-t border-border space-y-3">
           <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide">Kontostand (optional)</div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <FieldLabel>Stand in €</FieldLabel>
               <FieldInput value={balance} onChange={setBalance} placeholder="z. B. 12.500,00" />

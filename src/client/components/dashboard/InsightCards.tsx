@@ -85,6 +85,7 @@ export function ReviewCard({ month, running = false, account, latestDate, showAn
                 <RefreshCw size={11} className={generate.isPending ? 'animate-spin' : ''} /> aktualisieren
               </button>
             </div>
+            {generate.error && <div className="text-[12px] text-exp-red">{(generate.error as Error).message}</div>}
           </div>
         ) : (
           <div className="rounded-xl border border-dashed border-border p-4 text-center">

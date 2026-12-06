@@ -120,8 +120,9 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
         <div>
           <label className={labelClass}>Typ</label>
           <select value={matchType} onChange={(e) => setMatchType(e.target.value)} className={inputClass}>
-            <option value="regex">Regex</option>
             <option value="keyword">Stichwort</option>
+            <option value="exact">Exakt</option>
+            <option value="regex">Regex</option>
           </select>
         </div>
         <div>
@@ -139,7 +140,8 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
           <input
             type="number"
             value={priority}
-            onChange={(e) => setPriority(parseInt(e.target.value) || 100)}
+            min={0}
+            onChange={(e) => { const n = parseInt(e.target.value); setPriority(Number.isNaN(n) ? 100 : Math.max(0, n)); }}
             className={inputClass}
           />
         </div>
@@ -159,6 +161,8 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
             ? 'Eindeutige Kennung — trifft genau diesen Zahlungspartner, unabhängig vom Text'
             : matchType === 'regex'
               ? 'Regulärer Ausdruck — mehrere Begriffe mit | trennen'
+              : matchType === 'exact'
+              ? 'Der ganze Text muss genau so lauten — Groß-/Kleinschreibung wird ignoriert'
               : 'Einfaches Stichwort — Groß-/Kleinschreibung wird ignoriert'}
         </p>
         <RulePreviewHint pattern={pattern} matchField={matchField} matchType={matchType} category={effectiveCategory} />

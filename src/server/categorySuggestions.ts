@@ -70,7 +70,7 @@ export function detectRhythm(dates: (string | null)[]): string | null {
 }
 
 /** Beste eindeutige Kennung einer Gruppe für eine robuste Regel. */
-function ruleProposal(txs: OpenTx[], counterparty: string) {
+function ruleProposal(txs: OpenTx[], counterparty: string, groupKey = '') {
   const ibans = new Set(txs.map(t => t.counterparty_iban?.replace(/\s/g, '').toUpperCase()).filter(Boolean));
   const creditors = new Set(txs.map(t => t.creditor_id?.replace(/\s/g, '').toUpperCase()).filter(Boolean));
   if (creditors.size === 1 && txs.every(t => t.creditor_id)) {
@@ -78,6 +78,11 @@ function ruleProposal(txs: OpenTx[], counterparty: string) {
   }
   if (ibans.size === 1 && txs.every(t => t.counterparty_iban)) {
     return { match_field: 'counterparty_iban', match_type: 'keyword', pattern: [...ibans][0]!, label: `IBAN ${[...ibans][0]}` };
+  }
+  // Gruppe ohne Empfänger: Sie ist über den Anfang der Beschreibung gebildet, also muss die Regel dort suchen
+  if (groupKey.startsWith('desc:')) {
+    const start = (txs[0]?.description || '').trim().slice(0, 30).trim();
+    if (start) return { match_field: 'description', match_type: 'keyword', pattern: start, label: `Beschreibung enthält „${start}“` };
   }
   return { match_field: 'counterparty', match_type: 'keyword', pattern: counterparty, label: `Empfänger enthält „${counterparty}“` };
 }
@@ -248,7 +253,7 @@ router.get('/suggestions', async (req: Request, res: Response) => {
           tx_count: txs.length,
           total,
           rhythm: detectRhythm(txs.map(t => t.bu_date)),
-          rule: ruleProposal(txs, s.counterparty),
+          rule: ruleProposal(txs, s.counterparty, s.group_key),
           samples: txs.slice(0, 4).map(t => ({ id: t.id, bu_date: t.bu_date, amount: t.amount, direction: t.direction, text: t.purpose || t.description })),
         };
       });
@@ -306,7 +311,7 @@ export async function decideSuggestion(userId: string, id: number, input: z.infe
     });
     updated = r.count;
     if (input.create_rule) {
-      const rule = ruleProposal(txs, s.counterparty);
+      const rule = ruleProposal(txs, s.counterparty, s.group_key);
       const exists = await prisma.categoryRule.findFirst({ where: { userId, pattern: rule.pattern, match_field: rule.match_field } });
       if (!exists && rule.pattern) {
         await prisma.categoryRule.create({
@@ -348,9 +353,9 @@ router.post('/suggestions/reset', async (req: Request, res: Response) => {
 // ── Regeln: Vorschau und erneut anwenden ───────────────────────────
 
 const RulePreview = z.object({
-  pattern: z.string().min(1),
+  pattern: z.string().min(1).max(500),
   match_field: z.string().default('description'),
-  match_type: z.string().default('keyword'),
+  match_type: z.enum(['keyword', 'exact', 'regex']).default('keyword'),
   category: z.string().optional(),
 });
 

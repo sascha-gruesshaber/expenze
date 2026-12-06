@@ -3,7 +3,7 @@ import { prisma } from './prisma.js';
 import { categorizeWithRules, computeHash, extractCounterpartyIban, type DbCategoryRule, type BankTemplateConfig } from './parsers/types.js';
 import { ensureBuiltinTemplates, invalidateTemplateCache } from './parsers/registry.js';
 import { parseWithTemplate } from './parsers/templateParser.js';
-import { suggestCategoryPattern, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, DEFAULT_MODEL } from './ai.js';
+import { suggestCategoryPattern, PRESET_MODELS, FREE_MODEL, hasApiKeyForUser, getApiKeyForUser, fetchAllModels, fetchZdrModelIds, fetchAvailableModelIds, DEFAULT_MODEL, assertZdrModel } from './ai.js';
 import { DEFAULT_RULES, DEFAULT_CATEGORIES } from './defaultRules.js';
 import { requireAuth } from './authMiddleware.js';
 import { chatRouter } from './chat.js';
@@ -288,6 +288,7 @@ router.patch('/accounts/:id', async (req: Request, res: Response) => {
     const { name, account_type, bank, is_active, iban, account_number, bic, holder, currency, notes, match_rules } = req.body;
     const data: any = {};
     if (name !== undefined) data.name = name;
+    if (account_type !== undefined && !ZONES.includes(account_type)) return res.status(400).json({ error: 'Unbekannter Kontotyp' });
     if (account_type !== undefined) data.account_type = account_type;
     if (bank !== undefined) data.bank = bank;
     if (is_active !== undefined) data.is_active = is_active;
@@ -384,6 +385,7 @@ router.post('/account-groups', async (req: Request, res: Response) => {
     if (!name) return res.status(400).json({ error: 'Name erforderlich' });
 
     const groupData: any = { name, userId };
+    if (account_type && !ZONES.includes(account_type)) return res.status(400).json({ error: 'Unbekannter Kontotyp' });
     if (account_type) groupData.account_type = account_type;
 
     const group = await prisma.accountGroup.create({ data: groupData });
@@ -416,6 +418,7 @@ router.patch('/account-groups/:id', async (req: Request, res: Response) => {
 
     const data: any = {};
     if (name !== undefined) data.name = name;
+    if (account_type !== undefined && !ZONES.includes(account_type)) return res.status(400).json({ error: 'Unbekannter Kontotyp' });
     if (account_type !== undefined) data.account_type = account_type;
     if (is_active !== undefined) data.is_active = is_active;
 
@@ -513,23 +516,39 @@ router.get('/category-rules', async (req: Request, res: Response) => {
 });
 
 // Create rule
+const RULE_TYPES = ['keyword', 'exact', 'regex'];
+const RULE_FIELDS = ['description', 'counterparty', 'both', 'counterparty_iban', 'creditor_id'];
+
+/** Prüft die Angaben einer Regel so, wie sie danach gespeichert wäre. Liefert die Fehlermeldung oder die Werte. */
+function checkRule(body: any, existing?: { category: string; pattern: string; match_field: string; match_type: string; priority: number }) {
+  const text = (v: unknown, fallback?: string) => (v === undefined ? fallback : typeof v === 'string' ? v.trim() : '');
+  const category = text(body?.category, existing?.category);
+  const pattern = text(body?.pattern, existing?.pattern);
+  // Ohne Angabe gilt „regex“ (wie bisher)
+  const match_type = body?.match_type ?? existing?.match_type ?? 'regex';
+  const match_field = body?.match_field ?? existing?.match_field ?? 'description';
+  const priority = body?.priority ?? existing?.priority ?? 100;
+  if (!category || !pattern) return { error: 'Kategorie und Muster erforderlich' };
+  if (category.length > 100) return { error: 'Kategorie ist zu lang' };
+  if (pattern.length > 500) return { error: 'Muster ist zu lang (höchstens 500 Zeichen)' };
+  if (!RULE_TYPES.includes(match_type)) return { error: 'Unbekannter Regeltyp' };
+  if (!RULE_FIELDS.includes(match_field)) return { error: 'Unbekanntes Feld' };
+  if (!Number.isInteger(priority) || priority < 0 || priority > 100000) return { error: 'Priorität muss eine ganze Zahl ab 0 sein' };
+  if (match_type === 'regex') {
+    try { new RegExp(pattern); } catch { return { error: 'Ungültiger regulärer Ausdruck' }; }
+  }
+  return { data: { category, pattern, match_field, match_type, priority } };
+}
+
 router.post('/category-rules', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { category, pattern, match_field, match_type, priority } = req.body || {};
-    if (!String(category || '').trim() || !String(pattern || '').trim()) return res.status(400).json({ error: 'Kategorie und Muster erforderlich' });
-    // Ohne Angabe gilt „regex“: dann auch als Regex prüfen
-    if ((match_type || 'regex') === 'regex') {
-      try { new RegExp(pattern); } catch { return res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); }
-    }
-    await ensureCategoryExists(category, userId);
+    const checked = checkRule(req.body);
+    if (!checked.data) return res.status(400).json({ error: checked.error });
+    await ensureCategoryExists(checked.data.category, userId);
     const rule = await prisma.categoryRule.create({
       data: {
-        category,
-        pattern,
-        match_field: match_field || 'description',
-        match_type: match_type || 'regex',
-        priority: priority ?? 100,
+        ...checked.data,
         is_default: false,
         created_at: new Date().toISOString(),
         userId,
@@ -549,20 +568,12 @@ router.patch('/category-rules/:id', async (req: Request, res: Response) => {
     const existing = await prisma.categoryRule.findFirst({ where: { id, userId } });
     if (!existing) return res.status(404).json({ error: 'Regel nicht gefunden' });
 
-    const { category, pattern, match_field, match_type, priority } = req.body;
     // Gilt für die Kombination, die danach gespeichert ist (auch wenn nur Muster oder nur Typ geändert wird)
-    if ((match_type ?? existing.match_type) === 'regex') {
-      try { new RegExp(pattern ?? existing.pattern); } catch { return res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); }
-    }
-    if (category !== undefined && category !== existing.category) await ensureCategoryExists(category, userId);
-    const data: any = {};
-    if (category !== undefined) data.category = category;
-    if (pattern !== undefined) data.pattern = pattern;
-    if (match_field !== undefined) data.match_field = match_field;
-    if (match_type !== undefined) data.match_type = match_type;
-    if (priority !== undefined) data.priority = priority;
+    const checked = checkRule(req.body || {}, existing);
+    if (!checked.data) return res.status(400).json({ error: checked.error });
+    if (checked.data.category !== existing.category) await ensureCategoryExists(checked.data.category, userId);
 
-    const rule = await prisma.categoryRule.update({ where: { id }, data });
+    const rule = await prisma.categoryRule.update({ where: { id }, data: checked.data });
     res.json(rule);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -1002,6 +1013,8 @@ router.patch('/settings/ai-model', async (req: Request, res: Response) => {
     if (!model || typeof model !== 'string') {
       return res.status(400).json({ error: 'Model ID erforderlich' });
     }
+    // Bankdaten gehen nur an Modelle ohne Datenspeicherung
+    try { await assertZdrModel(model.trim()); } catch (e: any) { return res.status(400).json({ error: e.message }); }
     await upsertSetting('ai_model', model.trim(), userId);
     res.json({ success: true, model: model.trim() });
   } catch (err: any) {

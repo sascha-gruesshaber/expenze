@@ -83,15 +83,21 @@ async function migrateOrphanedData() {
     // Seed/backfill default categories + rules for all users
     for (const user of users) {
       await seedDefaultCategoriesForUser(user.id, user.email);
-      // Offene KI-Vorschläge auf die abgeschafften Kategorien würden sie beim Annehmen wieder anlegen
-      const stillThere = new Set((await prisma.category.findMany({ where: { userId: user.id, name: { in: RETIRED_CATEGORIES } }, select: { name: true } })).map(c => c.name));
-      await prisma.categorySuggestion.deleteMany({
-        where: { userId: user.id, status: 'pending', suggested_category: { in: RETIRED_CATEGORIES.filter(n => !stillThere.has(n)) } },
-      });
       const furniture = await cleanFurnitureTexts(user.id).catch(e => { console.error('Seitenköpfe bereinigen:', e); return 0; });
       if (furniture) console.log(`  Seitenkopf-Text aus ${furniture} Buchungen entfernt`);
-      await releaseRecategorizedTransfers(user.id).catch(e => console.error('Umbuchungen freigeben:', e));
+      // Bestand einmalig bereinigen. Nicht bei jedem Start: Nach dem Löschen eines Kontos sind dessen Umbuchungen
+      // offen, auch die mit eigener Kategorie – sie sollen offen bleiben und nicht zur Ausgabe werden.
+      if (!(await prisma.setting.findFirst({ where: { userId: user.id, key: 'transfers_released_once' } }))) {
+        await releaseRecategorizedTransfers(user.id).catch(e => console.error('Umbuchungen freigeben:', e));
+        await prisma.setting.create({ data: { userId: user.id, key: 'transfers_released_once', value: new Date().toISOString() } });
+      }
       const migrated = await migrateTransferCategories(user.id).catch(e => { console.error('Umstellung Kategorien:', e); return null; });
+      // Offene KI-Vorschläge auf die abgeschafften Kategorien würden sie beim Annehmen wieder anlegen.
+      // Erst nach der Umstellung, die diese Kategorien entfernt.
+      const stillThere = new Set((await prisma.category.findMany({ where: { userId: user.id, name: { in: RETIRED_CATEGORIES } }, select: { name: true } })).map(c => c.name));
+      await prisma.categorySuggestion.deleteMany({
+        where: { userId: user.id, status: 'pending', suggested_category: { in: [...RETIRED_CATEGORIES.filter(n => !stillThere.has(n)), ...(migrated?.categories ?? [])] } },
+      });
       if (migrated) console.log(`  Kategorien ${migrated.categories.join(', ')} aufgelöst: ${migrated.transactions} Buchungen, davon ${migrated.marked} neu als Umbuchung markiert, ${migrated.rules} Regeln entfernt`);
       await detectTransfers(user.id).catch(e => console.error('Transfer-Erkennung:', e));
     }

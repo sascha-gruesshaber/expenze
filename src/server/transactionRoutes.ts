@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from './prisma.js';
 import { serialize, ensureCategoryExists, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
-import { detectTransfers, releaseRecategorizedTransfers, releaseTwins } from './flows.js';
+import { detectTransfers, releaseRecategorizedTransfers, releaseTwins, relinkTwins, linkMarked } from './flows.js';
 
 const router = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -163,12 +163,19 @@ router.patch('/transactions/:id', async (req: Request, res: Response) => {
       Object.assign(data, { is_transfer: false, transfer_locked: true });
     }
     const updated = await prisma.transaction.update({ where: { id }, data });
-    // Verknüpfung aufgehoben oder umgehängt: Die automatisch verknüpfte Gegenbuchung gehört dazu
+    // Verknüpfung aufgehoben oder umgehängt: Die Gegenbuchung auf dem bisherigen Konto gehört dazu. Sie bleibt
+    // draußen (gesperrt), sonst verknüpfte die Erkennung sie gleich wieder und der Betrag zählte doppelt.
     const unlinked = tx.transfer_account_id != null && updated.transfer_account_id !== tx.transfer_account_id;
-    if (unlinked) await releaseTwins([tx], !updated.is_transfer);
-    // Gegenkonto von Hand gesetzt: das Gegenstück auf dem anderen Konto gleich mitverknüpfen
-    if (updated.transfer_account_id != null && updated.transfer_account_id !== tx.transfer_account_id) await detectTransfers(userId);
-    res.json(updated);
+    if (unlinked) await releaseTwins([tx], true);
+    if (updated.transfer_account_id != null && updated.transfer_account_id !== tx.transfer_account_id) {
+      // Gegenkonto von Hand gesetzt: das Gegenstück auf dem anderen Konto gleich mitverknüpfen
+      await relinkTwins([updated]);
+      await detectTransfers(userId);
+    } else if (updated.is_transfer && !tx.is_transfer && updated.transfer_account_id == null) {
+      // Von Hand als Umbuchung markiert: ein passendes eigenes Konto gleich zuordnen
+      await linkMarked(userId, [id]);
+    }
+    res.json(await prisma.transaction.findUnique({ where: { id } }) ?? updated);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -190,7 +197,7 @@ router.post('/transactions/bulk', async (req: Request, res: Response) => {
       const rows: any[] = await prisma.$queryRawUnsafe(`SELECT t.id${FROM}${where} LIMIT 20000`, ...params);
       candidateIds = rows.map(r => Number(r.id));
     } else if (Array.isArray(ids) && ids.length > 0) {
-      candidateIds = ids.map(Number);
+      candidateIds = ids.map(Number).filter(Number.isInteger);
     } else {
       res.status(400).json({ error: 'Keine Buchungen ausgewählt' }); return;
     }
@@ -217,6 +224,8 @@ router.post('/transactions/bulk', async (req: Request, res: Response) => {
       const target = new Map(own.map(t => [t.id, t.transfer_account_id]));
       twins = await releaseTwins(linked.map(t => ({ ...t, transfer_account_id: target.get(t.id) ?? null })), true);
     }
+    // Als Umbuchung markiert: ein passendes eigenes Konto gleich zuordnen, samt Gegenbuchung dort
+    if (is_transfer === true) twins = await linkMarked(userId, own.filter(t => !t.is_transfer).map(t => t.id));
     // Eine Kategorie von Hand hebt die Markierung auf, solange kein Gegenkonto dranhängt
     if (category && typeof is_transfer !== 'boolean') await releaseRecategorizedTransfers(userId, ownIds);
     res.json({ success: true, updated: result.count, previous: [...own, ...twins] });
@@ -231,16 +240,20 @@ router.post('/transactions/restore', async (req: Request, res: Response) => {
     const userId = getUserId(req);
     const items = (req.body?.items || []) as { id: number; category: string | null; category_source: string | null; category_locked: boolean; is_transfer: boolean; transfer_account_id?: number | null; transfer_locked?: boolean }[];
     if (!Array.isArray(items) || items.length === 0) { res.status(400).json({ error: 'Nichts wiederherzustellen' }); return; }
-    const own = new Set((await prisma.transaction.findMany({ where: { id: { in: items.map(i => Number(i.id)) }, account: { userId } }, select: { id: true } })).map(t => t.id));
+    const own = new Map((await prisma.transaction.findMany({ where: { id: { in: items.map(i => Number(i.id)).filter(Number.isInteger) }, account: { userId } }, select: { id: true, account_id: true } })).map(t => [t.id, t.account_id]));
     const valid = items.filter(i => own.has(Number(i.id)));
+    const SOURCES = new Set(['rule', 'ai', 'user', 'import']);
     // Gegenkonto nur übernehmen, wenn es (noch) ein eigenes Konto ist; sonst bleibt die Umbuchung offen
     const accounts = new Set((await prisma.bankAccount.findMany({ where: { userId }, select: { id: true } })).map(a => a.id));
-    const counter = (i: { is_transfer: boolean; transfer_account_id?: number | null }) =>
-      i.is_transfer && typeof i.transfer_account_id === 'number' && accounts.has(i.transfer_account_id) ? i.transfer_account_id : null;
+    const counter = (i: { id: number; is_transfer: boolean; transfer_account_id?: number | null }) =>
+      i.is_transfer && typeof i.transfer_account_id === 'number' && accounts.has(i.transfer_account_id) && i.transfer_account_id !== own.get(Number(i.id))
+        ? i.transfer_account_id : null;
     await prisma.$transaction(valid.map(i => prisma.transaction.update({
       where: { id: Number(i.id) },
       data: {
-        category: i.category, category_source: i.category_source, category_locked: !!i.category_locked, is_transfer: !!i.is_transfer,
+        category: typeof i.category === 'string' ? i.category.slice(0, 200) : null,
+        category_source: i.category_source && SOURCES.has(i.category_source) ? i.category_source : null,
+        category_locked: !!i.category_locked, is_transfer: !!i.is_transfer,
         // ältere Snapshots kennen Gegenkonto und Festlegung noch nicht: dann unverändert lassen
         ...(i.transfer_account_id !== undefined ? { transfer_account_id: counter(i) } : {}),
         ...(i.transfer_locked !== undefined ? { transfer_locked: !!i.transfer_locked } : {}),

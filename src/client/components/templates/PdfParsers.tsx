@@ -231,7 +231,7 @@ function PdfParserDialog({ id, onClose }: { id: number; onClose: () => void }) {
               <section>
                 <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1">Auszüge ({p.samples.length})</div>
                 {p.samples.length === 0 ? <div className="text-[12px] text-text-3">Keine.</div> : p.samples.map(s => (
-                  <SampleRow key={s.id} s={s} onDelete={() => delSample.mutate(s.id, { onSuccess: () => toast('Auszug entfernt') })} />
+                  <SampleRow key={s.id} s={s} onDelete={() => { if (confirm('Auszug entfernen? Er fehlt dem Skript dann als Beweis.')) delSample.mutate(s.id, { onSuccess: () => toast('Auszug entfernt') }); }} />
                 ))}
               </section>
 

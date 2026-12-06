@@ -12,7 +12,8 @@ interface LoadedTemplate {
   config: BankTemplateConfig;
 }
 
-let templateCache: LoadedTemplate[] | null = null;
+/** Je Nutzer: eingebaute Vorlagen plus die eigenen. Fremde Vorlagen dürfen nie eine Datei lesen. */
+const templateCache = new Map<string, LoadedTemplate[]>();
 
 /**
  * Upsert builtin templates into the database.
@@ -53,33 +54,40 @@ export async function ensureBuiltinTemplates(): Promise<void> {
 /**
  * Load all enabled templates from DB, parse JSON configs, cache in memory.
  */
-async function loadTemplates(): Promise<LoadedTemplate[]> {
-  if (templateCache) return templateCache;
+async function loadTemplates(userId?: string): Promise<LoadedTemplate[]> {
+  const cacheKey = userId ?? '';
+  const cached = templateCache.get(cacheKey);
+  if (cached) return cached;
 
-  await ensureBuiltinTemplates();
+  if (templateCache.size === 0) await ensureBuiltinTemplates();
 
-  const rows = await prisma.bankTemplate.findMany();
-  templateCache = rows.map(row => {
-    const parsed = JSON.parse(row.config);
-    const format = parsed._format || 'csv';
-    return { id: row.id, name: row.name, format, config: parsed as BankTemplateConfig };
-  });
-  return templateCache;
+  const rows = await prisma.bankTemplate.findMany({ where: userId ? { OR: [{ is_builtin: true }, { userId }] } : { is_builtin: true } });
+  const loaded: LoadedTemplate[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.config);
+      loaded.push({ id: row.id, name: row.name, format: parsed._format || 'csv', config: parsed as BankTemplateConfig });
+    } catch {
+      console.error(`Vorlage ${row.id} hat keine lesbare Konfiguration und wird übersprungen`);
+    }
+  }
+  templateCache.set(cacheKey, loaded);
+  return loaded;
 }
 
 /**
  * Invalidate the in-memory cache (call after CRUD operations).
  */
 export function invalidateTemplateCache(): void {
-  templateCache = null;
+  templateCache.clear();
 }
 
 /**
  * Detect parser by checking content format.
  * Supports CSV templates, MT940, and CAMT.052.
  */
-export async function detectAllParsers(text: string): Promise<{ id: string; name: string; parser: BankParser }[]> {
-  const templates = await loadTemplates();
+export async function detectAllParsers(text: string, userId?: string): Promise<{ id: string; name: string; parser: BankParser }[]> {
+  const templates = await loadTemplates(userId);
   const matches: { id: string; name: string; parser: BankParser }[] = [];
 
   // Check MT940 format first
@@ -170,8 +178,8 @@ export async function detectAllParsers(text: string): Promise<{ id: string; name
 /**
  * Get a parser for a specific template ID.
  */
-export async function getParserByTemplateId(text: string, templateId: string): Promise<BankParser | null> {
-  const templates = await loadTemplates();
+export async function getParserByTemplateId(text: string, templateId: string, userId?: string): Promise<BankParser | null> {
+  const templates = await loadTemplates(userId);
   const t = templates.find(tmpl => tmpl.id === templateId);
   if (!t) return null;
 
@@ -215,8 +223,8 @@ export async function getParserByTemplateId(text: string, templateId: string): P
  * Detect parser by checking content format.
  * Supports CSV templates, MT940, and CAMT.052.
  */
-export async function detectParser(text: string): Promise<BankParser | null> {
-  const templates = await loadTemplates();
+export async function detectParser(text: string, userId?: string): Promise<BankParser | null> {
+  const templates = await loadTemplates(userId);
 
   // Check MT940 format first (before CSV, since MT940 has distinct markers)
   if (detectMT940(text)) {

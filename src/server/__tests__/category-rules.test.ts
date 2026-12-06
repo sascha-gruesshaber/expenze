@@ -95,6 +95,21 @@ describe('Regeln: Prüfung und Standardregeln', () => {
     expect((await api().patch(`/api/category-rules/${keyword.id}`).send({ match_type: 'regex' })).status).toBe(400);
   });
 
+  it('prüft Muster, Typ, Feld und Priorität auch beim Ändern', async () => {
+    const rule = await seedRule({ category: 'Test', pattern: 'REWE', match_type: 'keyword' });
+    const patch = (body: any) => api().patch(`/api/category-rules/${rule.id}`).send(body);
+    expect((await patch({ pattern: '   ' })).status).toBe(400);
+    expect((await patch({ category: '' })).status).toBe(400);
+    expect((await patch({ match_type: 'quatsch' })).status).toBe(400);
+    expect((await patch({ match_field: 'quatsch' })).status).toBe(400);
+    expect((await patch({ priority: 'hoch' })).status).toBe(400);
+    expect((await patch({ pattern: 'x'.repeat(501) })).status).toBe(400);
+    expect((await api().post('/api/category-rules').send({ category: 'Test', pattern: 'x', match_type: 'quatsch' })).status).toBe(400);
+
+    const ok = await patch({ pattern: '  LIDL ', priority: 0, match_type: 'exact' });
+    expect(ok.body).toMatchObject({ pattern: 'LIDL', priority: 0, match_type: 'exact', category: 'Test' });
+  });
+
   it('vergleicht „exact“ wörtlich statt als Regex', async () => {
     const { ruleMatches } = await import('../parsers/types.js');
     const rule = { pattern: 'PayPal (Europe)', match_field: 'counterparty', match_type: 'exact' };

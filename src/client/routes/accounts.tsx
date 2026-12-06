@@ -125,9 +125,9 @@ function AccountEditDialog({ account, groups, onClose }: {
         </div>
       </div>
 
-      <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
+      <div className="p-6 space-y-4 max-h-[70dvh] overflow-y-auto">
         {/* Core info */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <FieldLabel>Kontoname</FieldLabel>
             <FieldInput value={name} onChange={setName} placeholder="z.B. Girokonto" />
@@ -138,7 +138,7 @@ function AccountEditDialog({ account, groups, onClose }: {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <FieldLabel>Kontotyp</FieldLabel>
             <FieldSelect
@@ -166,7 +166,7 @@ function AccountEditDialog({ account, groups, onClose }: {
         {account.is_virtual && (
           <div className="pt-3 border-t border-border">
             <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-3">Kontostand</div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <FieldLabel>Stand in €</FieldLabel>
                 <FieldInput value={anchorBalance} onChange={setAnchorBalance} placeholder="z. B. 12.500,00" />
@@ -192,7 +192,7 @@ function AccountEditDialog({ account, groups, onClose }: {
               <FieldLabel>IBAN</FieldLabel>
               <FieldInput value={iban} onChange={setIban} placeholder="DE89 3704 0044 0532 0130 00" />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <FieldLabel>BIC / SWIFT</FieldLabel>
                 <FieldInput value={bic} onChange={setBic} placeholder="COBADEFFXXX" />
@@ -227,7 +227,7 @@ function AccountEditDialog({ account, groups, onClose }: {
         <div className="pt-3 border-t border-border">
           <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-3">Weitere Angaben</div>
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <FieldLabel>Kontoinhaber</FieldLabel>
                 <FieldInput value={holder} onChange={setHolder} placeholder="Max Mustermann" />
@@ -435,7 +435,7 @@ function AccountCard({ account, groups }: { account: Account; groups: AccountGro
         {confirmDelete && (
           <div className="mb-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-[12px] text-red-500">
             {account.is_virtual
-              ? `Konto löschen? Die ${account.linked_count} zugeordneten Buchungen bleiben erhalten und zählen wieder als normale Buchungen. Nochmal klicken zum Bestätigen.`
+              ? `Konto löschen? Die ${account.linked_count} zugeordneten Buchungen bleiben erhalten, als Umbuchung ohne Gegenkonto: Sie zählen nirgends mit, bis du sie wieder zuordnest. Nochmal klicken zum Bestätigen.`
               : `Konto und ${account.transaction_count} Buchungen löschen? Nochmal klicken zum Bestätigen.`}
           </div>
         )}

@@ -27,6 +27,7 @@ export function useSaveApiKey() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['apiKey'] });
       qc.invalidateQueries({ queryKey: ['aiModel'] });
+      qc.invalidateQueries({ queryKey: ['modelBrowser'] });
     },
   });
 }
@@ -38,6 +39,7 @@ export function useDeleteApiKey() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['apiKey'] });
       qc.invalidateQueries({ queryKey: ['aiModel'] });
+      qc.invalidateQueries({ queryKey: ['modelBrowser'] });
     },
   });
 }
@@ -711,10 +713,7 @@ export function useCreateAccountGroup() {
   return useMutation({
     mutationFn: (data: { name: string; accountIds?: number[] }) =>
       apiPost<AccountGroup>('/account-groups', data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accountGroups'] });
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -723,14 +722,7 @@ export function useUpdateAccountGroup() {
   return useMutation({
     mutationFn: ({ id, ...data }: { id: number; name?: string; account_type?: string; is_active?: boolean }) =>
       apiPatch<AccountGroup>(`/account-groups/${id}`, data),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accountGroups'] });
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-      qc.invalidateQueries({ queryKey: ['summary'] });
-      qc.invalidateQueries({ queryKey: ['monthly'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -738,10 +730,7 @@ export function useDeleteAccountGroup() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => apiDelete<{ success: boolean }>(`/account-groups/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accountGroups'] });
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -750,10 +739,7 @@ export function useAddAccountsToGroup() {
   return useMutation({
     mutationFn: ({ groupId, accountIds }: { groupId: number; accountIds: number[] }) =>
       apiPost<{ success: boolean }>(`/account-groups/${groupId}/accounts`, { accountIds }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accountGroups'] });
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -762,10 +748,7 @@ export function useRemoveAccountFromGroup() {
   return useMutation({
     mutationFn: ({ groupId, accountId }: { groupId: number; accountId: number }) =>
       apiDelete<{ success: boolean }>(`/account-groups/${groupId}/accounts/${accountId}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accountGroups'] });
-      qc.invalidateQueries({ queryKey: ['accounts'] });
-    },
+    onSuccess: () => invalidateTransactionData(qc),
   });
 }
 
@@ -799,6 +782,7 @@ export function useCreateCategoryRule() {
       apiPost<CategoryRule>('/category-rules', data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['categoryRules'] });
+      qc.invalidateQueries({ queryKey: ['categoryList'] });
       qc.invalidateQueries({ queryKey: ['categoryOverview'] });
     },
   });
@@ -811,6 +795,7 @@ export function useUpdateCategoryRule() {
       apiPatch<CategoryRule>(`/category-rules/${id}`, data),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['categoryRules'] });
+      qc.invalidateQueries({ queryKey: ['categoryList'] });
       qc.invalidateQueries({ queryKey: ['categoryOverview'] });
     },
   });

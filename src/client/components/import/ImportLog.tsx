@@ -148,7 +148,7 @@ function ImportTransactionTable({ transactions }: { transactions: ImportTransact
       <div className="px-4 py-2.5 bg-surface-3/30 flex items-center gap-4 text-[11px] text-text-3">
         <span>{transactions.length} Transaktionen</span>
         <span className="text-accent">+{creditCount} Eingänge</span>
-        <span className="text-exp-red">-{debitCount} Ausgänge</span>
+        <span className="text-exp-red">−{debitCount} Ausgänge</span>
         <span className="ml-auto font-medium text-text-2">
           Saldo: <span className={totalAmount >= 0 ? 'text-accent' : 'text-exp-red'}>
             {totalAmount >= 0 ? '+' : ''}{totalAmount.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
@@ -157,8 +157,8 @@ function ImportTransactionTable({ transactions }: { transactions: ImportTransact
       </div>
 
       {/* Transaction rows */}
-      <div className="max-h-[400px] overflow-y-auto">
-        <table className="w-full text-[12px]">
+      <div className="max-h-[400px] overflow-auto">
+        <table className="w-full min-w-[560px] text-[12px]">
           <thead className="sticky top-0 bg-surface-2">
             <tr className="text-text-3 text-left">
               <th className="px-4 py-2 font-medium">Datum</th>

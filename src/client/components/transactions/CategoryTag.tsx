@@ -65,13 +65,15 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
     setPos({ top, left });
   }, [anchor]);
 
+  const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
   // Esc schließt nur die Auswahl (nicht das Seitenpanel dahinter), Klick außerhalb schließt
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); onClose(); }
     };
     const onDown = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) onClose(); };
-    const onScroll = (e: Event) => { if (!boxRef.current?.contains(e.target as Node)) onClose(); };
+    // Auf Touch-Geräten verschiebt die Bildschirmtastatur die Seite: Dort schließt nur das Tippen daneben
+    const onScroll = (e: Event) => { if (!coarse && !boxRef.current?.contains(e.target as Node)) onClose(); };
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('mousedown', onDown, true);
     window.addEventListener('scroll', onScroll, true);
@@ -80,7 +82,7 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
       window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('scroll', onScroll, true);
     };
-  }, [onClose]);
+  }, [onClose, coarse]);
 
   useEffect(() => { setActive(0); }, [query]);
 
@@ -152,7 +154,7 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
     >
       <div className="p-2 border-b border-border">
         <input
-          autoFocus
+          autoFocus={!coarse}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
