@@ -1,23 +1,21 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, Archive } from 'lucide-react';
 import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview } from '../../api/hooks';
-import { fmt } from '../../lib/format';
+import { formatEUR } from '../../lib/format';
 import { useToast } from '../layout/Toast';
+import { IconButton } from '../ui/Button';
+import { EmptyState } from '../ui/States';
 import { RuleList } from './RuleList';
 import { RuleForm } from './RuleForm';
 import { DeleteCategoryDialog } from './DeleteCategoryDialog';
 import type { FilterState } from '../../lib/filterContext';
 
-interface Props {
-  filters?: FilterState;
-}
-
-export function CategoryOverviewTable({ filters }: Props) {
+export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
   const { data: overview = [] } = useCategoryOverview(filters);
   const { data: rules = [] } = useCategoryRules();
   const createRule = useCreateCategoryRule();
   const updateCategory = useUpdateCategoryMeta();
-  const { toast } = useToast();
+  const { toast, toastError } = useToast();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [addingFor, setAddingFor] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<number | null>(null);
@@ -44,7 +42,7 @@ export function CategoryOverviewTable({ filters }: Props) {
       { id: cat.category_id, name: trimmed },
       {
         onSuccess: () => { toast('Kategorie umbenannt'); setRenamingId(null); },
-        onError: (err) => toast('Fehler: ' + err.message, 'error'),
+        onError: (err) => toastError(err),
       },
     );
   };
@@ -53,7 +51,6 @@ export function CategoryOverviewTable({ filters }: Props) {
 
   return (
     <div className="space-y-1">
-      {/* Header — desktop only */}
       <div className="hidden md:grid grid-cols-[1fr_80px_100px_100px_60px_80px] gap-2 px-4 py-2 text-[11px] uppercase tracking-wider text-text-3 font-semibold">
         <div>Kategorie</div>
         <div className="text-right">Buchungen</div>
@@ -71,7 +68,6 @@ export function CategoryOverviewTable({ filters }: Props) {
 
         return (
           <div key={cat.category_id} className={`bg-surface rounded-xl border border-border ${isEmpty ? 'opacity-60' : ''}`}>
-            {/* ── Desktop row ── */}
             <div
               className="hidden md:grid grid-cols-[1fr_80px_100px_100px_60px_80px] gap-2 items-center px-4 py-3 cursor-pointer hover:bg-surface-2/50 transition-colors"
               onClick={() => !isRenaming && toggle(cat.category)}
@@ -87,10 +83,10 @@ export function CategoryOverviewTable({ filters }: Props) {
               />
               <div className="text-[13px] text-text-2 text-right">{cat.tx_count}</div>
               <div className="text-[13px] text-exp-red text-right font-medium">
-                {cat.total_debit > 0 ? fmt(cat.total_debit) : '—'}
+                {cat.total_debit > 0 ? formatEUR(cat.total_debit) : '–'}
               </div>
               <div className="text-[13px] text-accent text-right font-medium">
-                {cat.total_credit > 0 ? fmt(cat.total_credit) : '—'}
+                {cat.total_credit > 0 ? formatEUR(cat.total_credit) : '–'}
               </div>
               <div className="text-[13px] text-text-2 text-right">{cat.rule_count}</div>
               <ActionButtons
@@ -101,12 +97,10 @@ export function CategoryOverviewTable({ filters }: Props) {
               />
             </div>
 
-            {/* ── Mobile row ── */}
             <div
               className="md:hidden px-4 py-3 cursor-pointer hover:bg-surface-2/50 transition-colors"
               onClick={() => !isRenaming && toggle(cat.category)}
             >
-              {/* Line 1: name + actions */}
               <div className="flex items-center justify-between gap-2">
                 <CategoryName
                   cat={cat}
@@ -124,22 +118,20 @@ export function CategoryOverviewTable({ filters }: Props) {
                   setDeleteTarget={setDeleteTarget}
                 />
               </div>
-              {/* Line 2: stats */}
               <div className="flex items-center gap-3 mt-2 text-[12px] flex-wrap">
-                <span className="text-text-2">{cat.tx_count} Buch.</span>
+                <span className="text-text-2">{cat.tx_count} {cat.tx_count === 1 ? 'Buchung' : 'Buchungen'}</span>
                 {cat.total_debit > 0 && (
-                  <span className="text-exp-red font-medium">&minus; {fmt(cat.total_debit)}</span>
+                  <span className="text-exp-red font-medium">{formatEUR(-cat.total_debit)}</span>
                 )}
                 {cat.total_credit > 0 && (
-                  <span className="text-accent font-medium">+ {fmt(cat.total_credit)}</span>
+                  <span className="text-accent font-medium">{formatEUR(cat.total_credit, { sign: true })}</span>
                 )}
                 {cat.rule_count > 0 && (
-                  <span className="text-text-3">{cat.rule_count} Regeln</span>
+                  <span className="text-text-3">{cat.rule_count} {cat.rule_count === 1 ? 'Regel' : 'Regeln'}</span>
                 )}
               </div>
             </div>
 
-            {/* ── Expanded area ── */}
             {isExpanded && (
               <div className="px-4 pb-4 border-t border-border/60">
                 <div className="pt-3">
@@ -157,7 +149,7 @@ export function CategoryOverviewTable({ filters }: Props) {
                         onSubmit={(data) => {
                           createRule.mutate(data, {
                             onSuccess: () => { toast('Regel erstellt'); setAddingFor(null); },
-                            onError: (err) => toast('Fehler: ' + err.message, 'error'),
+                            onError: (err) => toastError(err),
                           });
                         }}
                         onCancel={() => setAddingFor(null)}
@@ -178,9 +170,7 @@ export function CategoryOverviewTable({ filters }: Props) {
         );
       })}
 
-      {overview.length === 0 && (
-        <div className="text-center py-12 text-text-3 text-[14px]">Keine Kategorien vorhanden</div>
-      )}
+      {overview.length === 0 && <EmptyState title="Noch keine Kategorien" />}
 
       {deleteTarget && (
         <DeleteCategoryDialog
@@ -192,8 +182,6 @@ export function CategoryOverviewTable({ filters }: Props) {
     </div>
   );
 }
-
-/* ─── Sub-components ─────────────────────────────────────────────────── */
 
 function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue, submitRename, setRenamingId }: {
   cat: CategoryOverview;
@@ -223,8 +211,8 @@ function CategoryName({ cat, isExpanded, isRenaming, renameValue, setRenameValue
             autoFocus
             className="flex-1 min-w-0 text-[13px] font-medium bg-transparent border border-accent/40 rounded-sm px-2 py-0.5 outline-hidden text-text"
           />
-          <button onClick={() => submitRename(cat)} className="text-accent hover:text-accent/80"><Check size={14} /></button>
-          <button onClick={() => setRenamingId(null)} className="text-text-3 hover:text-text"><X size={14} /></button>
+          <IconButton tone="accent" title="Speichern" onClick={() => submitRename(cat)}><Check size={14} /></IconButton>
+          <IconButton title="Abbrechen" onClick={() => setRenamingId(null)}><X size={14} /></IconButton>
         </div>
       ) : (
         <>
@@ -250,20 +238,8 @@ function ActionButtons({ cat, show, startRename, setDeleteTarget }: {
 
   return (
     <div className="flex items-center gap-1 shrink-0">
-      <button
-        onClick={(e) => startRename(cat, e)}
-        className="p-1.5 rounded-lg text-text-3 hover:text-accent hover:bg-accent/10 transition-colors"
-        title="Umbenennen"
-      >
-        <Pencil size={14} />
-      </button>
-      <button
-        onClick={(e) => { e.stopPropagation(); setDeleteTarget(cat); }}
-        className="p-1.5 rounded-lg text-text-3 hover:text-red-500 hover:bg-red-500/10 transition-colors"
-        title="Löschen"
-      >
-        <Trash2 size={14} />
-      </button>
+      <IconButton tone="accent" title="Umbenennen" onClick={(e) => startRename(cat, e)}><Pencil size={14} /></IconButton>
+      <IconButton tone="danger" title="Löschen" onClick={(e) => { e.stopPropagation(); setDeleteTarget(cat); }}><Trash2 size={14} /></IconButton>
     </div>
   );
 }

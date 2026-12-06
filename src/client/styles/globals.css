@@ -46,21 +46,14 @@
   }
 }
 
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
-
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
+/* Rahmen ohne eigene Farbe bekommen die Theme-Rahmenfarbe (v4 nimmt sonst die Textfarbe) */
 @layer base {
   *,
   ::after,
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
+    border-color: var(--color-border);
   }
 
   /* Platzhalterfarbe wie in v3 (v4: aktuelle Textfarbe mit 50 %) */
@@ -82,9 +75,9 @@
 }
 
 body {
-  background: #F7F6F3;
-  color: #1C1917;
-  font-family: 'DM Sans', system-ui, sans-serif;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-body);
   font-size: 14px;
   line-height: 1.6;
   min-height: 100vh;
@@ -96,29 +89,11 @@ body {
   position: relative;
 }
 
-/* Scrollbar */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: #D4D2CB; border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #A8A29E; }
+::-webkit-scrollbar-thumb { background: var(--color-border-2); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #a8a29e; }
 
-/* Loading spinner */
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-.spinner {
-  display: inline-block;
-  width: 18px;
-  height: 18px;
-  border: 2px solid #E5E3DC;
-  border-top-color: #0D9373;
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-  margin-right: 8px;
-  vertical-align: middle;
-}
-
-/* File import animations */
 @keyframes fadeSlideUp {
   from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
@@ -127,24 +102,6 @@ body {
   animation: fadeSlideUp 0.3s ease-out both;
 }
 
-/* Dialog minimize animation — flies to floating indicator */
-@keyframes dialogMinimize {
-  0% { opacity: 1; transform: translate(0, 0) scale(1); border-radius: 1rem; }
-  100% { opacity: 0; transform: translate(var(--min-dx, 0px), var(--min-dy, 30vh)) scale(0.08); border-radius: 3rem; }
-}
-.animate-dialog-minimize {
-  animation: dialogMinimize 0.35s cubic-bezier(0.4, 0, 0.7, 0.2) forwards;
-  pointer-events: none;
-}
-@keyframes backdropFadeOut {
-  from { opacity: 1; }
-  to { opacity: 0; }
-}
-.animate-backdrop-fade-out {
-  animation: backdropFadeOut 0.3s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-}
-
-/* Filter dropdown animation */
 @keyframes dropdownIn {
   from { opacity: 0; transform: translateY(-4px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -169,17 +126,16 @@ body {
   animation: slideInLeft 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-/* Hide scrollbar for horizontal scroll */
+/* Horizontal scrollbar ohne sichtbare Leiste */
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
-/* Selection */
 ::selection {
-  background: rgba(13, 147, 115, 0.15);
-  color: #1C1917;
+  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  color: var(--color-text);
 }
 
-/* Chat markdown styling */
+/* Markdown in Chat-Antworten */
 .chat-markdown p { margin: 0.35em 0; }
 .chat-markdown p:first-child { margin-top: 0; }
 .chat-markdown p:last-child { margin-bottom: 0; }
@@ -187,7 +143,7 @@ body {
 .chat-markdown em { font-style: italic; }
 .chat-markdown ul, .chat-markdown ol { margin: 0.4em 0; padding-left: 1.4em; }
 .chat-markdown li { margin: 0.15em 0; }
-.chat-markdown li::marker { color: #A8A29E; }
+.chat-markdown li::marker { color: var(--color-text-3); }
 .chat-markdown h1, .chat-markdown h2, .chat-markdown h3, .chat-markdown h4 {
   font-weight: 700;
   margin: 0.6em 0 0.3em;
@@ -224,7 +180,7 @@ body {
   font-size: 0.92em;
 }
 .chat-markdown th, .chat-markdown td {
-  border: 1px solid #E5E3DC;
+  border: 1px solid var(--color-border);
   padding: 0.35em 0.6em;
   text-align: left;
 }
@@ -234,17 +190,17 @@ body {
 }
 .chat-markdown hr {
   border: none;
-  border-top: 1px solid #E5E3DC;
+  border-top: 1px solid var(--color-border);
   margin: 0.6em 0;
 }
 .chat-markdown blockquote {
-  border-left: 3px solid #0D9373;
+  border-left: 3px solid var(--color-accent);
   padding-left: 0.8em;
   margin: 0.4em 0;
-  color: #78716C;
+  color: var(--color-text-2);
 }
 .chat-markdown a {
-  color: #0D9373;
+  color: var(--color-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

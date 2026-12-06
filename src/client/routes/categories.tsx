@@ -5,6 +5,8 @@ import { CategoryOverviewTable } from '../components/categories/CategoryOverview
 import { useCategoryOverview, useCreateCategory, useSuggestions, useApplyRules } from '../api/hooks';
 import { useToast } from '../components/layout/Toast';
 import { useFilters } from '../lib/filterContext';
+import { keepGlobalSearch } from '../lib/urlState';
+import { Button } from '../components/ui/Button';
 
 export const Route = createFileRoute('/categories')({
   component: CategoriesPage,
@@ -19,7 +21,7 @@ function CategoriesPage() {
   const { data: suggestions } = useSuggestions();
   const applyRules = useApplyRules();
   const [rulePreview, setRulePreview] = useState<{ changed: number; summary: { change: string; count: number }[] } | null>(null);
-  const { toast } = useToast();
+  const { toast, toastError } = useToast();
 
   const sonstigesEntry = overview.find(c => c.category === 'Sonstiges');
   const sonstigesCount = sonstigesEntry?.tx_count ?? 0;
@@ -33,34 +35,31 @@ function CategoriesPage() {
         setNewName('');
         setShowCreate(false);
       },
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
+      onError: (err) => toastError(err),
     });
   };
 
   return (
     <div>
       <div className="mb-5 flex items-center justify-between gap-3 flex-wrap">
-        <button
-          onClick={() => setShowCreate(true)}
-          className="px-4 py-2 text-[13px] font-medium text-text bg-surface border border-border rounded-xl hover:bg-surface-2/50 transition-colors inline-flex items-center gap-2"
-        >
-          <Plus size={14} />
+        <Button variant="secondary" onClick={() => setShowCreate(true)} icon={<Plus size={14} />} className="bg-surface">
           Neue Kategorie
-        </button>
+        </Button>
         <div className="flex items-center gap-2 flex-wrap">
-          <button
+          <Button
+            variant="secondary"
+            className="bg-surface"
             onClick={() => applyRules.mutate(true, { onSuccess: (r) => setRulePreview(r) })}
             disabled={applyRules.isPending}
-            className="px-4 py-2 text-[13px] font-medium text-text bg-surface border border-border rounded-xl hover:bg-surface-2/50 transition-colors inline-flex items-center gap-2"
             title="Alle Regeln erneut auf nicht festgeschriebene Buchungen anwenden"
+            icon={<RefreshCw size={14} className={applyRules.isPending ? 'animate-spin' : ''} />}
           >
-            <RefreshCw size={14} className={applyRules.isPending ? 'animate-spin' : ''} />
             Regeln anwenden
-          </button>
+          </Button>
           <Link
             to="/review"
-            search={(prev: any) => prev}
-            className="px-4 py-2 text-[13px] font-medium text-white bg-accent rounded-xl hover:bg-accent/90 transition-colors inline-flex items-center gap-2"
+            search={keepGlobalSearch}
+            className="px-3.5 py-2 text-[13px] font-medium text-white bg-accent rounded-lg hover:bg-accent-2 transition-colors inline-flex items-center gap-2"
           >
             <Sparkles size={14} />
             KI-Vorschläge prüfen
@@ -86,15 +85,16 @@ function CategoriesPage() {
               <ul className="text-[12px] text-text-2 space-y-0.5 mb-3 max-h-40 overflow-y-auto">
                 {rulePreview.summary.map(s => <li key={s.change}>{s.count}× {s.change}</li>)}
               </ul>
-              <div className="text-[11px] text-text-3 mb-3">Von dir festgelegte Kategorien bleiben unverändert.</div>
+              <div className="text-[11px] text-text-3 mb-3">Festgeschriebene Buchungen bleiben unverändert.</div>
               <div className="flex gap-2">
-                <button
+                <Button
+                  size="sm"
+                  busy={applyRules.isPending}
                   onClick={() => applyRules.mutate(false, { onSuccess: (r) => { toast(`${r.changed} Buchungen aktualisiert`); setRulePreview(null); } })}
-                  className="px-3 py-1.5 text-[12px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90"
                 >
                   Übernehmen
-                </button>
-                <button onClick={() => setRulePreview(null)} className="px-3 py-1.5 text-[12px] text-text-3 hover:text-text">Abbrechen</button>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setRulePreview(null)}>Abbrechen</Button>
               </div>
             </>
           )}
@@ -108,23 +108,12 @@ function CategoriesPage() {
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') handleCreate(); if (e.key === 'Escape') { setShowCreate(false); setNewName(''); } }}
-            placeholder="Kategoriename..."
+            placeholder="Kategoriename…"
             autoFocus
             className="flex-1 text-[13px] bg-transparent border-none outline-hidden text-text placeholder:text-text-3"
           />
-          <button
-            onClick={handleCreate}
-            disabled={!newName.trim() || createCategory.isPending}
-            className="px-3 py-1.5 text-[12px] font-medium text-white bg-accent rounded-lg hover:bg-accent/90 disabled:opacity-40 transition-colors"
-          >
-            Erstellen
-          </button>
-          <button
-            onClick={() => { setShowCreate(false); setNewName(''); }}
-            className="px-3 py-1.5 text-[12px] text-text-3 hover:text-text transition-colors"
-          >
-            Abbrechen
-          </button>
+          <Button size="sm" onClick={handleCreate} disabled={!newName.trim()} busy={createCategory.isPending}>Erstellen</Button>
+          <Button size="sm" variant="ghost" onClick={() => { setShowCreate(false); setNewName(''); }}>Abbrechen</Button>
         </div>
       )}
 

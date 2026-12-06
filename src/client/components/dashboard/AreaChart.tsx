@@ -9,7 +9,9 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import { fmt, formatEUR } from '../../lib/format';
+import { formatEUR, monthShort } from '../../lib/format';
+import { C, alpha } from '../../lib/colors';
+import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend);
@@ -20,32 +22,25 @@ interface AreaChartProps {
   onMonthClick?: (month: string) => void;
 }
 
-function formatMonth(m: string, withYear = false) {
-  const [year, month] = m.split('-');
-  const names = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
-  const name = names[parseInt(month) - 1] || m;
-  return withYear ? `${name} ${year.slice(2)}` : name;
-}
 
 export function AreaChart({ data, onMonthClick }: AreaChartProps) {
-  if (!data.length) {
-    return <div className="text-text-3 text-sm text-center py-16">Keine Daten vorhanden</div>;
-  }
+  if (!data.length) return <EmptyState title="Keine Buchungen im Zeitraum" className="py-16" />;
+  const multiYear = new Set(data.map(d => d.month.slice(0, 4))).size > 1;
 
   return (
     <ChartBox className="h-[280px] xl:h-auto xl:flex-1 xl:min-h-[280px]">
       <Line
         data={{
-          labels: data.map((r) => formatMonth(r.month, new Set(data.map(d => d.month.slice(0, 4))).size > 1)),
+          labels: data.map((r) => monthShort(r.month, multiYear)),
           datasets: [
             {
               label: 'Einnahmen',
               data: data.map((r) => Number(r.income) || 0),
-              borderColor: '#0D9373',
+              borderColor: C.accent,
               backgroundColor: (ctx) => {
                 const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280);
-                gradient.addColorStop(0, 'rgba(13,147,115,0.12)');
-                gradient.addColorStop(1, 'rgba(13,147,115,0.0)');
+                gradient.addColorStop(0, alpha(C.accent, 0.12));
+                gradient.addColorStop(1, alpha(C.accent, 0));
                 return gradient;
               },
               fill: true,
@@ -53,18 +48,18 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               borderWidth: 2.5,
               pointRadius: 0,
               pointHoverRadius: 5,
-              pointHoverBackgroundColor: '#0D9373',
-              pointHoverBorderColor: '#FFFFFF',
+              pointHoverBackgroundColor: C.accent,
+              pointHoverBorderColor: C.surface,
               pointHoverBorderWidth: 2,
             },
             {
               label: 'Ausgaben',
               data: data.map((r) => Number(r.expenses) || 0),
-              borderColor: '#DC5944',
+              borderColor: C.red,
               backgroundColor: (ctx) => {
                 const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280);
-                gradient.addColorStop(0, 'rgba(220,89,68,0.08)');
-                gradient.addColorStop(1, 'rgba(220,89,68,0.0)');
+                gradient.addColorStop(0, alpha(C.red, 0.08));
+                gradient.addColorStop(1, alpha(C.red, 0));
                 return gradient;
               },
               fill: true,
@@ -72,8 +67,8 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               borderWidth: 2.5,
               pointRadius: 0,
               pointHoverRadius: 5,
-              pointHoverBackgroundColor: '#DC5944',
-              pointHoverBorderColor: '#FFFFFF',
+              pointHoverBackgroundColor: C.red,
+              pointHoverBorderColor: C.surface,
               pointHoverBorderWidth: 2,
             },
           ],
@@ -96,7 +91,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
           plugins: {
             legend: {
               labels: {
-                color: '#78716C',
+                color: C.text2,
                 font: { family: 'DM Sans', size: 12 },
                 boxWidth: 12,
                 boxHeight: 2,
@@ -105,10 +100,10 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               },
             },
             tooltip: {
-              backgroundColor: '#FFFFFF',
-              titleColor: '#1C1917',
-              bodyColor: '#78716C',
-              borderColor: '#E5E3DC',
+              backgroundColor: C.surface,
+              titleColor: C.text,
+              bodyColor: C.text2,
+              borderColor: C.border,
               borderWidth: 1,
               padding: 14,
               titleFont: { family: 'Bricolage Grotesque', size: 13, weight: 'bold' as const },
@@ -119,14 +114,14 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               boxPadding: 4,
               cornerRadius: 10,
               callbacks: {
-                label: (ctx) => `  ${ctx.dataset.label}: ${fmt(ctx.parsed.y)}`,
+                label: (ctx) => `  ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y)}`,
               },
             },
           },
           scales: {
             x: {
               ticks: {
-                color: '#A8A29E',
+                color: C.text3,
                 font: { family: 'DM Sans', size: 11 },
               },
               grid: { display: false },
@@ -135,12 +130,12 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
             y: {
               beginAtZero: true,
               ticks: {
-                color: '#7F7872',
+                color: C.text3,
                 font: { family: 'DM Sans', size: 11 },
                 callback: (v) => formatEUR(v as number, { decimals: 0 }),
                 maxTicksLimit: 5,
               },
-              grid: { color: '#F0EFEB', drawTicks: false },
+              grid: { color: C.surface2, drawTicks: false },
               border: { display: false },
             },
           },

@@ -1,23 +1,26 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { Loader2, ArrowLeftRight, X } from 'lucide-react';
+import { ArrowLeftRight, X } from 'lucide-react';
 import {
   useTransactionPage, useCategoryList, useBulkUpdateTransactions, useRestoreTransactions,
   transactionQueryString, transactionFilterObject, type Transaction, type TxSnapshot,
 } from '../api/hooks';
-import { FilterBar, TX_FILTER_DEFAULTS, type TxFilterState } from '../components/transactions/FilterBar';
+import { FilterBar } from '../components/transactions/FilterBar';
 import { TransactionTable } from '../components/transactions/TransactionTable';
 import { TransactionDrawer } from '../components/transactions/TransactionDrawer';
 import { useFilters } from '../lib/filterContext';
-import { useUrlState } from '../lib/urlState';
-import { formatEUR, fmtDate } from '../lib/format';
+import { useUrlState, validateTxSearch, TX_FILTER_DEFAULTS, type TxFilterState } from '../lib/urlState';
+import { CATEGORY_SOURCE_LABELS } from '../lib/labels';
+import { Button } from '../components/ui/Button';
+import { EmptyState, Loading } from '../components/ui/States';
+import { formatEUR, fmtDate, monthLong } from '../lib/format';
 import { useToast } from '../components/layout/Toast';
 
 export const Route = createFileRoute('/transactions')({
+  validateSearch: validateTxSearch,
   component: TransactionsPage,
 });
 
-const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const LABELS: Record<string, (v: string) => string> = {
   search: (v) => `Suche „${v}“`,
   direction: (v) => (v === 'credit' ? 'nur Einnahmen' : 'nur Ausgaben'),
@@ -25,7 +28,7 @@ const LABELS: Record<string, (v: string) => string> = {
   counterparty: (v) => `Empfänger ${v}`,
   min: (v) => `ab ${v} €`,
   max: (v) => `bis ${v} €`,
-  source: (v) => ({ user: 'von dir gesetzt', ai: 'von der KI', rule: 'durch Regel', none: 'unbestimmt' }[v] || v),
+  source: (v) => `Kategorie: ${CATEGORY_SOURCE_LABELS[v] ?? v}`,
   transfer: (v) => ({ only: 'nur Umbuchungen', open: 'Umbuchungen ohne Gegenkonto' }[v] || 'ohne Umbuchungen'),
   import_id: () => 'aus einem Import',
 };
@@ -135,17 +138,17 @@ function TransactionsPage() {
   // Aktive Filter für den Leerzustand benennen
   const activeFilters = [
     ...(Object.keys(LABELS) as (keyof TxFilterState)[]).filter(k => f[k]).map(k => LABELS[k](f[k])),
-    ...(globalFilters.month && globalFilters.year ? [`${MONTHS[parseInt(globalFilters.month) - 1]} ${globalFilters.year}`] : globalFilters.year ? [`Jahr ${globalFilters.year}`] : []),
+    ...(globalFilters.month && globalFilters.year ? [monthLong(`${globalFilters.year}-${globalFilters.month.padStart(2, '0')}`)] : globalFilters.year ? [`Jahr ${globalFilters.year}`] : []),
     ...(globalFilters.dateFrom || globalFilters.dateTo ? [`Zeitraum ${globalFilters.dateFrom ? fmtDate(globalFilters.dateFrom) : '…'} – ${globalFilters.dateTo ? fmtDate(globalFilters.dateTo) : '…'}`] : []),
     ...(globalFilters.account ? ['ausgewähltes Konto'] : []),
   ];
-  const pageFilterActive = Object.entries(f).some(([k, v]) => k !== 'sort' && k !== 'order' && v !== (TX_FILTER_DEFAULTS as any)[k]);
+  const pageFilterActive = (Object.keys(TX_FILTER_DEFAULTS) as (keyof TxFilterState)[]).some(k => k !== 'sort' && k !== 'order' && f[k] !== TX_FILTER_DEFAULTS[k]);
 
   return (
     <>
       <FilterBar value={f} onChange={setF} categories={categoryList} exportHref={`/api/transactions/export.csv?${qs}`} />
 
-      {/* Kennzahlen zum aktuellen Filter (Summen ohne Umbuchungen, wie im Dashboard) */}
+      {/* Summen ohne Umbuchungen, wie in der Übersicht */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 mb-3 text-[13px]">
         <span className="text-text font-semibold">{head ? total.toLocaleString('de-DE') : '…'} Buchungen</span>
         {f.import_id && (
@@ -216,29 +219,16 @@ function TransactionsPage() {
       <div className="bg-surface rounded-2xl shadow-card overflow-hidden">
         <div className="overflow-x-auto">
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-text-3 text-[13px]">
-              <Loader2 size={16} className="animate-spin" /> Lade Buchungen…
-            </div>
+            <Loading label="Lade Buchungen…" className="py-16" />
           ) : items.length === 0 ? (
-            <div className="text-center py-14 px-6">
-              <div className="text-[14px] text-text font-medium mb-1">Keine Buchungen gefunden</div>
-              {activeFilters.length > 0 ? (
-                <>
-                  <div className="text-[13px] text-text-2 mb-4">Aktive Filter: {activeFilters.join(' · ')}</div>
-                  {pageFilterActive && (
-                    <button
-                      onClick={() => setF({ ...TX_FILTER_DEFAULTS, sort: f.sort, order: f.order })}
-                      className="text-[13px] font-medium px-3 py-1.5 rounded-lg bg-accent text-white"
-                    >
-                      Filter zurücksetzen
-                    </button>
-                  )}
-                  {!pageFilterActive && <div className="text-[12px] text-text-3">Zeitraum oder Konto oben ändern.</div>}
-                </>
-              ) : (
-                <div className="text-[13px] text-text-2">Importiere eine Bankdatei, um loszulegen.</div>
-              )}
-            </div>
+            <EmptyState
+              title="Keine Buchungen gefunden"
+              text={activeFilters.length > 0
+                ? <>Aktive Filter: {activeFilters.join(' · ')}{!pageFilterActive && <><br />Zeitraum oder Konto oben ändern.</>}</>
+                : 'Importiere einen Kontoauszug, um loszulegen.'}
+              action={pageFilterActive && <Button onClick={() => setF({ ...TX_FILTER_DEFAULTS, sort: f.sort, order: f.order })}>Filter zurücksetzen</Button>}
+              className="py-14"
+            />
           ) : (
             <TransactionTable
               transactions={items}
@@ -253,11 +243,7 @@ function TransactionsPage() {
           )}
         </div>
         <div ref={sentinel} />
-        {isFetchingNextPage && (
-          <div className="flex items-center justify-center gap-2 py-4 text-text-3 text-[12px]">
-            <Loader2 size={14} className="animate-spin" /> Lade weitere…
-          </div>
-        )}
+        {isFetchingNextPage && <Loading label="Lade weitere…" className="py-4" />}
         {head && !hasNextPage && items.length > 0 && total > 100 && (
           <div className="py-3 text-center text-[12px] text-text-3">Alle {total.toLocaleString('de-DE')} Buchungen geladen</div>
         )}

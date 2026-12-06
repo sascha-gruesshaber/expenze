@@ -1,16 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import { Check, Plus } from 'lucide-react';
 import {
   useBulkUpdateTransactions,
   useCategoryList,
+  useCreateCategoryRule,
   useRestoreTransactions,
   type Transaction,
   type TxSnapshot,
 } from '../../api/hooks';
-import { apiFetch, apiPost } from '../../api/client';
+import { apiFetch } from '../../api/client';
 import { useToast } from '../layout/Toast';
+import { useClickOutside } from '../../lib/useClickOutside';
 
 /**
  * Kategorie-Chip einer Buchung. Klick öffnet eine Schnellauswahl, die sofort speichert;
@@ -39,19 +40,16 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
   const { data: categories = [] } = useCategoryList();
   const bulk = useBulkUpdateTransactions();
   const restore = useRestoreTransactions();
-  const qc = useQueryClient();
-  const { toast } = useToast();
+  const createRule = useCreateCategoryRule();
+  const { toast, toastError } = useToast();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number }>({ top: anchor.bottom + 4, left: anchor.left });
 
   const current = transaction.category || 'Sonstiges';
-  const options = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = q ? categories.filter((c) => c.toLowerCase().includes(q)) : categories;
-    return list;
-  }, [categories, query]);
+  const q = query.trim().toLowerCase();
+  const options = q ? categories.filter((c) => c.toLowerCase().includes(q)) : categories;
   const canCreate = query.trim() !== '' && !categories.some((c) => c.toLowerCase() === query.trim().toLowerCase());
   const total = options.length + (canCreate ? 1 : 0);
 
@@ -66,32 +64,30 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
   }, [anchor]);
 
   const coarse = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
-  // Esc schließt nur die Auswahl (nicht das Seitenpanel dahinter), Klick außerhalb schließt
+  useClickOutside(boxRef, onClose);
+  // Esc schließt nur die Auswahl, nicht das Seitenpanel dahinter
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); onClose(); }
     };
-    const onDown = (e: MouseEvent) => { if (!boxRef.current?.contains(e.target as Node)) onClose(); };
     // Auf Touch-Geräten verschiebt die Bildschirmtastatur die Seite: Dort schließt nur das Tippen daneben
     const onScroll = (e: Event) => { if (!coarse && !boxRef.current?.contains(e.target as Node)) onClose(); };
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('mousedown', onDown, true);
     window.addEventListener('scroll', onScroll, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('scroll', onScroll, true);
     };
   }, [onClose, coarse]);
 
   useEffect(() => { setActive(0); }, [query]);
 
-  // Hinweis: Die Auswahl ist beim Klick auf eine Toast-Aktion schon geschlossen (unmounted). mutate()-Callbacks
-  // würden dann nicht mehr feuern, daher durchgehend mutateAsync.
+  // Beim Klick auf eine Toast-Aktion ist die Auswahl schon geschlossen; mutate()-Callbacks
+  // feuern dann nicht mehr, daher durchgehend mutateAsync.
   const undo = (previous: TxSnapshot[]) =>
     restore.mutateAsync(previous)
       .then(() => toast('Rückgängig gemacht'))
-      .catch((err: Error) => toast('Fehler: ' + err.message, 'error'));
+      .catch((err) => toastError(err));
 
   const pick = async (category: string) => {
     onClose();
@@ -114,28 +110,27 @@ function CategoryPicker({ transaction, anchor, onClose }: { transaction: Transac
             .then((r) => toast(`${r.updated} weitere Buchungen von ${cp} → ${category}`, 'success', {
               actions: [{ label: 'Rückgängig', onClick: () => undo(r.previous) }],
             }))
-            .catch((err: Error) => toast('Fehler: ' + err.message, 'error')),
+            .catch((err) => toastError(err)),
         });
       }
       if (cp) {
         actions.push({
-          label: '+ Regel',
+          label: 'Regel anlegen',
           onClick: async () => {
             try {
-              await apiPost('/category-rules', { category, pattern: cp, match_field: 'counterparty', match_type: 'keyword', priority: 50 });
-              qc.invalidateQueries({ queryKey: ['categoryRules'] });
+              await createRule.mutateAsync({ category, pattern: cp, match_field: 'counterparty', match_type: 'keyword', priority: 50 });
               const r = otherFilter ? await bulk.mutateAsync({ filter: otherFilter, category }).catch(() => null) : null;
               toast(`Regel angelegt: „${cp}“ → ${category}${r?.updated ? ` · ${r.updated} weitere Buchungen geändert` : ''}`, 'success',
                 r?.updated ? { actions: [{ label: 'Buchungen zurücksetzen', onClick: () => undo(r.previous) }] } : {});
-            } catch (err: any) {
-              toast('Fehler: ' + err.message, 'error');
+            } catch (err) {
+              toastError(err);
             }
           },
         });
       }
       toast(`→ ${category}${others > 0 ? ` · ${others} weitere von ${cp} offen` : ''}`, 'success', { actions });
-    } catch (err: any) {
-      toast('Fehler: ' + err.message, 'error');
+    } catch (err) {
+      toastError(err);
     }
   };
 
