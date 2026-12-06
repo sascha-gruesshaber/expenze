@@ -30,12 +30,13 @@ export function ConfirmButton({ message, confirmLabel = 'Löschen', onConfirm, t
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    document.addEventListener('keydown', onKey);
+    // Vor dem Modal abfangen, damit Esc nur die Rückfrage schließt
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('scroll', close, true);
     window.addEventListener('resize', close);
     return () => {
-      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', close, true);
       window.removeEventListener('resize', close);
     };
