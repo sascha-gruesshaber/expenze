@@ -29,7 +29,7 @@ app.use(cors({
   credentials: true,
 }));
 
-// Better Auth handler — must come BEFORE express.json()
+// Better Auth liest den Body selbst: vor express.json()
 app.all('/api/auth/{*splat}', toNodeHandler(auth));
 
 // Dateien kommen als multipart; JSON braucht nur Platz für Chat-Verläufe und CSV-Proben der Vorlagen

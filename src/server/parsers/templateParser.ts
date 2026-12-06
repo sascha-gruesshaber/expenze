@@ -5,9 +5,7 @@ import {
   findHeaderLineIndex, headerCandidateLines, normalizeHeaderLine, sliceFromLine,
 } from './csvUtils.js';
 
-/**
- * Resolve a ColumnMapping to a raw string value from a CSV row.
- */
+/** Rohwert einer Spalte aus einer CSV-Zeile. */
 function resolveColumn(
   mapping: ColumnMapping | undefined,
   headerIndex: Map<string, number>,
@@ -15,7 +13,6 @@ function resolveColumn(
 ): string {
   if (!mapping) return '';
 
-  // joinColumns: concatenate multiple columns
   if (mapping.joinColumns && mapping.joinColumns.length > 0) {
     const parts: string[] = [];
     for (const colName of mapping.joinColumns) {
@@ -28,14 +25,12 @@ function resolveColumn(
     return parts.join(mapping.joinSeparator || ' ') || mapping.defaultValue || '';
   }
 
-  // Try header name lookup
   if (mapping.column) {
-    // Exact match first
     const idx = headerIndex.get(mapping.column);
     if (idx !== undefined && idx < row.length) {
       return row[idx].trim();
     }
-    // Partial match (for garbled encoding like "Empf" matching "Empfänger/Auftraggeber")
+    // Präfix reicht bei kaputter Kodierung („Empf“ für „Empfänger/Auftraggeber“)
     if (mapping.column.length >= 3) {
       for (const [name, colIdx] of headerIndex) {
         if (name.startsWith(mapping.column) && colIdx < row.length) {
@@ -45,7 +40,6 @@ function resolveColumn(
     }
   }
 
-  // Fallback by index
   if (mapping.fallbackIndex !== undefined && mapping.fallbackIndex < row.length) {
     return row[mapping.fallbackIndex].trim();
   }
@@ -102,9 +96,7 @@ function findHeaderRowLine(text: string, config: BankTemplateConfig): number {
   return prefix >= 0 ? prefix : 0;
 }
 
-/**
- * Parse a CSV text using a BankTemplateConfig and return ParsedTransaction[].
- */
+/** CSV-Text mit einer Vorlage lesen. */
 export function parseWithTemplate(
   config: BankTemplateConfig,
   bankName: string,
@@ -128,7 +120,6 @@ export function parseWithTemplate(
     const row = rows[r];
     if (row.length < config.csv.minColumnsPerRow) continue;
 
-    // Resolve all column values
     const cols = config.columns;
     const accountNumber = resolveColumn(cols.account_number, headerIndex, row);
     const iban = resolveColumn(cols.iban, headerIndex, row) || null;
@@ -153,13 +144,11 @@ export function parseWithTemplate(
     const mandateReference = resolveColumn(cols.mandate_reference, headerIndex, row) || null;
     const originalCategory = resolveColumn(cols.original_category, headerIndex, row) || null;
 
-    // Apply typeMap
     if (config.typeMap && typeRaw) {
       typeRaw = config.typeMap[typeRaw] || typeRaw;
     }
     const type = typeRaw || 'Sonstiges';
 
-    // Apply fallbacks
     if (config.fallbacks) {
       for (const fb of config.fallbacks) {
         if (fb.when === 'empty') {
@@ -171,7 +160,7 @@ export function parseWithTemplate(
       }
     }
 
-    // Balance after (signed: negative for debit)
+    // Saldo danach, im Soll negativ
     let balanceAfter: number | null = null;
     const balanceStr = resolveColumn(cols.balance_after, headerIndex, row);
     if (balanceStr) {
@@ -179,8 +168,7 @@ export function parseWithTemplate(
       if (Number.isFinite(parsed.amount)) balanceAfter = parsed.direction === 'debit' ? -parsed.amount : parsed.amount;
     }
 
-    // Interpolate descriptionTemplate
-    // {field} = resolved field value, {_col:Name} = raw column access
+    // {feld} = gelesener Wert, {_col:Name} = Rohwert der Spalte
     const fieldValues: Record<string, string> = {
       account_number: accountNumber,
       iban: iban || '',
@@ -214,7 +202,6 @@ export function parseWithTemplate(
       .substring(0, 400)
       .trim();
 
-    // Hash computation from hashFields
     const hashParts = config.hashFields.map(f => {
       if (f === 'description') return description;
       return fieldValues[f] || '';

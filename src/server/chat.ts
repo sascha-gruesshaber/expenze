@@ -518,7 +518,7 @@ Beispiel: const q1 = aggregate({groupBy: 'category', direction: 'debit', dateFro
   return [...base, runAnalysis];
 }
 
-// ── System prompt ───────────────────────────────────────────────────
+// ── Systemprompt ────────────────────────────────────────────────────
 
 export async function buildSystemPrompt(userId: string): Promise<string> {
   const now = new Date();

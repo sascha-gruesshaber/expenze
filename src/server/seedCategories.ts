@@ -44,7 +44,7 @@ export async function seedDefaultCategoriesForUser(userId: string, userEmail?: s
   const catCount = await prisma.category.count({ where: { userId } });
 
   if (catCount === 0) {
-    console.log(`  Seeding default categories for ${label}...`);
+    console.log(`  Standardkategorien für ${label} anlegen…`);
     for (const cat of DEFAULT_CATEGORIES) {
       await prisma.category.create({
         data: { name: cat.name, is_default: true, category_type: cat.type, userId, created_at: new Date().toISOString() },
@@ -67,7 +67,7 @@ export async function seedDefaultCategoriesForUser(userId: string, userEmail?: s
   const existingNames = new Set(existingCats.map(c => c.name));
   const newCats = DEFAULT_CATEGORIES.filter(c => !existingNames.has(c.name) && !seeded?.categories.includes(c.name));
   if (newCats.length > 0) {
-    console.log(`  Adding ${newCats.length} new default categories for ${label}...`);
+    console.log(`  ${newCats.length} neue Standardkategorien für ${label}…`);
     for (const cat of newCats) {
       await prisma.category.create({
         data: { name: cat.name, is_default: true, category_type: cat.type, userId, created_at: new Date().toISOString() },
@@ -75,7 +75,7 @@ export async function seedDefaultCategoriesForUser(userId: string, userEmail?: s
     }
   }
 
-  // Sync category_type for existing default categories
+  // Art (Fixkosten, Einnahmen …) der Standardkategorien nachziehen
   const typeMap = new Map(DEFAULT_CATEGORIES.map(c => [c.name, c.type]));
   for (const [name, type] of typeMap) {
     if (type !== 'default') {
@@ -92,7 +92,7 @@ export async function seedDefaultCategoriesForUser(userId: string, userEmail?: s
   if (newRules.length > 0) {
     const maxPriority = await prisma.categoryRule.aggregate({ where: { userId }, _max: { priority: true } });
     let nextPriority = Math.max(maxPriority._max.priority || 0, DEFAULT_RULE_BASE) + 10;
-    console.log(`  Adding ${newRules.length} new default rules for ${label}...`);
+    console.log(`  ${newRules.length} neue Standardregeln für ${label}…`);
     for (const rule of newRules) {
       await prisma.categoryRule.create({ data: defaultRuleData(rule, nextPriority, userId) });
       nextPriority += 10;

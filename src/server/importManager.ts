@@ -523,8 +523,9 @@ async function saveGeneratedTemplate(generated: NonNullable<StoredPreview['gener
       },
     });
     invalidateTemplateCache();
-  } catch {
-    // best effort
+  } catch (err) {
+    // Die Vorlage ist nur ein Komfort; der Import selbst ist schon durch
+    console.warn('[Import] KI-Vorlage nicht gespeichert:', (err as Error).message);
   }
 }
 
