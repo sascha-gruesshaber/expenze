@@ -1,0 +1,97 @@
+# Architecture
+
+expenze is one Node process: an Express 5 server with the API, the auth endpoints and (in production) the built React app, plus an in-process import worker. All data lives in one SQLite file accessed through Prisma.
+
+```
+Browser (React SPA) ──/api──▶ Express ──▶ Prisma ──▶ SQLite
+                                 │
+                                 ├─ import worker (same process, jobs in import_log)
+                                 └─ AI provider (OpenRouter / Anthropic / OpenAI / own server), optional
+```
+
+## Code map
+
+| Path | Content |
+|------|---------|
+| `src/server/server.ts` | Startup: CORS, auth handler, API router, static files, startup data fixes, import worker |
+| `src/server/routes/` | One router per area (`accounts`, `analysis`, `categories`, `imports`, `transactions`, `flows`, `insights`, `pdf`, `chat`, …), mounted in `routes/index.ts` behind `requireAuth`; `http.ts` holds `HttpError`, `idParam` and the error middleware |
+| `src/server/parsers/` | File formats: detection (`registry.ts`), CSV templates, MT940, CAMT.052, PDF layout and sandboxed PDF scripts |
+| `src/server/importManager.ts` | Import job state machine and worker |
+| `src/server/pdfLearning.ts`, `pdfAi.ts` | Learning PDF import |
+| `src/server/flows.ts` | Transfers between own accounts, account zones, balances, money flows |
+| `src/server/insights.ts` | Recurring payments, anomalies, month overview with budgets, balance history |
+| `src/server/categorySuggestions.ts` | AI category suggestions for "Sonstiges" |
+| `src/server/aiProvider.ts`, `openrouter.ts` | The only way to call an AI model; ZDR enforcement |
+| `src/server/chat.ts`, `chatScript.ts` | Chat tools, system prompt, QuickJS sandbox for analysis scripts |
+| `src/client/routes/` | File-based TanStack Router pages (`routeTree.gen.ts` is generated) |
+| `src/client/api/` | TanStack Query hooks per area, `client.ts` with the fetch helpers |
+| `src/client/components/ui/` | Shared building blocks: `Modal`, `Button`, `Confirm`, `Field`, `Card`, `Kpi`, `Notice`, loading and empty states |
+| `src/client/lib/` | Formatting (`format.ts`), chart colors, URL state, labels |
+| `prisma/schema.prisma` | Database schema (applied with `prisma db push`) |
+
+## Users and data scoping
+
+Login is passwordless (better-auth with magic links and passkeys). `requireAuth` puts the user id on `req.userId`. Every table that belongs to a user has a `userId` column; transactions belong to a user through their bank account, so raw SQL joins `bank_accounts` and filters on `a.userId`. Built-in import templates are the only shared rows.
+
+A new user gets the default categories and rules (`seedCategories.ts`). Defaults added in later versions are added to existing users once; categories or rules a user deleted do not come back.
+
+## Import
+
+An upload creates a row in `import_log` and returns immediately. The worker processes jobs one by one, so an import survives closing the tab and restarting the server.
+
+```
+queued ─▶ parsing ─▶ conflict          several templates match, the user picks one
+                  ├▶ ai_consent        unknown CSV or a PDF: the user allows the AI to read it
+                  ├▶ template_choice   a learned PDF template is ready: use it or keep using AI
+                  ├▶ needs_review      preview with duplicates, the user confirms
+                  └▶ confirmed ─▶ importing ─▶ done
+any state before done ─▶ discarded;  failures ─▶ error
+```
+
+Files the user doesn't need to look at (known format, no AI involved) can skip `needs_review` ("Automatisch übernehmen").
+
+**Formats.** `registry.ts` detects the format: CSV by its header line, MT940 by the `:20:` tag, CAMT.052 by the XML namespace, PDF by extension. CSV files are parsed by a column-mapping template. For an unknown CSV layout the AI writes such a template once from the first lines of the file (`templateAi.ts`); after that the bank's files import without AI.
+
+**Duplicates.** Each transaction gets a `dedup_key` (account, date, amount, direction). The import counts keys per file and per database and only skips as many as already exist, so two identical purchases on the same day are both kept, and re-importing an overlapping export adds only the new rows.
+
+**Accounts.** Accounts are created from the IBAN or account number in the file. Accounts without statements ("virtual" accounts, e.g. a broker account) can be created by hand; their movements come from the transfers of other accounts.
+
+## Learning PDF import
+
+PDF statements have no fixed format, so expenze learns one parser script per bank layout:
+
+1. Every uploaded PDF is stored as a `PdfSample` (the text layout with x positions, not the file).
+2. Several AI models read the sample independently. If at least two agree and the result matches the statement's opening and closing balance, that reading becomes the sample's reference.
+3. A coder model writes a `parse(doc)` script for the layout and repairs it until it reproduces every reference exactly. Scripts run in a QuickJS sandbox (WebAssembly, 3 s, 64 MB, no I/O).
+4. Each sample the current script reproduces is a proof. With enough proofs (`pdf_proofs_required`, default 5) the template is `ready`; the next import of that bank asks whether to use it. Once the user unlocks it (`active`), the bank's PDFs import without AI.
+5. An active template is only used if its layout anchors are present and the balance check passes; otherwise the AI reads the statement and the template is marked for attention ("Layout geändert?"). Every n-th import (`pdf_spot_check_every`) is checked against the AI again.
+
+With only one AI model, PDFs are still imported (checked against the balance), but no scripts are learned.
+
+## Categories
+
+Each transaction has a category plus its provenance in `category_source` (`rule`, `ai`, `user`, `import`) and a `category_locked` flag.
+
+- **Rules** match keywords, exact text, a regex, the counterparty IBAN or the creditor ID, against counterparty and/or description. Lower priority numbers win; user rules come before default rules.
+- **AI suggestions** group the open transactions in "Sonstiges" by counterparty and suggest a category per group. The user accepts, changes or rejects; rejected groups come back only when new transactions of that counterparty arrive.
+- Whatever the user sets by hand is locked. Rules and AI never change locked rows.
+
+## Transfers and money flows
+
+Accounts have a type that puts them in a zone: everyday (`checking`), `savings`, `investment` or `rental`. A transfer between two own accounts is marked `is_transfer` with the other account in `transfer_account_id`. They are detected from the counterparty IBAN or from the IBANs and names configured on an account, the matching booking on the other account is linked too, and the user can set or correct them by hand (`transfer_locked`).
+
+Transfers are never counted as income or spending. Analyses default to everyday accounts; the Geldflüsse page shows what moved between zones, the savings rate and the balance of accounts without statements, derived from one known balance (`anchor_balance`) plus the transfers.
+
+## Analyses
+
+`/analysis/*` and `/insights/*` compute everything on request with SQL over the user's transactions: month overview with budgets and a projection for the running month, categories over time, daily spending, recurring payments (rhythm detection per counterparty), unusual transactions, balance history. All of them share the same account scope and date filter helpers and exclude transfers.
+
+## AI
+
+All model calls go through `aiProvider.ts`. Each user picks a provider (OpenRouter, Anthropic, OpenAI or an own OpenAI-compatible server); the installation can set a default and a shared key via environment variables. With OpenRouter every request carries `provider.zdr`, and models without a Zero Data Retention endpoint are rejected before any bank data is sent. A shared key from `AI_API_KEY` is only ever sent to the installation's own provider address.
+
+**Chat.** The assistant streams answers over SSE (TanStack AI). Its tools are read-only queries plus `propose*` tools that only return a proposal (category change, rule, budget); the client renders proposals as cards and the user applies them through the normal REST endpoints. For calculations the model writes a short JavaScript that runs in a QuickJS sandbox (15 s, 64 MB, at most 40 tool calls) with the read tools available as functions, so sums and percentages are computed, not guessed.
+
+## Client
+
+The client is a React SPA with TanStack Router (file-based routes) and TanStack Query. Global filters (year, month, account or group, date range) and page filters live in the URL, so every view can be linked and the back button works. All requests send cookies (`credentials: 'include'`); a 401 sends the user to `/login`. Charts use Chart.js and Nivo with the colors from `lib/colors.ts`, which mirror the CSS theme tokens.
