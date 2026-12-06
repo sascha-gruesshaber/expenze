@@ -240,9 +240,10 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
       {/* Konkrete Buchungen */}
       <div className="mt-3 rounded-xl bg-surface-2/50 divide-y divide-border/50">
         {(isLoading && expanded ? s.samples : list).map(t => (
-          <div key={t.id} className="flex items-center gap-3 px-3 py-1.5 text-[12px]">
-            <span className="text-text-3 w-[78px] shrink-0">{fmtDate(t.bu_date)}</span>
-            <span className="text-text-2 truncate flex-1" title={t.text || ''}>{t.text || '—'}</span>
+          <div key={t.id} className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 px-3 py-1.5 text-[12px]">
+            {/* Schmal: der Zweck entscheidet über die Kategorie, also zweizeilig statt abgeschnitten */}
+            <span className="order-first sm:order-none basis-full sm:basis-auto sm:flex-1 min-w-0 text-text-2 line-clamp-2 sm:line-clamp-none sm:truncate" title={t.text || ''}>{t.text || '—'}</span>
+            <span className="order-first text-text-3 flex-1 sm:flex-none sm:w-[78px] shrink-0">{fmtDate(t.bu_date)}</span>
             <span className={`tabular-nums shrink-0 ${t.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
               {t.direction === 'credit' ? '+' : '−'} {formatEUR(t.amount)}
             </span>

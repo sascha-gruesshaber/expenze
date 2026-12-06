@@ -141,11 +141,14 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1 flex items-center gap-2">
                 {selectable && (
-                  <input
-                    type="checkbox" checked={!!selected!.has(tx.id)}
-                    onClick={(e) => { e.stopPropagation(); onToggleSelect!(tx.id, e.shiftKey); }} readOnly
-                    className="accent-accent" aria-label="Auswählen"
-                  />
+                  // Großes Tippziel: ein Fehltipp daneben öffnete sonst die Buchung
+                  <label className="-m-2 p-2 shrink-0 flex items-center" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox" checked={!!selected!.has(tx.id)}
+                      onClick={(e) => { e.stopPropagation(); onToggleSelect!(tx.id, e.shiftKey); }} readOnly
+                      className="accent-accent w-[18px] h-[18px]" aria-label="Auswählen"
+                    />
+                  </label>
                 )}
                 <div className="text-[13px] font-medium text-text truncate">{tx.counterparty || '—'}</div>
                 {isTransfer(tx) && <ArrowLeftRight size={12} className="text-exp-blue shrink-0" />}

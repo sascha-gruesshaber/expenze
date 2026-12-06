@@ -535,7 +535,7 @@ function GroupMemberRow({ member, groupId, groups, allAccounts }: {
           <div className="text-[11px] text-text-3 uppercase tracking-wide font-medium leading-tight">
             {member.bank}
           </div>
-          <div className="text-[13px] font-semibold text-text truncate leading-tight">
+          <div className="text-[13px] font-semibold text-text break-words md:truncate leading-tight">
             {member.name}
           </div>
         </div>
@@ -543,14 +543,14 @@ function GroupMemberRow({ member, groupId, groups, allAccounts }: {
           <span className="text-[11px] text-text-3">{member.transaction_count} Buch.</span>
           <button
             onClick={() => setShowEdit(true)}
-            className="p-1 rounded-md text-text-3 hover:text-accent hover:bg-accent/10 transition-colors opacity-0 group-hover/row:opacity-100"
+            className="p-1 rounded-md text-text-3 hover:text-accent hover:bg-accent/10 transition-colors md:opacity-0 md:group-hover/row:opacity-100"
             title="Bearbeiten"
           >
             <Pencil size={13} />
           </button>
           <button
             onClick={() => removeFromGroup.mutate({ groupId, accountId: member.id })}
-            className="p-1 rounded-md text-text-3 hover:text-red-500 hover:bg-red-500/10 transition-colors opacity-0 group-hover/row:opacity-100"
+            className="p-1 rounded-md text-text-3 hover:text-red-500 hover:bg-red-500/10 transition-colors md:opacity-0 md:group-hover/row:opacity-100"
             title="Aus Gruppe entfernen"
           >
             <X size={14} />

@@ -74,7 +74,7 @@ export function Sidebar() {
       </div>
 
       {/* Nav sections */}
-      <nav className="px-2 flex-1">
+      <nav className="px-2 flex-1 min-h-0 overflow-y-auto">
         {navSections.map((section, idx) => (
           <div key={section.label} className={idx > 0 ? 'mt-4' : ''}>
             {/* Section header */}

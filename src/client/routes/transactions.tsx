@@ -158,7 +158,7 @@ function TransactionsPage() {
       </div>
 
       {selectedCount > 0 && (
-        <div className="sticky top-0 z-20 mb-3 flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-xl bg-text text-surface shadow-card-hover">
+        <div className="sticky top-[62px] z-[5] mb-3 flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-xl bg-text text-surface shadow-card-hover">
           <span className="text-[13px] font-medium">
             {allMatches ? `Alle ${total.toLocaleString('de-DE')} Treffer ausgewählt` : `${selected.size} ausgewählt`}
           </span>

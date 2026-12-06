@@ -248,3 +248,9 @@ body {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* Touch-Geräte: iOS Safari zoomt die Seite bei jedem Eingabefeld unter 16 px Schrift. Ohne Layer, damit
+   die Regel die Tailwind-Utilities (text-[13px]) schlägt. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px !important; }
+}
