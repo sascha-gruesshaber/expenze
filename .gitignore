@@ -1,13 +1,18 @@
 node_modules
-src/generated
-.DS_Store
 dist
-
-.pdfs
-data
-.playwright-mcp
+src/generated
 .tanstack
-*local*
-.env
-.inputs
+
+# Lokale Daten und Einstellungen
+data
 prisma/*.db
+.env
+*.local
+*.local.*
+.claude/settings.local.json
+
+# Werkzeuge
+.DS_Store
+.playwright-mcp
+.pdfs
+.inputs
