@@ -1,7 +1,9 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useState, useEffect } from 'react';
 import { authClient, useSession } from '../lib/auth';
-import { Fingerprint } from 'lucide-react';
+import { Fingerprint, Mail } from 'lucide-react';
+import { Button } from '../components/ui/Button';
+import { inputCls } from '../components/ui/Field';
 
 export const Route = createFileRoute('/login')({
   component: LoginPage,
@@ -30,12 +32,12 @@ function LoginPage() {
         callbackURL: '/dashboard',
       });
       if (authError) {
-        setError(authError.message || 'Fehler beim Senden des Links');
+        setError(authError.message || 'Link konnte nicht gesendet werden');
       } else {
         setSent(true);
       }
     } catch {
-      setError('Verbindung zum Server fehlgeschlagen');
+      setError('Keine Verbindung zum Server');
     } finally {
       setLoading(false);
     }
@@ -53,10 +55,10 @@ function LoginPage() {
         },
       });
       if (authError) {
-        setError(authError.message || 'Passkey-Anmeldung fehlgeschlagen');
+        setError(authError.message || 'Anmeldung mit Passkey hat nicht geklappt');
       }
     } catch {
-      setError('Passkey-Anmeldung fehlgeschlagen');
+      setError('Anmeldung mit Passkey hat nicht geklappt');
     } finally {
       setPasskeyLoading(false);
     }
@@ -75,48 +77,45 @@ function LoginPage() {
         <div className="bg-surface border border-border rounded-xl p-6 shadow-xs">
           {sent ? (
             <div className="text-center py-4">
-              <div className="text-2xl mb-3">&#9993;</div>
-              <h2 className="text-base font-semibold text-text mb-2">Link gesendet!</h2>
+              <Mail size={28} className="mx-auto mb-3 text-accent" />
+              <h2 className="text-base font-semibold text-text mb-2">Link ist unterwegs</h2>
               <p className="text-[13px] text-text-2 leading-relaxed">
-                Prüfe deine E-Mail-Inbox für <span className="font-medium text-text">{email}</span> und klicke auf den Login-Link.
+                Schau in dein Postfach (<span className="font-medium text-text">{email}</span>) und klick auf den Anmeldelink.
               </p>
               <button
                 onClick={() => { setSent(false); setEmail(''); }}
                 className="mt-4 text-[13px] text-accent hover:underline"
               >
-                Andere E-Mail verwenden
+                Andere Adresse verwenden
               </button>
             </div>
           ) : (
             <>
               <h2 className="text-base font-semibold text-text mb-1">Anmelden</h2>
               <p className="text-[13px] text-text-3 mb-5">
-                Gib deine E-Mail ein, um einen Login-Link zu erhalten.
+                Wir schicken dir einen Anmeldelink.
               </p>
               <form onSubmit={handleSubmit}>
-                <label className="block text-[12px] font-medium text-text-2 mb-1.5">
+                <label htmlFor="login-email" className="block text-[12px] font-medium text-text-2 mb-1.5">
                   E-Mail-Adresse
                 </label>
                 <input
+                  id="login-email"
                   type="email"
                   required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
                   placeholder="name@beispiel.de"
                   autoComplete="username webauthn"
-                  className="w-full px-3 py-2.5 bg-surface-2 border border-border rounded-lg text-[13px] text-text placeholder:text-text-3 focus:outline-hidden focus:ring-2 focus:ring-accent/30 focus:border-accent transition-all"
+                  className={inputCls}
                   autoFocus
                 />
                 {error && (
-                  <p className="mt-2 text-[12px] text-red-400">{error}</p>
+                  <p role="alert" className="mt-2 text-[12px] text-exp-red">{error}</p>
                 )}
-                <button
-                  type="submit"
-                  disabled={loading || !email}
-                  className="w-full mt-4 px-4 py-2.5 bg-accent text-white text-[13px] font-medium rounded-lg hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {loading ? 'Wird gesendet...' : 'Magic Link senden'}
-                </button>
+                <Button type="submit" busy={loading} disabled={!email} className="w-full mt-4">
+                  {loading ? 'Sende…' : 'Anmeldelink senden'}
+                </Button>
               </form>
 
               <div className="relative my-5">
@@ -128,14 +127,9 @@ function LoginPage() {
                 </div>
               </div>
 
-              <button
-                onClick={handlePasskeySignIn}
-                disabled={passkeyLoading}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-surface-2 border border-border text-text text-[13px] font-medium rounded-lg hover:bg-surface-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <Fingerprint size={16} />
-                {passkeyLoading ? 'Warte auf Passkey...' : 'Mit Passkey anmelden'}
-              </button>
+              <Button variant="secondary" onClick={handlePasskeySignIn} busy={passkeyLoading} icon={<Fingerprint size={16} />} className="w-full">
+                {passkeyLoading ? 'Warte auf Passkey…' : 'Mit Passkey anmelden'}
+              </Button>
             </>
           )}
         </div>
