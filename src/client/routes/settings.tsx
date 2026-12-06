@@ -1,19 +1,19 @@
 import { createFileRoute, useSearch, useNavigate } from '@tanstack/react-router';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { authClient, useSession } from '../lib/auth';
+import { authClient, useSession, signOut } from '../lib/auth';
 import {
   Fingerprint, Plus, Trash2, Loader2, AlertTriangle, Bot, Check,
   X, ChevronDown, Shield, Search, Key, Eye, EyeOff, FileCode2,
   User, Brain, ChevronUp, FlaskConical, Pencil,
 } from 'lucide-react';
 import {
-  useApiKey, useSaveApiKey, useDeleteApiKey,
+  useAiSettings, useSaveAiSettings, useSaveAiKey, useDeleteAiKey,
   useAiModel, useSetAiModel, useAddCustomModel, useRemoveCustomModel,
   useBankTemplates, useUpdateBankTemplate, useDeleteBankTemplate,
   useTestBankTemplate,
   useAiImportSetting, useSaveAiImportSetting,
 } from '../api/hooks';
-import type { BankTemplate } from '../api/hooks';
+import type { BankTemplate, AiProviderId } from '../api/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../components/layout/Toast';
 import { ModelBrowserDialog } from '../components/layout/ModelBrowserDialog';
@@ -108,6 +108,26 @@ function SettingsPage() {
 // Account Tab
 // ══════════════════════════════════════════════════════════════════════
 
+/** Übersetzt Fehler beim Anlegen eines Passkeys in eine Meldung, die die Ursache nennt. */
+function passkeyErrorMessage(err: unknown): { text: string; relogin: boolean } {
+  const e = (err ?? {}) as { code?: string; message?: string; name?: string };
+  const code = e.code || '';
+  const message = e.message || '';
+  if (code === 'SESSION_NOT_FRESH' || /not fresh/i.test(message)) {
+    return { text: 'Zum Anlegen eines Passkeys muss deine Anmeldung jünger als 24 Stunden sein. Bitte einmal ab- und wieder anmelden, dann erneut versuchen.', relogin: true };
+  }
+  if (e.name === 'NotAllowedError' || /cancel|NotAllowed|timed out|abgebrochen/i.test(code + message)) {
+    return { text: 'Vorgang abgebrochen oder vom Gerät abgelehnt.', relogin: false };
+  }
+  if (e.name === 'InvalidStateError' || /already registered|InvalidState|PREVIOUSLY_REGISTERED/i.test(code + message)) {
+    return { text: 'Dieses Gerät hat schon einen Passkey für expenze.', relogin: false };
+  }
+  if (e.name === 'SecurityError' || /RP ID|origin|SecurityError/i.test(code + message)) {
+    return { text: `Die Adresse passt nicht zur Server-Einstellung (${window.location.origin}). BETTER_AUTH_URL muss genau diese Adresse sein, siehe README.`, relogin: false };
+  }
+  return { text: message ? `Passkey konnte nicht hinzugefügt werden: ${message}` : 'Passkey konnte nicht hinzugefügt werden', relogin: false };
+}
+
 function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
   const { data: session } = useSession();
   const [passkeys, setPasskeys] = useState<PasskeyEntry[]>([]);
@@ -115,6 +135,7 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [needsRelogin, setNeedsRelogin] = useState(false);
   const [success, setSuccess] = useState('');
 
   const loadPasskeys = useCallback(async () => {
@@ -131,13 +152,31 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
   useEffect(() => { loadPasskeys(); }, [loadPasskeys]);
 
   async function handleAddPasskey() {
-    setError(''); setSuccess(''); setAdding(true);
+    setError(''); setSuccess(''); setNeedsRelogin(false);
+    if (!window.isSecureContext || !window.PublicKeyCredential) {
+      setError('Passkeys gehen nur über HTTPS (oder localhost). Rufe expenze über deine HTTPS-Adresse auf.');
+      return;
+    }
+    setAdding(true);
     try {
-      const { error: addError } = await authClient.passkey.addPasskey({ authenticatorAttachment: 'platform' });
-      if (addError) { setError(addError.message || 'Passkey konnte nicht hinzugefügt werden'); }
-      else { setSuccess('Passkey erfolgreich hinzugefügt'); await loadPasskeys(); }
-    } catch { setError('Passkey konnte nicht hinzugefügt werden'); }
+      // Ohne authenticatorAttachment: Gerät, Handy (QR-Code) oder Sicherheitsschlüssel
+      const { error: addError } = await authClient.passkey.addPasskey();
+      if (addError) {
+        const msg = passkeyErrorMessage(addError);
+        setError(msg.text);
+        setNeedsRelogin(msg.relogin);
+      } else { setSuccess('Passkey erfolgreich hinzugefügt'); await loadPasskeys(); }
+    } catch (err) {
+      const msg = passkeyErrorMessage(err);
+      setError(msg.text);
+      setNeedsRelogin(msg.relogin);
+    }
     finally { setAdding(false); }
+  }
+
+  async function handleRelogin() {
+    await signOut();
+    window.location.href = '/login';
   }
 
   async function handleDeletePasskey(id: string) {
@@ -169,6 +208,11 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
           </p>
 
           {error && <p className="text-[12px] text-red-400 mb-3">{error}</p>}
+          {needsRelogin && (
+            <button onClick={handleRelogin} className="mb-3 px-3 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text hover:bg-border transition-colors">
+              Abmelden und neu anmelden
+            </button>
+          )}
           {success && <p className="text-[12px] text-green-400 mb-3">{success}</p>}
 
           {loading ? (
@@ -225,30 +269,8 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
 // ══════════════════════════════════════════════════════════════════════
 
 function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
-  // ── API Key ───────────────────────────────────────────────────────
-  const { data: apiKeyStatus } = useApiKey();
-  const saveApiKey = useSaveApiKey();
-  const deleteApiKey = useDeleteApiKey();
-  const [apiKeyInput, setApiKeyInput] = useState('');
-  const [showApiKey, setShowApiKey] = useState(false);
-  const [editingApiKey, setEditingApiKey] = useState(false);
-
-  function handleSaveApiKey() {
-    const trimmed = apiKeyInput.trim();
-    if (!trimmed.startsWith('sk-')) { toast('API-Key muss mit "sk-" beginnen', 'error'); return; }
-    saveApiKey.mutate(trimmed, {
-      onSuccess: () => { toast('API-Key gespeichert'); setApiKeyInput(''); setEditingApiKey(false); },
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
-    });
-  }
-
-  function handleDeleteApiKey() {
-    if (!confirm('API-Key entfernen? KI-Funktionen (Import von PDFs, Vorschläge, Chat) laufen dann nicht mehr.')) return;
-    deleteApiKey.mutate(undefined, {
-      onSuccess: () => toast('API-Key entfernt'),
-      onError: (err) => toast('Fehler: ' + err.message, 'error'),
-    });
-  }
+  const { data: aiSettings } = useAiSettings();
+  const isOpenRouter = aiSettings?.provider === 'openrouter';
 
   // ── AI Model ──────────────────────────────────────────────────────
   const { data: modelData } = useAiModel();
@@ -270,13 +292,12 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
   const availableSet = useMemo(() => new Set(modelData?.availableModelIds), [modelData?.availableModelIds]);
 
   const allModels = modelData ? [
-    { id: modelData.freeModel.id, label: modelData.freeModel.label, removable: false },
     ...(modelData.hasApiKey ? modelData.presets.map(p => ({ id: p.id, label: p.label, removable: false })) : []),
-    ...modelData.custom.map(m => ({ id: m, label: m, removable: true })),
+    ...modelData.custom.filter(m => !modelData.presets.some(p => p.id === m)).map(m => ({ id: m, label: m, removable: true })),
   ] : [];
 
   const currentModelLabel = modelData
-    ? (allModels.find(m => m.id === modelData.current)?.label || modelData.current.split('/').pop() || modelData.current)
+    ? (allModels.find(m => m.id === modelData.current)?.label || modelData.current.split('/').pop() || (modelData.presets[0] ? `Automatisch: ${modelData.presets[0].label}` : 'Kein Modell gewählt'))
     : '...';
 
   function handleSelectModel(modelId: string) {
@@ -289,7 +310,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
 
   function handleAddCustomModel() {
     const trimmed = customInput.trim();
-    if (!trimmed || !trimmed.includes('/')) { toast('Format: provider/model-name', 'error'); return; }
+    if (!trimmed || (isOpenRouter && !trimmed.includes('/'))) { toast(isOpenRouter ? 'Format: provider/model-name' : 'Modellname eingeben', 'error'); return; }
     addCustom.mutate(trimmed, {
       onSuccess: () => { handleSelectModel(trimmed); setCustomInput(''); setAddingCustom(false); },
       onError: (err) => toast('Fehler: ' + err.message, 'error'),
@@ -298,73 +319,25 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
 
   function handleRemoveCustomModel(modelId: string) {
     removeCustom.mutate(modelId);
-    if (modelData?.current === modelId) handleSelectModel(modelData.freeModel.id);
+    const fallback = modelData?.presets[0]?.id;
+    if (modelData?.current === modelId && fallback) handleSelectModel(fallback);
   }
 
   return (
     <div className="space-y-8">
-      {/* OpenRouter API Key */}
-      <section>
-        <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-3">OpenRouter API-Key</h2>
-        <div className="bg-surface border border-border rounded-xl p-5">
-          <p className="text-[13px] text-text-2 mb-4 leading-relaxed">
-            Für KI-Funktionen (Kategorisierung, Chat, Template-Erkennung) benötigst du einen eigenen{' '}
-            <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">OpenRouter API-Key</a>.
-            Erstelle ein kostenloses Konto und generiere einen Key.
-          </p>
-
-          {apiKeyStatus?.hasKey && !editingApiKey ? (
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2 flex-1 px-3 py-2 bg-surface-2 rounded-lg">
-                <Key size={14} className="text-accent shrink-0" />
-                <span className="text-[13px] text-text font-mono">{apiKeyStatus.maskedKey}</span>
-              </div>
-              <button onClick={() => setEditingApiKey(true)} className="px-3 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text-2 hover:text-text transition-colors">Ändern</button>
-              <button onClick={handleDeleteApiKey} className="px-3 py-2 text-[13px] font-medium rounded-lg text-red-400 hover:bg-red-500/10 transition-colors">Entfernen</button>
-            </div>
-          ) : (
-            <div>
-              <div className="flex items-center gap-2 mb-3">
-                <div className="relative flex-1">
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleSaveApiKey(); }}
-                    placeholder="sk-or-v1-..."
-                    className="w-full px-3 py-2 pr-9 text-[13px] bg-surface-2 border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-hidden focus:border-accent font-mono"
-                    autoFocus={editingApiKey}
-                  />
-                  <button type="button" onClick={() => setShowApiKey(!showApiKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text transition-colors">
-                    {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                  </button>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={handleSaveApiKey}
-                  disabled={!apiKeyInput.trim() || saveApiKey.isPending}
-                  className="px-4 py-2 text-[13px] font-medium rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {saveApiKey.isPending ? 'Speichere...' : 'Speichern'}
-                </button>
-                {editingApiKey && (
-                  <button onClick={() => { setEditingApiKey(false); setApiKeyInput(''); }} className="px-4 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text-2 hover:text-text transition-colors">Abbrechen</button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
+      <ProviderSection toast={toast} />
 
       {/* AI Model Selection */}
       <section>
         <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-3">KI-Modell</h2>
         <div className="bg-surface border border-border rounded-xl p-5">
           <p className="text-[13px] text-text-2 mb-4 leading-relaxed">
-            Wähle das KI-Modell für Kategorisierung und Chat.
+            Wähle das KI-Modell für Kategorisierung, Import und Chat.
             {!modelData?.hasApiKey && (
-              <span className="text-amber-400"> Hinterlege zuerst einen API-Key um Premium-Modelle freizuschalten.</span>
+              <span className="text-amber-400"> Richte zuerst oben den KI-Anbieter ein.</span>
+            )}
+            {modelData?.listError && (
+              <span className="block text-amber-400 mt-1">Modellliste nicht abrufbar: {modelData.listError}</span>
             )}
           </p>
 
@@ -394,7 +367,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                 >
                   <div className="max-h-[320px] overflow-y-auto py-1">
                     {allModels.map(m => {
-                      const unavailable = availableSet.size > 0 && !availableSet.has(m.id) && m.id !== modelData?.freeModel.id;
+                      const unavailable = isOpenRouter && availableSet.size > 0 && !availableSet.has(m.id);
                       return (
                         <button
                           key={m.id}
@@ -421,15 +394,17 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                     })}
                   </div>
                   <div className="border-t border-border px-3 py-2 space-y-2">
-                    <button onClick={() => { setShowBrowser(true); setModelDropdownOpen(false); }} className="flex items-center gap-1.5 text-[12px] text-accent hover:text-accent/80 transition-colors">
-                      <Search size={13} /> Alle Modelle durchsuchen
-                    </button>
+                    {isOpenRouter && (
+                      <button onClick={() => { setShowBrowser(true); setModelDropdownOpen(false); }} className="flex items-center gap-1.5 text-[12px] text-accent hover:text-accent/80 transition-colors">
+                        <Search size={13} /> Alle Modelle durchsuchen
+                      </button>
+                    )}
                     {addingCustom ? (
                       <div className="flex items-center gap-1.5">
                         <input
                           type="text" value={customInput} onChange={(e) => setCustomInput(e.target.value)}
                           onKeyDown={(e) => { if (e.key === 'Enter') handleAddCustomModel(); if (e.key === 'Escape') { setAddingCustom(false); setCustomInput(''); } }}
-                          placeholder="provider/model-name" autoFocus
+                          placeholder={isOpenRouter ? 'provider/model-name' : 'Modellname'} autoFocus
                           className="flex-1 min-w-0 text-[12px] bg-surface-2 border border-border rounded-sm px-2 py-1.5 outline-hidden text-text placeholder:text-text-3 focus:border-accent"
                         />
                         <button onClick={handleAddCustomModel} className="p-1.5 text-accent hover:text-accent/80 transition-colors"><Check size={14} /></button>
@@ -446,10 +421,12 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
             )}
           </div>
 
-          <div className="text-[11px] text-text-3 leading-relaxed">
-            <Shield size={10} className="inline text-accent mr-1" />
-            Modelle mit dem Schild-Symbol unterstützen Zero Data Retention — der KI-Anbieter speichert keine Daten.
-          </div>
+          {isOpenRouter && (
+            <div className="text-[11px] text-text-3 leading-relaxed">
+              <Shield size={10} className="inline text-accent mr-1" />
+              Modelle mit dem Schild-Symbol unterstützen Zero Data Retention — der KI-Anbieter speichert keine Daten.
+            </div>
+          )}
         </div>
       </section>
 
@@ -472,8 +449,8 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
                 <p className="text-[13px] text-text font-medium">KI-gestützte Imports erlauben</p>
               </div>
               <p className="text-[12px] text-text-3 leading-relaxed">
-                Bei PDF-Dateien und unbekannten CSV-Formaten werden Daten an den KI-Dienst (OpenRouter) zur Analyse gesendet.
-                PDFs gehen vollständig an mehrere Modelle zur Gegenprüfung (nur Anbieter mit Zero Data Retention), bei CSVs nur die ersten Zeilen.
+                Bei PDF-Dateien und unbekannten CSV-Formaten werden Daten an deinen KI-Anbieter ({aiSettings?.providers.find(p => p.id === aiSettings.provider)?.label ?? 'OpenRouter'}) zur Analyse gesendet.
+                PDFs gehen vollständig an die Modelle der Gegenprüfung{isOpenRouter ? ' (nur Anbieter mit Zero Data Retention)' : ''}, bei CSVs nur die ersten Zeilen.
                 Für freigeschaltete PDF-Skripte ist keine KI mehr nötig.
               </p>
             </div>
@@ -494,10 +471,211 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
 
       <PdfAiSettingsSection />
 
-      <ModelBrowserDialog open={showBrowser} onClose={() => setShowBrowser(false)} />
+      {isOpenRouter && <ModelBrowserDialog open={showBrowser} onClose={() => setShowBrowser(false)} />}
     </div>
   );
 }
+
+// ── KI-Anbieter ──────────────────────────────────────────────────────
+
+const PROVIDER_HINTS: Record<AiProviderId, string> = {
+  openrouter: 'Viele Modelle über einen Key. expenze nutzt nur Anbieter mit Zero Data Retention (keine Speicherung, kein Training).',
+  anthropic: 'Claude-Modelle direkt bei Anthropic.',
+  openai: 'GPT-Modelle direkt bei OpenAI.',
+  custom: 'Eigener KI-Server mit OpenAI-kompatibler Schnittstelle, z. B. llama.cpp, Ollama, vLLM oder LM Studio.',
+};
+
+function ProviderSection({ toast }: { toast: (msg: string, type?: 'error') => void }) {
+  const { data } = useAiSettings();
+  const saveSettings = useSaveAiSettings();
+  const saveKey = useSaveAiKey();
+  const deleteKey = useDeleteAiKey();
+  const [keyInput, setKeyInput] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const [editingKey, setEditingKey] = useState(false);
+  const [urlInput, setUrlInput] = useState<string | null>(null);
+
+  if (!data) return null;
+  const current = data.providers.find(p => p.id === data.provider)!;
+  const instanceLabel = data.providers.find(p => p.id === data.instance.provider)?.label;
+  const isInstanceProvider = data.provider === data.instance.provider;
+  const onErr = (err: Error) => toast('Fehler: ' + err.message, 'error');
+
+  function selectProvider(id: AiProviderId) {
+    if (id === data!.provider && data!.userChoice) return;
+    setEditingKey(false); setKeyInput(''); setUrlInput(null);
+    saveSettings.mutate({ provider: id }, { onSuccess: () => toast(`KI-Anbieter: ${data!.providers.find(p => p.id === id)?.label}`), onError: onErr });
+  }
+
+  function handleSaveKey() {
+    const trimmed = keyInput.trim();
+    if (!trimmed) return;
+    saveKey.mutate({ provider: current.id, apiKey: trimmed }, {
+      onSuccess: () => { toast('API-Key gespeichert'); setKeyInput(''); setEditingKey(false); },
+      onError: onErr,
+    });
+  }
+
+  function handleDeleteKey() {
+    if (!confirm(`API-Key für ${current.label} entfernen?`)) return;
+    deleteKey.mutate(current.id, { onSuccess: () => toast('API-Key entfernt'), onError: onErr });
+  }
+
+  function handleSaveUrl() {
+    saveSettings.mutate({ customBaseUrl: (urlInput ?? '').trim() }, {
+      onSuccess: () => { toast((urlInput ?? '').trim() ? 'Adresse gespeichert' : 'Adresse entfernt'); setUrlInput(null); },
+      onError: onErr,
+    });
+  }
+
+  const inputCls = 'w-full px-3 py-2 text-[13px] bg-surface-2 border border-border rounded-lg text-text placeholder:text-text-3 focus:outline-hidden focus:border-accent font-mono';
+  const btnPrimary = 'px-4 py-2 text-[13px] font-medium rounded-lg bg-accent text-white hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+  const btnSecondary = 'px-3 py-2 text-[13px] font-medium rounded-lg bg-surface-2 text-text-2 hover:text-text transition-colors';
+  const keyOptional = current.id === 'custom';
+
+  return (
+    <section>
+      <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider mb-3">KI-Anbieter</h2>
+      <div className="bg-surface border border-border rounded-xl p-5 space-y-5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {data.providers.map(p => (
+            <button
+              key={p.id}
+              onClick={() => selectProvider(p.id)}
+              disabled={saveSettings.isPending}
+              className={`px-3 py-2.5 rounded-lg border text-[13px] text-left transition-colors ${p.id === data.provider ? 'border-accent bg-accent/5 text-text font-medium' : 'border-border text-text-2 hover:bg-surface-2'}`}
+            >
+              <span className="flex items-center gap-1.5">
+                {p.id === data.provider && <Check size={13} className="text-accent shrink-0" />}
+                <span className="truncate">{p.label}</span>
+              </span>
+              {p.zdr && <span className="block text-[10px] text-text-3 mt-0.5">nur ZDR</span>}
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-[12px] text-text-2 leading-relaxed">{PROVIDER_HINTS[current.id]}</p>
+          {!current.zdr && (
+            <p className="text-[12px] text-amber-400 leading-relaxed flex gap-1.5">
+              <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+              {current.id === 'custom'
+                ? 'Deine Bankdaten gehen an diesen Server. Ob dort etwas gespeichert wird, liegt beim Betreiber des Servers.'
+                : `Deine Bankdaten gehen direkt an ${current.label}. Ob und wie lange dort gespeichert wird, regeln dein Konto und Vertrag bei ${current.label}; Zero Data Retention ist hier nicht garantiert.`}
+            </p>
+          )}
+          {!data.userChoice && (
+            <p className="text-[11px] text-text-3">Vorgabe dieser Installation: {instanceLabel}.</p>
+          )}
+        </div>
+
+        {/* Adresse des eigenen Servers */}
+        {current.id === 'custom' && (
+          <div>
+            <div className="text-[12px] text-text font-medium mb-1.5">Server-Adresse</div>
+            {data.instance.allowCustomUrl ? (
+              <div className="flex gap-2">
+                <input
+                  type="url"
+                  value={urlInput ?? data.customBaseUrl}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleSaveUrl(); }}
+                  placeholder={data.instance.baseUrl ?? 'http://192.168.1.20:8080/v1'}
+                  className={inputCls}
+                />
+                {urlInput !== null && urlInput !== data.customBaseUrl && (
+                  <button onClick={handleSaveUrl} disabled={saveSettings.isPending} className={btnPrimary}>Speichern</button>
+                )}
+              </div>
+            ) : (
+              <div className="text-[13px] font-mono text-text-2">{data.instance.baseUrl ?? '–'}</div>
+            )}
+            <p className="text-[11px] text-text-3 mt-1">
+              {data.instance.baseUrl && isInstanceProvider
+                ? <>Leer lassen für den Server dieser Installation ({data.instance.baseUrl}).</>
+                : <>Basis-Adresse der OpenAI-kompatiblen API, meist mit <span className="font-mono">/v1</span> am Ende.</>}
+            </p>
+          </div>
+        )}
+
+        {/* API-Key */}
+        <div>
+          <div className="text-[12px] text-text font-medium mb-1.5">
+            API-Key{keyOptional ? ' (optional)' : ''}
+            {current.keyUrl && (
+              <> · <a href={current.keyUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline font-normal">Key erstellen</a></>
+            )}
+          </div>
+          {current.hasOwnKey && !editingKey ? (
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-1 min-w-0 px-3 py-2 bg-surface-2 rounded-lg">
+                <Key size={14} className="text-accent shrink-0" />
+                <span className="text-[13px] text-text font-mono truncate">{current.maskedKey}</span>
+              </div>
+              <button onClick={() => setEditingKey(true)} className={btnSecondary}>Ändern</button>
+              <button onClick={handleDeleteKey} className="px-3 py-2 text-[13px] font-medium rounded-lg text-red-400 hover:bg-red-500/10 transition-colors">Entfernen</button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {data.usingInstanceKey && !editingKey && (
+                <p className="text-[12px] text-text-2 flex items-center gap-1.5"><Shield size={13} className="text-accent" /> Diese Installation stellt den Zugang bereit. Ein eigener Key ist nicht nötig.</p>
+              )}
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    type={showKey ? 'text' : 'password'}
+                    value={keyInput}
+                    onChange={(e) => setKeyInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') handleSaveKey(); }}
+                    placeholder={current.keyPlaceholder}
+                    className={inputCls + ' pr-9'}
+                    autoFocus={editingKey}
+                  />
+                  <button type="button" onClick={() => setShowKey(!showKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text transition-colors" aria-label={showKey ? 'Key verbergen' : 'Key anzeigen'}>
+                    {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                </div>
+                <button onClick={handleSaveKey} disabled={!keyInput.trim() || saveKey.isPending} className={btnPrimary}>
+                  {saveKey.isPending ? 'Speichere…' : 'Speichern'}
+                </button>
+                {editingKey && (
+                  <button onClick={() => { setEditingKey(false); setKeyInput(''); }} className={btnSecondary}>Abbrechen</button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Denken aus */}
+        {current.thinkingToggle && (
+          <label className="flex items-start justify-between gap-4 cursor-pointer">
+            <span>
+              <span className="block text-[13px] text-text font-medium">Denken ausschalten</span>
+              <span className="block text-[12px] text-text-3 leading-relaxed">
+                Modelle mit Denkphase (z. B. Qwen, DeepSeek, Claude) antworten ohne sie deutlich schneller, bei schwierigen Aufgaben aber oft schlechter.
+                {current.id === 'custom' && ' Wird als chat_template_kwargs an den Server gegeben (llama.cpp, vLLM).'}
+                {current.id === 'anthropic' && ' Bei Claude bedeutet das geringsten Denkaufwand.'}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={data.disableThinking}
+              onChange={(e) => saveSettings.mutate({ disableThinking: e.target.checked }, { onError: onErr })}
+              className="mt-1 w-4 h-4 accent-[var(--color-accent)] shrink-0"
+            />
+          </label>
+        )}
+
+        {!data.configured && (
+          <p className="text-[12px] text-amber-400">
+            {current.id === 'custom' ? 'Trage die Adresse deines Servers ein, damit die KI-Funktionen laufen.' : `Hinterlege einen API-Key für ${current.label}, damit die KI-Funktionen laufen.`}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 
 // ══════════════════════════════════════════════════════════════════════
 // Templates Tab (moved from templates route)

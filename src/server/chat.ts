@@ -1,10 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { chat, chatParamsFromRequestBody, toolDefinition, toServerSentEventsResponse } from '@tanstack/ai';
 import { accountStates, flowSummary, rangeFromQuery } from './flows.js';
-import { createOpenaiChat } from '@tanstack/ai-openai';
+import { createOpenaiChat, createOpenaiChatCompletions } from '@tanstack/ai-openai';
+import { createAnthropicChat } from '@tanstack/ai-anthropic';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { getModelForUser, getApiKeyForUser, assertZdrModel, ZDR_PROVIDER, OPENROUTER_BASE } from './ai.js';
+import { assertZdrModel } from './ai.js';
+import { requireAiConfig, ZDR_PROVIDER, type AiConfig } from './aiProvider.js';
 import { serialize, excludeTransfersSql } from './sqlHelpers.js';
 import { buildTransactionFilter } from './transactionRoutes.js';
 import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
@@ -570,14 +572,37 @@ Antwortstil:
 /** Obergrenze für `transactions()` im Analyse-Skript (Sandbox hat 64 MB). */
 const MAX_SCRIPT_ROWS = 20000;
 
+/** Chat-Adapter für den KI-Anbieter des Nutzers. */
+function chatAdapter(cfg: AiConfig & { model: string }): { adapter: any; modelOptions?: Record<string, unknown>; reasoning?: 'low' } {
+  const key = cfg.apiKey ?? 'kein-key';
+  switch (cfg.provider) {
+    case 'anthropic':
+      return { adapter: createAnthropicChat(cfg.model as any, key), reasoning: cfg.disableThinking ? 'low' : undefined };
+    case 'custom':
+      // Eigene Server (llama.cpp, Ollama, vLLM) sprechen Chat Completions, nicht die Responses-API
+      return {
+        adapter: createOpenaiChatCompletions(cfg.model as any, key, { baseURL: cfg.baseUrl! }),
+        modelOptions: cfg.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+      };
+    case 'openai':
+      return { adapter: createOpenaiChat(cfg.model as any, key) };
+    case 'openrouter':
+    default:
+      // OpenRouter-Routing; wird unverändert in den Request übernommen
+      return { adapter: createOpenaiChat(cfg.model as any, key, { baseURL: cfg.baseUrl! }), modelOptions: { provider: ZDR_PROVIDER } };
+  }
+}
+
 // ── POST /api/chat ──────────────────────────────────────────────────
 
 chatRouter.post('/chat', async (req: Request, res: Response) => {
   const userId = getUserId(req);
 
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) {
-    res.status(400).json({ error: 'Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.' });
+  let cfg: AiConfig & { model: string };
+  try {
+    cfg = await requireAiConfig(userId);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
     return;
   }
 
@@ -597,13 +622,15 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
       i < lastUser && m.role === 'tool' && typeof m.content === 'string' && m.content.length > 600
         ? { ...m, content: m.content.slice(0, 600) + ' … (gekürzt)' }
         : m);
-    const model = await getModelForUser(userId);
-    // Wie bei den übrigen KI-Aufrufen: Bankdaten gehen nur an Anbieter ohne Datenspeicherung. Die Vorgabe geht
+    const model = cfg.model;
+    // Wie bei den übrigen KI-Aufrufen: Bankdaten gehen bei OpenRouter nur an Anbieter ohne Datenspeicherung. Die Vorgabe geht
     // immer mit, auch wenn die ZDR-Liste gerade nicht abrufbar ist; ein Modell ohne ZDR wird abgelehnt.
-    try { await assertZdrModel(model); } catch (err: any) { res.status(400).json({ error: err.message }); return; }
-    console.log('[Chat] Request from user', userId, '| model:', model, '| messages:', messages.length);
+    if (cfg.zdr) {
+      try { await assertZdrModel(model); } catch (err: any) { res.status(400).json({ error: err.message }); return; }
+    }
+    console.log('[Chat] Request from user', userId, '| provider:', cfg.provider, '| model:', model, '| messages:', messages.length);
 
-    const adapter = createOpenaiChat(model as any, apiKey, { baseURL: OPENROUTER_BASE });
+    const { adapter, modelOptions, reasoning } = chatAdapter(cfg);
     const abortController = new AbortController();
     req.on('close', () => abortController.abort());
 
@@ -614,8 +641,8 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
       tools: buildTools(userId),
       systemPrompts: [await buildSystemPrompt(userId)],
       abortController,
-      // OpenRouter-Routing; wird unverändert in den Request übernommen
-      modelOptions: { provider: ZDR_PROVIDER } as any,
+      ...(modelOptions ? { modelOptions: modelOptions as any } : {}),
+      ...(reasoning ? { reasoning: reasoning as any } : {}),
     });
 
     const sseResponse = toServerSentEventsResponse(stream, { abortController });

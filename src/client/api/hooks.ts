@@ -1,11 +1,14 @@
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { apiFetch, apiPost, apiPatch, apiPut, apiDelete } from './client';
 
-// ── OpenRouter API Key ───────────────────────────────────────────────
+// ── KI-Anbieter ──────────────────────────────────────────────────────
 
+export type AiProviderId = 'openrouter' | 'anthropic' | 'openai' | 'custom';
+
+/** Kurzstatus: ist KI für den Nutzer nutzbar? */
 export interface ApiKeyStatus {
   hasKey: boolean;
-  maskedKey: string;
+  provider: AiProviderId;
 }
 
 export function useApiKey() {
@@ -15,32 +18,75 @@ export function useApiKey() {
   });
 }
 
-export function useSaveApiKey() {
+export interface AiProviderEntry {
+  id: AiProviderId;
+  label: string;
+  baseUrl: string | null;
+  zdr: boolean;
+  keyUrl: string | null;
+  keyPlaceholder: string;
+  thinkingToggle: boolean;
+  defaultModel: string | null;
+  hasOwnKey: boolean;
+  maskedKey: string;
+}
+
+export interface AiSettings {
+  provider: AiProviderId;
+  userChoice: boolean;
+  configured: boolean;
+  model: string | null;
+  zdr: boolean;
+  usingInstanceKey: boolean;
+  disableThinking: boolean;
+  customBaseUrl: string;
+  effectiveBaseUrl: string | null;
+  instance: {
+    provider: AiProviderId;
+    hasKey: boolean;
+    baseUrl: string | null;
+    model: string | null;
+    disableThinking: boolean;
+    allowCustomUrl: boolean;
+  };
+  providers: AiProviderEntry[];
+}
+
+export function useAiSettings() {
+  return useQuery<AiSettings>({ queryKey: ['aiSettings'], queryFn: () => apiFetch('/settings/ai') });
+}
+
+function invalidateAi(qc: ReturnType<typeof useQueryClient>) {
+  for (const key of ['aiSettings', 'apiKey', 'aiModel', 'modelBrowser', 'pdfAiSettings']) qc.invalidateQueries({ queryKey: [key] });
+}
+
+export function useSaveAiSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (apiKey: string) =>
-      apiFetch<{ success: boolean }>('/settings/api-key', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['apiKey'] });
-      qc.invalidateQueries({ queryKey: ['aiModel'] });
-      qc.invalidateQueries({ queryKey: ['modelBrowser'] });
-    },
+    mutationFn: (data: { provider?: AiProviderId | null; disableThinking?: boolean | null; customBaseUrl?: string }) =>
+      apiPut<{ success: boolean }>('/settings/ai', data),
+    onSuccess: () => invalidateAi(qc),
   });
 }
 
-export function useDeleteApiKey() {
+export function useSaveAiKey() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: () => apiDelete<{ success: boolean }>('/settings/api-key'),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['apiKey'] });
-      qc.invalidateQueries({ queryKey: ['aiModel'] });
-      qc.invalidateQueries({ queryKey: ['modelBrowser'] });
-    },
+    mutationFn: (data: { provider: AiProviderId; apiKey: string }) => apiPut<{ success: boolean }>('/settings/ai/key', data),
+    onSuccess: () => invalidateAi(qc),
+  });
+}
+
+export function useDeleteAiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (provider: AiProviderId) =>
+      apiFetch<{ success: boolean }>('/settings/ai/key', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider }),
+      }),
+    onSuccess: () => invalidateAi(qc),
   });
 }
 
@@ -69,13 +115,15 @@ export function useSaveAiImportSetting() {
 // ── AI Model Settings ───────────────────────────────────────────────
 
 export interface AiModelSettings {
+  provider: AiProviderId;
   current: string;
   presets: { id: string; label: string }[];
-  freeModel: { id: string; label: string };
   custom: string[];
   hasApiKey: boolean;
   zdrModelIds: string[];
   availableModelIds: string[];
+  /** Modellliste des Anbieters nicht abrufbar (z. B. Server aus) */
+  listError?: string;
 }
 
 export function useAiModel() {
@@ -90,7 +138,7 @@ export function useSetAiModel() {
   return useMutation({
     mutationFn: (model: string) =>
       apiPatch<{ success: boolean }>('/settings/ai-model', { model }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['aiModel'] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['aiModel'] }); qc.invalidateQueries({ queryKey: ['aiSettings'] }); qc.invalidateQueries({ queryKey: ['pdfAiSettings'] }); },
   });
 }
 
@@ -1505,12 +1553,16 @@ export function useDeletePdfSample() {
 }
 
 export interface PdfAiSettings {
+  provider: AiProviderId;
+  /** Anbieter mit Zero-Data-Retention-Pflicht (OpenRouter); dann mindestens zwei Prüfmodelle */
+  zdr: boolean;
   verifyModels: string[];
   scriptModel: string;
   proofsRequired: number;
   spotCheckEvery: number;
-  defaults: { verifyModels: string[]; scriptModel: string };
-  zdr_models: { id: string; name: string; prompt: number; completion: number }[];
+  defaults: { verifyModels: string[]; scriptModel: string | null };
+  /** Auswahl: bei OpenRouter ZDR-Modelle mit Preis, sonst Modelle des Anbieters ohne Preis */
+  zdr_models: { id: string; name: string; prompt: number | null; completion: number | null }[];
 }
 
 export function usePdfAiSettings() {

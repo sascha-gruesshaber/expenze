@@ -25,12 +25,23 @@ const transporter = smtpConfigured
   : null;
 
 const trustedOrigins = process.env.BETTER_AUTH_TRUSTED_ORIGINS
-  ? process.env.BETTER_AUTH_TRUSTED_ORIGINS.split(',').map(s => s.trim())
+  ? process.env.BETTER_AUTH_TRUSTED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
   : [];
+
+const baseURL = process.env.BETTER_AUTH_URL?.trim() || 'http://localhost:5173';
+
+// Passkeys gehören zu einer Domain (rpID) und prüfen die Herkunft der Anfrage. Beides leitet better-auth aus
+// BETTER_AUTH_URL ab; fehlt die Variable, gilt localhost und Passkeys gehen auf jeder anderen Adresse nicht.
+if (!process.env.BETTER_AUTH_URL?.trim() && process.env.NODE_ENV === 'production') {
+  console.warn('  ⚠ BETTER_AUTH_URL ist nicht gesetzt: Login-Links und Passkeys funktionieren nur unter http://localhost:5173. Bitte auf die Adresse setzen, unter der expenze erreichbar ist (z. B. https://expenze.example.com).');
+}
+
+/** Registrierung neuer Konten per Login-Link abschalten (nur bestehende Konten können sich anmelden). */
+const disableSignUp = ['1', 'true', 'yes', 'ja', 'on'].includes((process.env.AUTH_DISABLE_SIGNUP || '').trim().toLowerCase());
 
 export const auth = betterAuth({
   secret: process.env.BETTER_AUTH_SECRET,
-  baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:5173',
+  baseURL,
   trustedOrigins,
   database: prismaAdapter(prisma, { provider: 'sqlite' }),
   databaseHooks: {
@@ -45,6 +56,7 @@ export const auth = betterAuth({
   emailAndPassword: { enabled: false },
   plugins: [
     magicLink({
+      disableSignUp,
       sendMagicLink: async ({ email, url }) => {
         if (transporter) {
           await transporter.sendMail({
@@ -60,7 +72,9 @@ export const auth = betterAuth({
       },
     }),
     passkey({
-      rpName: 'expenze',
+      rpName: process.env.PASSKEY_RP_NAME?.trim() || 'expenze',
+      // Optional: andere Passkey-Domain als der Host von BETTER_AUTH_URL, z. B. die Hauptdomain
+      ...(process.env.PASSKEY_RP_ID?.trim() ? { rpID: process.env.PASSKEY_RP_ID.trim() } : {}),
     }),
   ],
 });

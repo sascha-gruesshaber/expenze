@@ -1,23 +1,24 @@
 /**
  * KI-Aufrufe für den PDF-Import: unabhängige Auslesung durch mehrere Modelle (Gegenprüfung)
- * und das Schreiben/Reparieren von Parser-Skripten. Alle Aufrufe laufen ausschließlich über
- * Anbieter mit Zero Data Retention (ZDR); Modelle ohne ZDR werden abgelehnt.
+ * und das Schreiben/Reparieren von Parser-Skripten. Die Aufrufe laufen über den KI-Anbieter des
+ * Nutzers; bei OpenRouter ausschließlich über Anbieter mit Zero Data Retention (ZDR).
  */
 import { prisma } from './prisma.js';
-import { OPENROUTER_BASE, fetchZdrModelIds, getApiKeyForUser } from './ai.js';
+import { resolveAiConfig, isConfigured, aiComplete, AiNotConfiguredError, KEYS, listProviderModels, PROVIDER_DEFAULTS, getInstanceDefaults, type AiProviderId } from './aiProvider.js';
 import { layoutToText, type PdfLayout } from './parsers/pdfLayout.js';
 import { validateResult, SCRIPT_HELPERS, type ScriptResult } from './parsers/pdfScript.js';
 import { sanitizeAnchors, type LayoutAnchor } from './parsers/pdfAnchors.js';
 
 // ── Einstellungen ────────────────────────────────────────────────────
 
-/** Voreinstellung: drei günstige ZDR-Modelle, die in Tests alle vier Beispiel-Auszüge exakt gelesen haben (unterschiedliche Modelle, damit Fehler unabhängig sind). */
-export const DEFAULT_VERIFY_MODELS = ['google/gemini-3.1-flash-lite', 'google/gemma-4-31b-it', 'openai/gpt-6-luna'];
-export const DEFAULT_SCRIPT_MODEL = 'openai/gpt-6-luna';
+/** Voreinstellung für OpenRouter, siehe PROVIDER_DEFAULTS */
+export const DEFAULT_VERIFY_MODELS = PROVIDER_DEFAULTS.openrouter.verifyModels;
+export const DEFAULT_SCRIPT_MODEL = PROVIDER_DEFAULTS.openrouter.scriptModel!;
 export const DEFAULT_PROOFS_REQUIRED = 5;
 export const DEFAULT_SPOT_CHECK_EVERY = 5;
 
 export interface PdfAiSettings {
+  provider: AiProviderId;
   verifyModels: string[];
   scriptModel: string;
   proofsRequired: number;
@@ -25,74 +26,50 @@ export interface PdfAiSettings {
   spotCheckEvery: number;
 }
 
+/** Voreinstellungen für einen Anbieter: Vorgabe der Installation, sonst die festen Startwerte. */
+export function pdfModelDefaults(provider: AiProviderId, mainModel: string | null): { verifyModels: string[]; scriptModel: string | null } {
+  const inst = getInstanceDefaults();
+  const own = inst.provider === provider;
+  const verify = own && inst.verifyModels.length ? inst.verifyModels : PROVIDER_DEFAULTS[provider].verifyModels;
+  const script = (own ? inst.scriptModel : null) || PROVIDER_DEFAULTS[provider].scriptModel || mainModel;
+  return { verifyModels: verify.length ? verify : (mainModel ? [mainModel] : []), scriptModel: script };
+}
+
 export async function getPdfAiSettings(userId: string): Promise<PdfAiSettings> {
-  const rows = await prisma.setting.findMany({ where: { userId, key: { in: ['pdf_verify_models', 'pdf_script_model', 'pdf_proofs_required', 'pdf_spot_check_every'] } } });
+  const cfg = await resolveAiConfig(userId);
+  const p = cfg.provider;
+  // Eigener Server ohne gewähltes Modell: das erste, das der Server anbietet
+  if (!cfg.model && isConfigured(cfg)) cfg.model = (await listProviderModels(cfg).catch(() => []))[0]?.id ?? null;
+  const rows = await prisma.setting.findMany({ where: { userId, key: { in: [KEYS.verifyModels(p), KEYS.scriptModel(p), 'pdf_proofs_required', 'pdf_spot_check_every'] } } });
   const get = (k: string) => rows.find(r => r.key === k)?.value;
-  let verifyModels = DEFAULT_VERIFY_MODELS;
-  try { const v = JSON.parse(get('pdf_verify_models') || 'null'); if (Array.isArray(v) && v.length >= 2) verifyModels = v.map(String); } catch { /* Standard */ }
+  const defaults = pdfModelDefaults(p, cfg.model);
+  let verifyModels = defaults.verifyModels;
+  try { const v = JSON.parse(get(KEYS.verifyModels(p)) || 'null'); if (Array.isArray(v) && v.length >= 1) verifyModels = v.map(String); } catch { /* Standard */ }
   const int = (v: string | undefined, d: number, min: number, max: number) => {
     const n = parseInt(v ?? '', 10);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
   };
   return {
+    provider: p,
     verifyModels,
-    scriptModel: get('pdf_script_model') || DEFAULT_SCRIPT_MODEL,
+    scriptModel: get(KEYS.scriptModel(p)) || defaults.scriptModel || '',
     proofsRequired: int(get('pdf_proofs_required'), DEFAULT_PROOFS_REQUIRED, 1, 10),
     spotCheckEvery: int(get('pdf_spot_check_every'), DEFAULT_SPOT_CHECK_EVERY, 0, 100),
   };
 }
 
-// ── ZDR-Aufruf ───────────────────────────────────────────────────────
+// ── KI-Aufruf ────────────────────────────────────────────────────────
 
 export interface ModelReply { content: string; cost_usd: number; model: string }
 
-export class NoApiKeyError extends Error {
-  constructor() { super('Kein OpenRouter API-Key hinterlegt. Bitte in den Einstellungen eintragen.'); }
-}
+export class NoApiKeyError extends AiNotConfiguredError {}
 
+/** Ruft ein Modell beim KI-Anbieter des Nutzers auf (bei OpenRouter nur über ZDR-Anbieter). */
 export async function callZdrModel(userId: string, model: string, prompt: string, opts: { json?: boolean; maxTokens?: number; timeoutMs?: number } = {}): Promise<ModelReply> {
-  const apiKey = await getApiKeyForUser(userId);
-  if (!apiKey) throw new NoApiKeyError();
-  const zdr = await fetchZdrModelIds();
-  if (zdr.size > 0 && !zdr.has(model)) {
-    throw new Error(`Modell ${model} wird von keinem Anbieter mit Zero Data Retention angeboten`);
-  }
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let res: Response;
-    try {
-      res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 240_000),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0,
-        max_tokens: opts.maxTokens ?? 32000,
-        ...(opts.json ? { response_format: { type: 'json_object' } } : {}),
-        // Nur Anbieter ohne Datenspeicherung und ohne Training auf den Daten
-        provider: { zdr: true, data_collection: 'deny' },
-        usage: { include: true },
-      }),
-      });
-    } catch (err: any) {
-      if (err?.name === 'TimeoutError') throw new Error(`${model}: keine Antwort innerhalb von ${Math.round((opts.timeoutMs ?? 240_000) / 1000)} s`);
-      throw new Error(`${model}: ${err?.message || err}`);
-    }
-    if ((res.status === 429 || res.status >= 500) && attempt < 2) {
-      await new Promise(r => setTimeout(r, 1500 * 2 ** attempt));
-      continue;
-    }
-    if (!res.ok) {
-      const text = (await res.text()).slice(0, 300);
-      throw new Error(`${model}: OpenRouter-Fehler ${res.status} ${text}`);
-    }
-    const data: any = await res.json();
-    const content: string = data.choices?.[0]?.message?.content || '';
-    if (!content.trim()) throw new Error(`${model}: leere Antwort`);
-    return { content, cost_usd: Number(data.usage?.cost) || 0, model };
-  }
-  throw new Error(`${model}: zu viele Wiederholungen`);
+  const cfg = await resolveAiConfig(userId);
+  if (!isConfigured(cfg)) throw new NoApiKeyError(cfg);
+  const reply = await aiComplete(cfg, model, prompt, { json: opts.json, temperature: 0, maxTokens: opts.maxTokens ?? 32000, timeoutMs: opts.timeoutMs });
+  return { content: reply.content, cost_usd: reply.costUsd, model };
 }
 
 // ── Auslesung durch ein Modell (Gegenprüfung) ────────────────────────

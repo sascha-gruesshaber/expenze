@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import { prisma } from './prisma.js';
 import { OPENROUTER_BASE } from './ai.js';
-import { getPdfAiSettings, DEFAULT_SCRIPT_MODEL, DEFAULT_VERIFY_MODELS } from './pdfAi.js';
+import { getPdfAiSettings, pdfModelDefaults } from './pdfAi.js';
+import { resolveAiConfig, listProviderModels, KEYS } from './aiProvider.js';
 import { startReverify, startRewrite, startRecheck, countProofs, activateParser } from './pdfLearning.js';
 import { resumeTemplateJobs } from './importManager.js';
 import { upsertSetting } from './sqlHelpers.js';
@@ -214,10 +215,15 @@ async function zdrModels() {
 router.get('/settings/pdf-ai', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const settings = await getPdfAiSettings(userId);
-    let models: Awaited<ReturnType<typeof zdrModels>> = [];
-    try { models = await zdrModels(); } catch { /* Auswahl dann nur mit gespeicherten Werten */ }
-    res.json({ ...settings, defaults: { verifyModels: DEFAULT_VERIFY_MODELS, scriptModel: DEFAULT_SCRIPT_MODEL }, zdr_models: models });
+    const [settings, cfg] = await Promise.all([getPdfAiSettings(userId), resolveAiConfig(userId)]);
+    // Auswahl: bei OpenRouter nur ZDR-Modelle mit Preis, sonst die Modelle des Anbieters (ohne Preis)
+    let models: { id: string; name: string; prompt: number | null; completion: number | null }[] = [];
+    try {
+      models = cfg.provider === 'openrouter'
+        ? await zdrModels()
+        : (await listProviderModels(cfg)).map(m => ({ ...m, prompt: null, completion: null }));
+    } catch { /* Auswahl dann nur mit gespeicherten Werten */ }
+    res.json({ ...settings, zdr: cfg.zdr, defaults: pdfModelDefaults(cfg.provider, cfg.model), zdr_models: models });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -227,14 +233,18 @@ router.put('/settings/pdf-ai', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
     const { verifyModels, scriptModel, proofsRequired, spotCheckEvery } = req.body || {};
+    const { provider, zdr } = await resolveAiConfig(userId);
     if (verifyModels !== undefined) {
-      if (!Array.isArray(verifyModels) || verifyModels.length < 2 || verifyModels.length > 4) {
-        res.status(400).json({ error: 'Für die Gegenprüfung braucht es 2 bis 4 Modelle' }); return;
+      // OpenRouter: mindestens zwei Modelle. Bei anderen Anbietern (z. B. eigener Server mit nur einem Modell)
+      // reicht eines; dann wird jeder Auszug mit Saldo-Probe gelesen, Skripte lernt expenze aber erst ab zwei Modellen.
+      const min = zdr ? 2 : 1;
+      if (!Array.isArray(verifyModels) || verifyModels.length < min || verifyModels.length > 4) {
+        res.status(400).json({ error: `Für die Gegenprüfung braucht es ${min} bis 4 Modelle` }); return;
       }
       if (new Set(verifyModels).size !== verifyModels.length) { res.status(400).json({ error: 'Jedes Modell nur einmal auswählen' }); return; }
-      await upsertSetting('pdf_verify_models', JSON.stringify(verifyModels.map(String)), userId);
+      await upsertSetting(KEYS.verifyModels(provider), JSON.stringify(verifyModels.map(String)), userId);
     }
-    if (typeof scriptModel === 'string' && scriptModel.trim()) await upsertSetting('pdf_script_model', scriptModel.trim(), userId);
+    if (typeof scriptModel === 'string' && scriptModel.trim()) await upsertSetting(KEYS.scriptModel(provider), scriptModel.trim(), userId);
     if (proofsRequired !== undefined) await upsertSetting('pdf_proofs_required', String(Math.min(10, Math.max(1, parseInt(proofsRequired) || 3))), userId);
     if (spotCheckEvery !== undefined) await upsertSetting('pdf_spot_check_every', String(Math.min(100, Math.max(0, parseInt(spotCheckEvery) || 0))), userId);
     // Beweis-Schwelle kann den Status ändern

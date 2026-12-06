@@ -23,7 +23,7 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 - Default categories for common expense/income types (groceries, insurance, subscriptions, etc.)
 - Custom categories per user
 - **Rule-based auto-categorization** with regex/keyword matching and priority ordering
-- **AI-powered suggestions** for uncategorized transactions (via OpenRouter)
+- **AI-powered suggestions** for uncategorized transactions
 - Batch recategorization from the transaction list
 
 ### Analytics & Dashboard
@@ -41,15 +41,15 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 ### AI Chat
 - Ask questions about your finances in natural language
 - Streaming responses (SSE) with tool-calling (queries transactions, analyzes categories, summarizes stats)
-- Multiple LLM providers via OpenRouter (Gemini, Claude, DeepSeek, Qwen, etc.)
-- Model browser with pricing and context length info
-- Per-user API keys configured in settings
+- Choose the AI provider per user: OpenRouter (default, Zero Data Retention only), Anthropic, OpenAI, or your own OpenAI-compatible server (llama.cpp, Ollama, vLLM, LM Studio)
+- Model browser with pricing and context length info (OpenRouter)
+- Per-user API keys configured in settings, or one shared key for the whole installation
 
 ### Multi-User & Auth
 - Passwordless authentication (magic links + passkeys/WebAuthn)
 - Full data isolation between users
 - Per-user categories, rules, templates, and settings
-- Per-user OpenRouter API keys (stored in settings, not env)
+- Per-user AI provider and API keys (stored in settings); the installation can set a default for everyone
 
 ### Other
 - German-localized UI
@@ -65,7 +65,7 @@ A self-hosted personal finance app for importing, categorizing, and analyzing ba
 | Backend   | Express 5, Node.js 20                             |
 | Database  | SQLite via Prisma 7                                |
 | Auth      | better-auth (magic link, passkeys)                 |
-| AI        | OpenRouter API, TanStack AI                        |
+| AI        | OpenRouter, Anthropic, OpenAI or OpenAI-compatible, TanStack AI |
 | Charts    | Chart.js, Nivo (Sankey, Treemap, Calendar), pdfjs-dist |
 | Build     | Vite 6, TypeScript 5.7                             |
 | Deploy    | Docker / Docker Compose                            |
@@ -99,7 +99,7 @@ SMTP_PASS=password
 SMTP_FROM=noreply@example.com
 ```
 
-AI features (chat, categorization, PDF import) require an OpenRouter API key — configure it per-user in Settings after login.
+AI features (chat, categorization, PDF import) need an AI provider. Each user picks one under Settings → KI, or the installation sets a default for everyone (see [AI providers](#ai-providers)).
 
 ### Development
 
@@ -123,6 +123,35 @@ docker-compose up
 ```
 
 Exposes port 3000 with a persistent volume for the SQLite database.
+
+The published image is built for `linux/amd64`. For a Raspberry Pi or another ARM machine, either build it on the device (`docker build -t expenze .`) or let GitHub build it in your fork: set the repository variable `DOCKER_PLATFORMS=linux/arm64` (Settings → Secrets and variables → Actions → Variables), and every push to `main` publishes `ghcr.io/<your-account>/expenze:latest`. A one-off build is also possible via Actions → "Build and Push Docker Image" → Run workflow.
+
+Passkeys need HTTPS (or `localhost`) and `BETTER_AUTH_URL` set to exactly the address you open in the browser, e.g. `https://expenze.example.com`. Put a reverse proxy with TLS in front of port 3000 (Caddy, Traefik, nginx).
+
+### AI providers
+
+Every user chooses a provider under Settings → KI:
+
+| Provider | Data handling |
+|----------|---------------|
+| **OpenRouter** (default) | Requests go only to providers with Zero Data Retention (`provider.zdr`); models without ZDR are rejected. |
+| **Anthropic** | Directly to Anthropic with the user's key. Retention depends on the user's Anthropic account. |
+| **OpenAI** | Directly to OpenAI with the user's key. Retention depends on the user's OpenAI account. |
+| **Own server** | Any OpenAI-compatible API (`/v1/chat/completions`, `/v1/models`), e.g. llama.cpp, Ollama, vLLM, LM Studio. |
+
+The installation can preset a provider for all users who have not chosen one themselves, including a shared key. Example for a local llama.cpp server on the LAN:
+
+```env
+AI_PROVIDER=custom
+AI_BASE_URL=http://192.168.1.20:8080/v1
+AI_MODEL=qwen3.6-35b-a3b        # optional, otherwise the first model the server lists
+AI_DISABLE_THINKING=true         # optional: no thinking phase (faster on Qwen/DeepSeek)
+# AI_API_KEY=...                 # only if the server requires one
+```
+
+A shared `AI_API_KEY` is only ever sent to the installation's own provider and, for `custom`, only to `AI_BASE_URL`, never to an address a user entered. Set `AI_ALLOW_CUSTOM_URL=false` to stop users from entering their own server address.
+
+For llama.cpp, start `llama-server` with `--jinja` so tool calling in the chat works. PDF learning compares the output of at least two models; with a single local model, PDF statements are still imported (checked against the statement balance), but no parser scripts are learned.
 
 ### Database
 
@@ -194,6 +223,17 @@ src/
 | `SMTP_PASS`                   | No       | SMTP password                            |
 | `SMTP_FROM`                   | No       | Sender email address                     |
 | `SMTP_TLS_SERVERNAME`         | No       | TLS server name (SNI) if the mail server certificate does not match `SMTP_HOST` |
+| `AUTH_DISABLE_SIGNUP`         | No       | `true`: login links only for existing accounts, no new sign-ups |
+| `PASSKEY_RP_ID`               | No       | Passkey domain, default: host of `BETTER_AUTH_URL` |
+| `PASSKEY_RP_NAME`             | No       | Name shown when creating a passkey, default `expenze` |
+| `AI_PROVIDER`                 | No       | Default AI provider for users without their own choice: `openrouter` (default), `anthropic`, `openai`, `custom` |
+| `AI_API_KEY`                  | No       | Shared key for `AI_PROVIDER` |
+| `AI_BASE_URL`                 | No       | Server address for `AI_PROVIDER=custom`, e.g. `http://192.168.1.20:8080/v1` |
+| `AI_MODEL`                    | No       | Default model for `AI_PROVIDER` |
+| `AI_PDF_VERIFY_MODELS`        | No       | Comma-separated models that read PDF statements independently |
+| `AI_PDF_SCRIPT_MODEL`         | No       | Model that writes PDF parser scripts |
+| `AI_DISABLE_THINKING`         | No       | `true`: ask models to skip their thinking phase by default |
+| `AI_ALLOW_CUSTOM_URL`         | No       | `false`: users may not enter their own server address (default `true`) |
 
 ## License
 

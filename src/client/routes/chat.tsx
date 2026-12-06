@@ -206,7 +206,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             </p>
             {noKey && (
               <div className="mb-6 text-[13px] text-exp-amber bg-exp-amber/10 border border-exp-amber/20 rounded-xl px-4 py-2.5">
-                Für den Assistenten brauchst du einen OpenRouter-Key in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link>.
+                Für den Assistenten richte zuerst einen KI-Anbieter in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link> ein.
               </div>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl">
@@ -244,7 +244,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
       {noKey && hasMessages && (
         <div className="px-6 pb-2 max-w-3xl mx-auto w-full">
           <div className="text-[13px] text-exp-amber bg-exp-amber/10 border border-exp-amber/20 rounded-xl px-4 py-2.5">
-            Für den Assistenten brauchst du einen OpenRouter-Key in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link>.
+            Für den Assistenten richte zuerst einen KI-Anbieter in den <Link to="/settings" search={{} as any} className="underline">Einstellungen</Link> ein.
           </div>
         </div>
       )}
