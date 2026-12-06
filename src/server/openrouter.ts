@@ -1,4 +1,5 @@
 /** OpenRouter: Modellliste und die Liste der Modelle mit Zero Data Retention (ZDR), beide eine Stunde zwischengespeichert. */
+import { HttpError } from './util.js';
 
 export const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 
@@ -22,7 +23,7 @@ let zdrCache: { ts: number; data: ZdrEndpoint[] } | null = null;
 async function zdrEndpoints(): Promise<ZdrEndpoint[]> {
   if (zdrCache && Date.now() - zdrCache.ts < CACHE_TTL) return zdrCache.data;
   const res = await fetch(`${OPENROUTER_BASE}/endpoints/zdr`);
-  if (!res.ok) throw new Error(UNREACHABLE);
+  if (!res.ok) throw new HttpError(502, UNREACHABLE);
   const { data } = await res.json() as { data: ZdrEndpoint[] };
   zdrCache = { ts: Date.now(), data };
   return data;
@@ -45,7 +46,7 @@ export async function zdrModelIds(): Promise<Set<string>> {
 export async function assertZdrModel(model: string): Promise<void> {
   const ids = await zdrModelIds();
   if (ids.size > 0 && !ids.has(model)) {
-    throw new Error(`Das Modell „${model}“ bietet keine Zero Data Retention. Bitte in den Einstellungen ein ZDR-Modell wählen.`);
+    throw new HttpError(400, `Das Modell „${model}“ bietet keine Zero Data Retention. Bitte in den Einstellungen ein ZDR-Modell wählen.`);
   }
 }
 
@@ -92,7 +93,7 @@ async function fetchModels(apiKey: string | null): Promise<OpenRouterModel[]> {
   const res = await fetch(apiKey ? `${OPENROUTER_BASE}/models/user` : `${OPENROUTER_BASE}/models`, {
     headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
   });
-  if (!res.ok) throw new Error(UNREACHABLE);
+  if (!res.ok) throw new HttpError(502, UNREACHABLE);
   const { data } = await res.json() as { data: OpenRouterModel[] };
   modelsCache.set(cacheKey, { data, ts: Date.now() });
   return data;

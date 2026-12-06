@@ -89,7 +89,7 @@ export async function extractPdfLayout(buffer: Buffer | Uint8Array): Promise<Pdf
   await (doc as any).cleanup?.();
 
   if (!lines.some(l => l.text.trim())) {
-    throw new Error('PDF enthält keinen extrahierbaren Text. Bitte eine Text-PDF verwenden (kein Scan/Bild).');
+    throw new Error('Die PDF enthält nur Bilder, keinen Text (Scan?). Lade den Auszug direkt aus dem Onlinebanking.');
   }
   return { pages: pageCount, width: round1(width), lines };
 }

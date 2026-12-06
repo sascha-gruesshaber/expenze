@@ -5,13 +5,14 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { toNodeHandler } from 'better-auth/node';
 import { auth } from './auth.js';
-import routes from './routes.js';
+import routes from './routes/index.js';
 import { prisma } from './prisma.js';
 import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
 import { resetBusyParsers } from './pdfLearning.js';
 import { detectTransfers, migrateTransferCategories, releaseRecategorizedTransfers } from './flows.js';
 import { cleanFurnitureTexts, cleanPageBreakTexts } from './cleanup.js';
+import { getSetting, setSetting } from './settings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -52,10 +53,10 @@ const PAGE_BREAKS_CLEANED = 'page_breaks_cleaned';
 /** Datenumstellungen beim Start; was nur einmal laufen muss, merkt sich eine Einstellung. */
 async function migrateData() {
   try {
-    if (!(await prisma.setting.findFirst({ where: { userId: null, key: PAGE_BREAKS_CLEANED } }))) {
+    if (!(await getSetting(null, PAGE_BREAKS_CLEANED))) {
       const cleaned = await cleanPageBreakTexts();
       if (cleaned) console.log(`  Seitenwechsel-Text aus ${cleaned} Buchungen entfernt`);
-      await prisma.setting.create({ data: { userId: null, key: PAGE_BREAKS_CLEANED, value: new Date().toISOString() } });
+      await setSetting(null, PAGE_BREAKS_CLEANED, new Date().toISOString());
     }
 
     const users = await prisma.user.findMany();
@@ -65,9 +66,9 @@ async function migrateData() {
       if (furniture) console.log(`  Seitenkopf-Text aus ${furniture} Buchungen entfernt`);
       // Bestand einmalig bereinigen. Nicht bei jedem Start: Nach dem Löschen eines Kontos sind dessen Umbuchungen
       // offen, auch die mit eigener Kategorie – sie sollen offen bleiben und nicht zur Ausgabe werden.
-      if (!(await prisma.setting.findFirst({ where: { userId: user.id, key: 'transfers_released_once' } }))) {
+      if (!(await getSetting(user.id, 'transfers_released_once'))) {
         await releaseRecategorizedTransfers(user.id).catch(e => console.error('Umbuchungen freigeben:', e));
-        await prisma.setting.create({ data: { userId: user.id, key: 'transfers_released_once', value: new Date().toISOString() } });
+        await setSetting(user.id, 'transfers_released_once', new Date().toISOString());
       }
       const migrated = await migrateTransferCategories(user.id).catch(e => { console.error('Umstellung Kategorien:', e); return null; });
       // Offene KI-Vorschläge auf die abgeschafften Kategorien würden sie beim Annehmen wieder anlegen.

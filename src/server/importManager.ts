@@ -5,6 +5,8 @@ import { invalidateTemplateCache } from './parsers/registry.js';
 import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
 import { detectTransfers, promoteImportedVirtualAccounts } from './flows.js';
 import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfLearning.js';
+import { getSetting } from './settings.js';
+import { normIban, nowIso as now } from './util.js';
 
 // ── Import-Jobs ──────────────────────────────────────────────────────
 //
@@ -55,7 +57,6 @@ export function getProgress(id: number) {
   return progress.get(id);
 }
 
-const now = () => new Date().toISOString();
 
 // ── Deduplizierung ───────────────────────────────────────────────────
 
@@ -163,7 +164,7 @@ async function resolveAccountInMemory(
 ): Promise<number> {
   const hasIban = !!tx.iban;
   const hasAccNum = tx.account_number !== '' && tx.account_number !== 'unknown';
-  const norm = (s: string | null) => (s || '').replace(/\s/g, '').toUpperCase();
+  const norm = (s: string | null) => normIban(s || '');
   const bare = (s: string | null) => norm(s).replace(/^0+/, '');
   // Kontonummer steckt am Ende der IBAN (letzte 10 Stellen); irgendwo in der IBAN zählt nur bei langen Nummern
   const ibanHolds = (iban: string | null, accNum: string | null) => {
@@ -265,11 +266,6 @@ async function setJob(id: number, data: Prisma.ImportLogUpdateInput) {
   await prisma.importLog.update({ where: { id }, data: { ...data, updated_at: now() } });
 }
 
-async function getSetting(key: string, userId: string) {
-  const s = await prisma.setting.findFirst({ where: { key, userId } });
-  return s?.value;
-}
-
 // ── Phase 1: Datei analysieren ───────────────────────────────────────
 
 async function parseJob(jobId: number) {
@@ -292,7 +288,7 @@ async function parseJob(jobId: number) {
   await prisma.importLog.updateMany({ where: { id: jobId, status: 'queued' }, data: { status: 'parsing', error: null, updated_at: now() } });
 
   try {
-    const aiAllowed = (await getSetting('ai_import_allowed', userId)) === 'true';
+    const aiAllowed = (await getSetting(userId, 'ai_import_allowed')) === 'true';
     const templateId = job.template_id || undefined;
 
     if (!templateId && ext !== 'pdf') {
@@ -326,7 +322,7 @@ async function parseJob(jobId: number) {
       parsed = {
         transactions: toParsedTransactions(read.result, filename, bank),
         rawText: '',
-        detectedBank: read.info.mode === 'script' ? `PDF-Skript: ${read.info.parser?.name} (v${read.info.parser?.version})` : `PDF (KI-Gegenprüfung) — ${bank}`,
+        detectedBank: read.info.mode === 'script' ? `PDF-Vorlage: ${read.info.parser?.name} (v${read.info.parser?.version})` : `PDF (KI-Gegenprüfung) – ${bank}`,
         saldoWarning: read.info.saldo_ok ? undefined : read.info.saldo_message || (read.info.mode === 'single' ? 'Die Modelle waren sich nicht einig – bitte Buchungen prüfen.' : undefined),
         accountInfo: { accountNumber: read.result.account?.account_number || undefined, iban: read.result.account?.iban || undefined, bankName: read.result.account?.bank || undefined },
       };
@@ -337,7 +333,7 @@ async function parseJob(jobId: number) {
     const { transactions, detectedBank, saldoWarning, accountInfo, generatedConfig } = parsed;
 
     if (transactions.length === 0) {
-      await setJob(jobId, { status: 'error', error: 'Keine Transaktionen in der Datei erkannt.' });
+      await setJob(jobId, { status: 'error', error: 'In der Datei sind keine Buchungen zu erkennen.' });
       return;
     }
 
@@ -353,7 +349,7 @@ async function parseJob(jobId: number) {
     };
 
     // Automatisch übernehmen, wenn gewünscht und nichts Auffälliges vorliegt
-    const autoApprove = (await getSetting('import_auto_approve', userId)) === 'true';
+    const autoApprove = (await getSetting(userId, 'import_auto_approve')) === 'true';
     // PDFs per freigeschaltetem Skript mit stimmender Saldo-Probe brauchen keinen prüfenden Blick
     const needsLook = !!saldoWarning || !!generatedConfig || (ext === 'pdf' && pdfInfo?.mode !== 'script');
 
@@ -375,7 +371,7 @@ async function parseJob(jobId: number) {
   }
 }
 
-// ── Phase 2: Transaktionen schreiben ─────────────────────────────────
+// ── Phase 2: Buchungen schreiben ─────────────────────────────────
 
 async function importJob(jobId: number) {
   const job = await prisma.importLog.findUnique({ where: { id: jobId } });
@@ -494,7 +490,7 @@ async function importJob(jobId: number) {
     await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));
   } catch (err: any) {
     console.error(`[Import ${jobId}] Import fehlgeschlagen:`, err);
-    await prisma.importLog.updateMany({ where: { id: jobId, status: 'importing' }, data: { status: 'error', error: err.message || 'Unbekannter Fehler', updated_at: now() } });
+    await prisma.importLog.updateMany({ where: { id: jobId, status: 'importing' }, data: { status: 'error', error: 'Der Import ist fehlgeschlagen. Bitte noch einmal versuchen.', updated_at: now() } });
   } finally {
     progress.delete(jobId);
   }

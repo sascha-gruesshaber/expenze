@@ -1,9 +1,8 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { runAnalysisScript } from '../chatScript.js';
 import { createTestApp, cleanDatabase, seedAccount, seedTransaction } from './helpers.js';
+import { buildTools } from '../chat.js';
 
-// setup.ts ersetzt chat.js durch einen leeren Router – hier das echte Modul
-const real = await vi.importActual<typeof import('../chat.js')>('../chat.js');
 
 const fns = {
   numbers: async (args: any) => ({ rows: [1, 2, 3].map(n => n * (args.factor ?? 1)) }),
@@ -55,7 +54,7 @@ describe('Chat-Tool runAnalysis', () => {
   beforeEach(async () => { await cleanDatabase(); });
 
   const run = (script: string) => {
-    const t = (real.buildTools('test-user-id') as any[]).find(x => x.name === 'runAnalysis');
+    const t = (buildTools('test-user-id') as any[]).find(x => x.name === 'runAnalysis');
     return t.execute({ script });
   };
 

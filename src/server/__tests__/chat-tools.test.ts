@@ -1,12 +1,11 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
 import { prisma } from '../prisma.js';
+import { buildTools, buildSystemPrompt } from '../chat.js';
 
-// setup.ts ersetzt chat.js durch einen leeren Router – hier das echte Modul
-const real = await vi.importActual<typeof import('../chat.js')>('../chat.js');
 
 function tools() {
-  const list = real.buildTools('test-user-id') as any[];
+  const list = buildTools('test-user-id') as any[];
   return Object.fromEntries(list.map(t => [t.name, (input: any) => t.execute(input)]));
 }
 
@@ -101,7 +100,7 @@ describe('Chat-Tools', () => {
     await seedCategory('Versicherungen');
     const acc = await seedAccount({ name: 'Giro' });
     await seedTransaction(acc.id, { bu_date: '2025-03-01' });
-    const prompt = await real.buildSystemPrompt('test-user-id');
+    const prompt = await buildSystemPrompt('test-user-id');
     expect(prompt).toContain(`${acc.id}: Giro`);
     expect(prompt).toContain('Versicherungen');
     expect(prompt).toContain('01.03.2025');

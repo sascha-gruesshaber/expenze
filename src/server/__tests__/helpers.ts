@@ -39,7 +39,7 @@ export async function createTestApp(): Promise<Express> {
   app.use(express.json({ limit: '20mb' }));
 
   // Dynamic import so vi.mock is applied
-  const { default: routes } = await import('../routes.js');
+  const { default: routes } = await import('../routes/index.js');
   app.use('/api', routes);
 
   return app;

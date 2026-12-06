@@ -1,5 +1,7 @@
 import { prisma } from './prisma.js';
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from './defaultRules.js';
+import { getSetting, setSetting } from './settings.js';
+import { parseJson } from './util.js';
 
 /** Standardregeln liegen hinter den eigenen Regeln (kleinere Zahl gewinnt; eigene bekommen 50 oder 100). */
 export const DEFAULT_RULE_BASE = 1000;
@@ -8,21 +10,14 @@ const SEEDED_KEY = 'seeded_defaults';
 interface Seeded { categories: string[]; rules: string[]; migrated?: boolean }
 
 async function loadSeeded(userId: string): Promise<Seeded | null> {
-  const row = await prisma.setting.findFirst({ where: { key: SEEDED_KEY, userId } });
-  if (!row) return null;
-  try {
-    const v = JSON.parse(row.value);
-    return { categories: Array.isArray(v?.categories) ? v.categories : [], rules: Array.isArray(v?.rules) ? v.rules : [], migrated: !!v?.migrated };
-  } catch {
-    return null;
-  }
+  const v = parseJson<any>(await getSetting(userId, SEEDED_KEY), null);
+  if (!v) return null;
+  return { categories: Array.isArray(v.categories) ? v.categories : [], rules: Array.isArray(v.rules) ? v.rules : [], migrated: !!v.migrated };
 }
 
 async function saveSeeded(userId: string) {
   const value = JSON.stringify({ categories: DEFAULT_CATEGORIES.map(c => c.name), rules: DEFAULT_RULES.map(r => r.pattern), migrated: true } satisfies Seeded);
-  const existing = await prisma.setting.findFirst({ where: { key: SEEDED_KEY, userId } });
-  if (existing) await prisma.setting.update({ where: { id: existing.id }, data: { value } });
-  else await prisma.setting.create({ data: { key: SEEDED_KEY, value, userId } });
+  await setSetting(userId, SEEDED_KEY, value);
 }
 
 const defaultRuleData = (rule: { category: string; pattern: string }, priority: number, userId: string) => ({

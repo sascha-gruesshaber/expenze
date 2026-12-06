@@ -1,4 +1,6 @@
 import { prisma } from './prisma.js';
+import { getSetting, setSetting } from './settings.js';
+import { monthEnd, normIban, parseJson, round2 } from './util.js';
 
 /**
  * Geldflüsse zwischen eigenen Konten.
@@ -22,14 +24,12 @@ export const zoneOf = (type: string | null | undefined): Zone =>
 const isSavingZone = (z: Zone) => z === 'savings' || z === 'investment';
 
 const DAY = 86_400_000;
-const round2 = (n: number) => Math.round(n * 100) / 100;
 const cents = (n: number | null) => Math.round((n || 0) * 100);
 
 // ── Erkennungsregeln ────────────────────────────────────────────────
 
 export interface MatchRules { ibans: string[]; names: string[] }
 
-export const normIban = (s: string) => s.replace(/\s/g, '').toUpperCase();
 export const normName = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 
 export function parseMatchRules(raw: string | null | undefined): MatchRules {
@@ -514,10 +514,6 @@ export async function virtualBalancesByMonth(userId: string, accountIds?: number
   });
 }
 
-function monthEnd(month: string): string {
-  const [y, m] = month.split('-').map(Number);
-  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-}
 
 function monthRange(first: string, last: string): string[] {
   const out: string[] = [];
@@ -749,24 +745,15 @@ export interface IgnoredCandidate { key: string; name: string }
 
 /** Vorschläge, die der Nutzer ausgeblendet hat („kein eigenes Konto“). */
 export async function ignoredCandidates(userId: string): Promise<IgnoredCandidate[]> {
-  const row = await prisma.setting.findFirst({ where: { key: IGNORED_KEY, userId } });
-  if (!row) return [];
-  try {
-    const v = JSON.parse(row.value);
-    return Array.isArray(v) ? v.filter(x => x && typeof x.key === 'string').map(x => ({ key: x.key, name: String(x.name || x.key) })) : [];
-  } catch {
-    return [];
-  }
+  const v = parseJson<unknown>(await getSetting(userId, IGNORED_KEY), []);
+  return Array.isArray(v) ? v.filter(x => x && typeof x.key === 'string').map(x => ({ key: x.key, name: String(x.name || x.key) })) : [];
 }
 
 /** Blendet einen Vorschlag aus (ignored = true) oder holt ihn zurück. */
 export async function setCandidateIgnored(userId: string, key: string, name: string, ignored: boolean) {
   const list = (await ignoredCandidates(userId)).filter(c => c.key !== key);
   if (ignored) list.push({ key, name: name || key });
-  const value = JSON.stringify(list);
-  const existing = await prisma.setting.findFirst({ where: { key: IGNORED_KEY, userId } });
-  if (existing) await prisma.setting.update({ where: { id: existing.id }, data: { value } });
-  else await prisma.setting.create({ data: { key: IGNORED_KEY, value, userId } });
+  await setSetting(userId, IGNORED_KEY, JSON.stringify(list));
   return list;
 }
 

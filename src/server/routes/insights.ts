@@ -1,87 +1,64 @@
-import { Router, Request, Response } from 'express';
-import { zoneFlowsByMonth } from './flows.js';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { prisma } from './prisma.js';
-import { upsertSetting } from './sqlHelpers.js';
-import { aiJson } from './aiProvider.js';
-import { findRecurring, findAnomalies, monthOverview, balanceHistory, categoryTrend, type Scope } from './insights.js';
+import { prisma } from '../prisma.js';
+import { zoneFlowsByMonth } from '../flows.js';
+import { aiJson } from '../aiProvider.js';
+import { findRecurring, findAnomalies, monthOverview, balanceHistory, categoryTrend } from '../insights.js';
+import { scopeFromQuery } from '../sqlHelpers.js';
+import { getSetting, setSetting } from '../settings.js';
+import { HttpError, nowIso, parseJson, round2 } from '../util.js';
 
 const router = Router();
-const getUserId = (req: Request) => (req as any).userId as string;
 const MONTH = /^\d{4}-\d{2}$/;
+const scopeOf = (req: Request) => scopeFromQuery(req.query, req.userId);
 
-/** Kontofilter aus der Query (account_id, group_id, include_savings), wie bei den übrigen Auswertungen. */
-async function scopeOf(req: Request): Promise<Scope> {
-  const q = req.query as Record<string, string>;
-  const userId = getUserId(req);
-  // Unlesbare IDs treffen nichts, statt mit NaN in die Abfrage zu gehen
-  if (q.group_id) {
-    const gid = parseInt(q.group_id);
-    const accounts = Number.isInteger(gid) ? await prisma.bankAccount.findMany({ where: { userId, group_id: gid }, select: { id: true } }) : [];
-    return { accountIds: accounts.length ? accounts.map(a => a.id) : [-1] };
-  }
-  if (q.account_id) {
-    const id = parseInt(q.account_id);
-    return { accountIds: [Number.isInteger(id) ? id : -1] };
-  }
-  return { includeSavings: q.include_savings === 'true' };
-}
-
-function handle(fn: (req: Request, res: Response) => Promise<void>) {
-  return async (req: Request, res: Response) => {
-    try { await fn(req, res); } catch (err: any) {
-      res.status(err instanceof z.ZodError ? 400 : 500).json({ error: err.message });
-    }
-  };
-}
-
-router.get('/insights/overview', handle(async (req, res) => {
+router.get('/insights/overview', async (req, res) => {
   const month = String(req.query.month || '');
-  res.json(await monthOverview(getUserId(req), MONTH.test(month) ? month : undefined, await scopeOf(req)));
-}));
+  res.json(await monthOverview(req.userId, MONTH.test(month) ? month : undefined, await scopeOf(req)));
+});
 
-router.get('/insights/recurring', handle(async (req, res) => {
-  const items = await findRecurring(getUserId(req), await scopeOf(req));
+router.get('/insights/recurring', async (req, res) => {
+  const items = await findRecurring(req.userId, await scopeOf(req));
   const active = items.filter(r => r.active && r.direction === 'debit');
   res.json({
     items,
-    monthly_total: Math.round(active.reduce((s, r) => s + r.monthly_cost, 0) * 100) / 100,
+    monthly_total: round2(active.reduce((s, r) => s + r.monthly_cost, 0)),
   });
-}));
+});
 
-router.get('/insights/anomalies', handle(async (req, res) => {
-  res.json({ items: await findAnomalies(getUserId(req), await scopeOf(req)) });
-}));
+router.get('/insights/anomalies', async (req, res) => {
+  res.json({ items: await findAnomalies(req.userId, await scopeOf(req)) });
+});
 
-router.get('/insights/trend', handle(async (req, res) => {
+router.get('/insights/trend', async (req, res) => {
   const months = Math.min(Math.max(parseInt(String(req.query.months)) || 12, 3), 36);
   const until = MONTH.test(String(req.query.until || '')) ? String(req.query.until) : undefined;
-  res.json(await categoryTrend(getUserId(req), months, await scopeOf(req), until));
-}));
+  res.json(await categoryTrend(req.userId, months, await scopeOf(req), until));
+});
 
-router.get('/insights/balance', handle(async (req, res) => {
-  res.json(await balanceHistory(getUserId(req), await scopeOf(req)));
-}));
+router.get('/insights/balance', async (req, res) => {
+  res.json(await balanceHistory(req.userId, await scopeOf(req)));
+});
 
 // ── Budgets ─────────────────────────────────────────────────────────
 
 const BudgetInput = z.object({ category: z.string().min(1), amount: z.coerce.number().positive() });
 
-router.put('/budgets', handle(async (req, res) => {
-  const userId = getUserId(req);
+router.put('/budgets', async (req, res) => {
+  const userId = req.userId;
   const { category, amount } = BudgetInput.parse(req.body);
   const budget = await prisma.budget.upsert({
     where: { userId_category: { userId, category } },
     update: { amount },
-    create: { userId, category, amount, created_at: new Date().toISOString() },
+    create: { userId, category, amount, created_at: nowIso() },
   });
   res.json(budget);
-}));
+});
 
-router.delete('/budgets/:category', handle(async (req, res) => {
-  const r = await prisma.budget.deleteMany({ where: { userId: getUserId(req), category: req.params.category as string } });
+router.delete('/budgets/:category', async (req, res) => {
+  const r = await prisma.budget.deleteMany({ where: { userId: req.userId, category: req.params.category as string } });
   res.json({ deleted: r.count });
-}));
+});
 
 // ── KI-Monatsrückblick (zwischengespeichert je Monat) ───────────────
 
@@ -94,16 +71,15 @@ const Review = z.object({
 
 const reviewKey = (month: string) => `monthly_review_${month}`;
 
-router.get('/insights/review', handle(async (req, res) => {
-  const userId = getUserId(req);
+router.get('/insights/review', async (req, res) => {
+  const userId = req.userId;
   const month = String(req.query.month || '');
-  if (!MONTH.test(month)) { res.status(400).json({ error: 'month=YYYY-MM fehlt' }); return; }
-  const s = await prisma.setting.findFirst({ where: { userId, key: reviewKey(month) } });
-  res.json(s ? JSON.parse(s.value) : null);
-}));
+  if (!MONTH.test(month)) throw new HttpError(400, 'Monat fehlt');
+  res.json(parseJson(await getSetting(userId, reviewKey(month)), null));
+});
 
-router.post('/insights/review', handle(async (req, res) => {
-  const userId = getUserId(req);
+router.post('/insights/review', async (req, res) => {
+  const userId = req.userId;
   const ov = await monthOverview(userId, MONTH.test(String(req.body?.month)) ? req.body.month : undefined);
   const [y, m] = ov.month.split('-').map(Number);
   const prevMonth = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
@@ -164,16 +140,17 @@ Antworte als JSON:
  "tips": ["0–2 konkrete, datenbasierte Vorschläge (z. B. Budget für X, Abo Y prüfen)"]}
 Beträge im Text im Format 1.234 € (ohne Nachkommastellen, außer unter 10 €).`;
 
-  const raw = await aiJson(userId, prompt);
+  const parsed = Review.safeParse(await aiJson(userId, prompt));
+  if (!parsed.success) throw new HttpError(502, 'Die KI-Antwort war unbrauchbar. Bitte noch einmal versuchen.');
   const review = {
-    ...Review.parse(raw),
+    ...parsed.data,
     month: ov.month,
-    generated_at: new Date().toISOString(),
+    generated_at: nowIso(),
     preliminary: running,
     data_until: ov.latest_date,
   };
-  await upsertSetting(reviewKey(ov.month), JSON.stringify(review), userId);
+  await setSetting(userId, reviewKey(ov.month), JSON.stringify(review));
   res.json(review);
-}));
+});
 
-export { router as insightRouter };
+export default router;

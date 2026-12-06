@@ -384,7 +384,7 @@ describe('Rückfrage beim Import, wenn eine geprüfte Vorlage passt', () => {
     await drain();
     list = await jobs();
     expect(list.jobs.map(j => j.status)).toEqual(['needs_review', 'needs_review']);
-    expect(list.jobs.every(j => j.bank.startsWith('PDF-Skript'))).toBe(true);
+    expect(list.jobs.every(j => j.bank.startsWith('PDF-Vorlage'))).toBe(true);
     expect(ai.extract).not.toHaveBeenCalled();
     expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.status).toBe('active');
   });
