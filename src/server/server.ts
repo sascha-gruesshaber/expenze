@@ -11,6 +11,7 @@ import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
 import { resetBusyParsers } from './pdfLearning.js';
 import { detectTransfers, migrateTransferCategories, releaseRecategorizedTransfers } from './flows.js';
+import { cleanPageBreakTexts } from './cleanup.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -56,6 +57,9 @@ async function migrateOrphanedData() {
       where: { key: 'ai_model', value: 'google/gemini-3.1-flash-lite-preview' },
       data: { value: 'google/gemini-3.1-flash-lite' },
     });
+
+    const cleaned = await cleanPageBreakTexts();
+    if (cleaned) console.log(`  Seitenwechsel-Text aus ${cleaned} Buchungen entfernt`);
 
     const users = await prisma.user.findMany();
     if (users.length === 0) return;
