@@ -49,6 +49,16 @@ function TransactionsPage() {
   const [allMatches, setAllMatches] = useState(false);
   const lastClicked = useRef<number | null>(null);
   useEffect(() => { setSelected(new Set()); setAllMatches(false); }, [qs]);
+  // Was nicht mehr in der Liste steht (z. B. nach einer Änderung aus dem Filter gefallen), ist nicht mehr ausgewählt:
+  // Sonst träfe die nächste Sammelaktion unsichtbare Buchungen
+  useEffect(() => {
+    setSelected(prev => {
+      if (prev.size === 0) return prev;
+      const loaded = new Set(items.map(t => t.id));
+      const next = new Set([...prev].filter(id => loaded.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [items]);
 
   const toggle = useCallback((id: number, shift: boolean) => {
     // Bereich außerhalb des State-Updaters berechnen (sonst ist lastClicked schon überschrieben)
@@ -62,18 +72,19 @@ function TransactionsPage() {
       if (a >= 0 && b >= 0) range = items.slice(Math.min(a, b), Math.max(a, b) + 1).map(t => t.id);
     }
     setSelected(prev => {
-      const next = new Set(prev);
+      // Aus „alle Treffer“ heraus: angezeigt waren alle Zeilen als gewählt, davon geht die Änderung aus
+      const next = new Set(allMatches ? items.map(t => t.id) : prev);
       if (range) range.forEach(r => next.add(r));
       else if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }, [items]);
+  }, [items, allMatches]);
 
   const toggleAll = useCallback(() => {
     setAllMatches(false);
-    setSelected(prev => items.every(t => prev.has(t.id)) ? new Set() : new Set(items.map(t => t.id)));
-  }, [items]);
+    setSelected(prev => allMatches || items.every(t => prev.has(t.id)) ? new Set() : new Set(items.map(t => t.id)));
+  }, [items, allMatches]);
 
   const clearSelection = () => { setSelected(new Set()); setAllMatches(false); };
 

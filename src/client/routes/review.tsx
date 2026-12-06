@@ -89,6 +89,9 @@ function ReviewPage() {
       if (t.closest?.('input, select, textarea, button, a, [role="button"]')) return;
       // Strg+S, Cmd+X usw. gehören dem Browser
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      // Gehaltene Taste: weiterblättern ja, aber nicht Vorschlag um Vorschlag entscheiden
+      const moves = ['j', 'k', 'ArrowDown', 'ArrowUp'].includes(e.key);
+      if (!moves && (e.repeat || acceptingAll)) return;
       const s = items[active];
       if (!s) return;
       if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(items.length - 1, a + 1)); }

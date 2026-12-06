@@ -42,13 +42,22 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const flushNote = useCallback(() => {
     const n = noteRef.current;
     if (n.id && n.value !== n.saved) {
-      update.mutate({ id: n.id, note: n.value || null }, {
+      const { id, saved: before, value } = n;
+      update.mutate({ id, note: value || null }, {
         onSuccess: () => toast('Notiz gespeichert'),
-        onError: (e) => toast((e as Error).message, 'error'),
+        // Nicht gespeichert: beim nächsten Verlassen erneut versuchen
+        onError: (e) => {
+          if (noteRef.current.id === id && noteRef.current.saved === value) noteRef.current.saved = before;
+          toast((e as Error).message, 'error');
+        },
       });
       n.saved = n.value;
     }
   }, [update, toast]);
+  // Auch wenn der Dialog ohne close() verschwindet (Seitenwechsel)
+  const flushRef = useRef(flushNote);
+  flushRef.current = flushNote;
+  useEffect(() => () => flushRef.current(), []);
   const close = useCallback(() => { flushNote(); onClose(); }, [flushNote, onClose]);
   // Aktuelle close-Funktion für den Tastatur-Effekt (der nur beim Öffnen/Schließen neu laufen soll)
   const closeRef = useRef(close);

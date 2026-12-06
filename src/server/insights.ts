@@ -51,7 +51,8 @@ async function analysisTransactions(userId: string, sinceIso?: string, scope?: S
 
 /** Neuestes Buchungsdatum = „heute“ aus Sicht der Daten (Importe hinken hinterher). */
 export async function latestDataDate(userId: string, scope?: Scope): Promise<string | null> {
-  const t = await prisma.transaction.findFirst({ where: { account: scope ? accountWhere(userId, scope) : { userId } }, orderBy: { bu_date: 'desc' }, select: { bu_date: true } });
+  // Im selben Kontenkreis wie die Auswertungen (ohne Angabe: Alltagskonten), sonst bestimmt ein Sparkonto den „aktuellen Monat“
+  const t = await prisma.transaction.findFirst({ where: { account: accountWhere(userId, scope), bu_date: { not: null } }, orderBy: { bu_date: 'desc' }, select: { bu_date: true } });
   return t?.bu_date ?? null;
 }
 
@@ -328,11 +329,13 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
     const cat = t.category || 'Sonstiges';
     const signed = t.direction === 'credit' ? -amt : amt;
     if (mk === cur) {
-      if (t.direction === 'credit' && !isExpenseCat(cat)) { income += amt; continue; }
+      // Einnahmekategorie: Gutschriften sind Einnahmen, Lastschriften (Rückzahlung, Korrektur) mindern sie –
+      // spiegelbildlich zu Erstattungen in Ausgabenkategorien. Sonst verschwände der Betrag ganz.
+      if (!isExpenseCat(cat)) { income += -signed; continue; }
       catCur.set(cat, (catCur.get(cat) || 0) + signed);
       const key = recurringKey(t);
       if (t.direction === 'debit' && key && recurringKeys.has(key)) fixedCur.set(cat, (fixedCur.get(cat) || 0) + amt);
-    } else if (prev.includes(mk) && (t.direction === 'debit' || isExpenseCat(cat))) {
+    } else if (prev.includes(mk) && isExpenseCat(cat)) {
       catPrev.set(cat, (catPrev.get(cat) || 0) + signed);
     }
   }
@@ -346,10 +349,14 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
   // Bis Monatsende noch fällige Fixkosten je Kategorie
   const dueRest = new Map<string, number>();
   for (const r of recurring) {
-    if (r.next_date.slice(0, 7) === cur && r.next_date > latest!) {
-      const cat = r.category || 'Sonstiges';
-      dueRest.set(cat, (dueRest.get(cat) || 0) + r.amount);
+    if (r.next_date.slice(0, 7) !== cur || r.next_date <= latest!) continue;
+    const cat = r.category || 'Sonstiges';
+    let times = 1;
+    if (r.rhythm === 'wöchentlich' && r.interval_days > 0) {
+      const monthEnd = Date.parse(end);
+      for (let d = Date.parse(r.next_date) + r.interval_days * 86400000; d <= monthEnd; d += r.interval_days * 86400000) times++;
     }
+    dueRest.set(cat, (dueRest.get(cat) || 0) + r.amount * times);
   }
 
   const budgets = await prisma.budget.findMany({ where: { userId } });
@@ -374,7 +381,9 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
     is_current: isCurrent,
     progress: round2(progress),
     income: round2(income),
-    expenses: round2(categories.reduce((sum, c) => sum + c.spent, 0)),
+    // Summe aus den ungekürzten Nettowerten: Eine Kategorie mit mehr Erstattung als Ausgabe steht einzeln
+    // bei 0, mindert aber die Gesamtausgaben (sonst passte Einnahmen − Ausgaben nicht zum Konto)
+    expenses: round2([...catCur.entries()].filter(([cat]) => isExpenseCat(cat)).reduce((sum, [, v]) => sum + v, 0)),
     categories,
   };
 }
@@ -413,6 +422,10 @@ export async function balanceHistory(userId: string, scope?: Scope) {
       months.set(mk, mm);
     }
   }
+  // Gleichnamige Konten unterscheidbar machen, sonst überschreibt eines das andere
+  const seen = new Map<string, number>();
+  for (const n of names.values()) seen.set(n, (seen.get(n) || 0) + 1);
+  for (const [id, n] of names) if (seen.get(n)! > 1) names.set(id, `${n} (#${id})`);
   const last = new Map<number, number>();
   const series = [...months.keys()].sort().map(month => {
     for (const [id, b] of months.get(month)!) last.set(id, b);
@@ -431,7 +444,9 @@ export async function balanceHistory(userId: string, scope?: Scope) {
  * Vermietung und Sparquote je Monat. Endet beim Monat der neuesten Buchung.
  */
 export async function categoryTrend(userId: string, monthCount = 12, scope?: Scope, until?: string) {
-  const latest = until || (await latestDataDate(userId, scope))?.slice(0, 7);
+  // Nie über die neueste Buchung hinaus („ganzes Jahr“ im laufenden Jahr endet beim aktuellen Monat)
+  const newest = (await latestDataDate(userId, scope))?.slice(0, 7);
+  const latest = until && newest && until > newest ? newest : until || newest;
   if (!latest) return { months: [], rows: [], totals: [] };
   const [y, m] = latest.split('-').map(Number);
   const months = Array.from({ length: monthCount }, (_, i) => new Date(Date.UTC(y, m - monthCount + i, 1)).toISOString().slice(0, 7));
@@ -456,8 +471,9 @@ export async function categoryTrend(userId: string, monthCount = 12, scope?: Sco
     if (i === undefined) continue;
     const cat = t.category || 'Sonstiges';
     const amt = t.amount || 0;
-    if (t.direction === 'credit' && !isExpenseCat(cat)) { income[i] += amt; continue; }
     const signed = t.direction === 'credit' ? -amt : amt;
+    // Einnahmekategorie: Lastschriften mindern die Einnahmen (wie in der Monatsübersicht)
+    if (!isExpenseCat(cat)) { income[i] -= signed; continue; }
     const row = perCat.get(cat) || months.map(() => 0);
     row[i] += signed;
     perCat.set(cat, row);
@@ -471,11 +487,13 @@ export async function categoryTrend(userId: string, monthCount = 12, scope?: Sco
     return { category, values, total: round2(values.reduce((a, b) => a + b, 0)), avg, last, delta_pct: avg > 0 ? Math.round(((last - avg) / avg) * 100) : null };
   }).filter(r => r.total > 0).sort((a, b) => b.total - a.total);
 
-  // Flüsse auf eigene Spar-, Anlage- und Mietkonten gelten kontenübergreifend: nur ohne Kontofilter
-  const zoneFlows = scope?.accountIds?.length ? new Map<string, { saved: number; rental: number }>() : await zoneFlowsByMonth(userId);
+  // Flüsse auf eigene Spar-, Anlage- und Mietkonten gelten kontenübergreifend: nur ohne Kontofilter.
+  // Mit Sparkonten in der Auswertung stehen deren Buchungen schon in Einnahmen und Ausgaben.
+  const zoneFlows = scope?.accountIds?.length || scope?.includeSavings ? new Map<string, { saved: number; rental: number }>() : await zoneFlowsByMonth(userId);
 
   const totals = months.map((month, i) => {
-    const expenses = rows.reduce((s, r) => s + r.values[i], 0);
+    // ungekürzt: Monate mit mehr Erstattung als Ausgabe in einer Kategorie mindern die Summe
+    const expenses = [...perCat.values()].reduce((s, vals) => s + vals[i], 0);
     const flow = zoneFlows.get(month) || { saved: 0, rental: 0 };
     // Netto: Entnahmen vom Sparkonto mindern das Gesparte (auch unter null)
     const saved = savings[i] + flow.saved;

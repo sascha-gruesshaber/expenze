@@ -47,6 +47,11 @@ export function excludeTransfersSql(): string {
 // Helper: build account filter SQL clause (user-scoped)
 // Requires the main query to use INNER JOIN bank_accounts a ON t.account_id = a.id
 // Resolve group_id to array of account IDs belonging to that group (user-scoped)
+/** Suchtext für LIKE: % und _ wörtlich nehmen. Im SQL dazu „ESCAPE '\\'“ angeben. */
+export function likePattern(text: string): string {
+  return `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+}
+
 export async function resolveAccountIds(query: Record<string, string>, userId: string): Promise<string | undefined> {
   const { group_id } = query;
   if (!group_id) return undefined;
@@ -74,7 +79,9 @@ export function accountFilterSql(params: any[], query: Record<string, string | u
     params.push(...ids);
   } else if (account_id) {
     sql += ' AND t.account_id = ?';
-    params.push(parseInt(account_id));
+    // Unlesbare ID trifft nichts (NaN als Parameter wäre ein Serverfehler)
+    const id = parseInt(account_id);
+    params.push(Number.isInteger(id) ? id : -1);
   } else {
     sql += ' AND a.is_active = 1';
     // Standard: nur Alltagskonten; Rücklage, Anlage und Vermietung sind eigene Zonen (siehe flows.ts)

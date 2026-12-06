@@ -187,3 +187,9 @@ export function extractCounterpartyIban(text: string): string | null {
 export function computeHash(parts: string[]): string {
   return crypto.createHash('md5').update(parts.join('|')).digest('hex');
 }
+
+/**
+ * Hinweise eines Parsers zu seinem Ergebnis (Saldo passt nicht, Zeilen nicht lesbar). Am Ergebnis-Array
+ * abgelegt, damit die Parser-Schnittstelle (`parse` liefert Buchungen) bleibt, wie sie ist.
+ */
+export const parseWarnings = new WeakMap<object, string>();

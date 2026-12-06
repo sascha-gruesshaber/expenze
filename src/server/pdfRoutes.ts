@@ -112,6 +112,8 @@ router.post('/pdf-parsers/:id/disable', async (req: Request, res: Response) => {
   const p = await own(req);
   if (!p) { res.status(404).json({ error: 'Skript nicht gefunden' }); return; }
   await prisma.pdfParser.update({ where: { id: p.id }, data: { status: 'disabled', activated_at: null, updated_at: now() } });
+  // Importe, die auf die Entscheidung zu dieser Vorlage warten, hingen sonst fest
+  await resumeTemplateJobs(p.userId, p.id);
   res.json({ ok: true });
 });
 
@@ -142,13 +144,14 @@ router.post('/pdf-parsers/:id/recheck', async (req: Request, res: Response) => {
 router.post('/pdf-parsers/:id/rollback', async (req: Request, res: Response) => {
   const p = await own(req);
   if (!p) { res.status(404).json({ error: 'Skript nicht gefunden' }); return; }
+  if (p.busy) { res.status(409).json({ error: 'Es läuft gerade eine Prüfung – bitte danach noch einmal' }); return; }
   const history = parseJson<any[]>(p.history, []);
   const target = history.find(h => h.version === Number(req.body?.version));
   if (!target) { res.status(404).json({ error: 'Version nicht gefunden' }); return; }
   history.push({ version: p.version, script: p.script, model: p.model, created_at: now(), reason: `ersetzt durch Wiederherstellung v${target.version}` });
   await prisma.pdfParser.update({
     where: { id: p.id },
-    data: { script: target.script, model: target.model, version: p.version + 1, history: JSON.stringify(history.slice(-10)), status: p.status === 'active' ? 'active' : 'learning', updated_at: now() },
+    data: { script: target.script, model: target.model, version: p.version + 1, history: JSON.stringify(history.slice(-10)), status: uncheckedStatus(p.status), updated_at: now() },
   });
   startRecheck(p.id);
   res.json({ ok: true });
@@ -164,9 +167,10 @@ router.patch('/pdf-parsers/:id', async (req: Request, res: Response) => {
   if (Array.isArray(keywords)) data.keywords = JSON.stringify(keywords.map(String).map(k => k.trim()).filter(Boolean).slice(0, 6));
   if (typeof script === 'string' && script.trim() && script !== p.script) {
     if (!/function\s+parse\s*\(/.test(script)) { res.status(400).json({ error: 'Das Skript braucht eine Funktion parse(doc)' }); return; }
+    if (p.busy) { res.status(409).json({ error: 'Es läuft gerade eine Prüfung – bitte danach noch einmal' }); return; }
     const history = parseJson<any[]>(p.history, []);
     history.push({ version: p.version, script: p.script, model: p.model, created_at: now(), reason: 'von Hand geändert' });
-    Object.assign(data, { script, version: p.version + 1, model: 'von Hand', history: JSON.stringify(history.slice(-10)), status: p.status === 'active' ? 'active' : 'learning' });
+    Object.assign(data, { script, version: p.version + 1, model: 'von Hand', history: JSON.stringify(history.slice(-10)), status: uncheckedStatus(p.status) });
   }
   await prisma.pdfParser.update({ where: { id: p.id }, data });
   if (data.script) startRecheck(p.id);
@@ -177,6 +181,8 @@ router.delete('/pdf-parsers/:id', async (req: Request, res: Response) => {
   const p = await own(req);
   if (!p) { res.status(404).json({ error: 'Skript nicht gefunden' }); return; }
   await prisma.pdfParser.delete({ where: { id: p.id } });
+  // Importe, die auf die Entscheidung zu dieser Vorlage warten, laufen ohne sie weiter
+  await resumeTemplateJobs(p.userId, p.id);
   res.json({ ok: true });
 });
 
@@ -188,6 +194,14 @@ router.delete('/pdf-samples/:id', async (req: Request, res: Response) => {
   if (s.parser_id) startRecheck(s.parser_id);
   res.json({ ok: true });
 });
+
+/**
+ * Status nach einer Änderung am Skript von Hand (oder Wiederherstellen): Was freigeschaltet war, liest erst
+ * wieder ohne KI, wenn die Prüfung bestanden ist; Ausgeschaltetes bleibt aus.
+ */
+function uncheckedStatus(status: string): string {
+  return status === 'active' || status === 'attention' ? 'attention' : status === 'disabled' ? 'disabled' : 'learning';
+}
 
 // ── Einstellungen ────────────────────────────────────────────────────
 
@@ -237,9 +251,11 @@ router.put('/settings/pdf-ai', async (req: Request, res: Response) => {
     if (typeof scriptModel === 'string' && scriptModel.trim()) await upsertSetting('pdf_script_model', scriptModel.trim(), userId);
     if (proofsRequired !== undefined) await upsertSetting('pdf_proofs_required', String(Math.min(10, Math.max(1, parseInt(proofsRequired) || 3))), userId);
     if (spotCheckEvery !== undefined) await upsertSetting('pdf_spot_check_every', String(Math.min(100, Math.max(0, parseInt(spotCheckEvery) || 0))), userId);
-    // Beweis-Schwelle kann den Status ändern
-    const parsers = await prisma.pdfParser.findMany({ where: { userId, status: { in: ['learning', 'ready'] } }, select: { id: true } });
-    parsers.forEach(p => startRecheck(p.id));
+    // Nur die Beweis-Schwelle kann den Status ändern; ein Modellwechsel braucht keine neue Prüfung
+    if (proofsRequired !== undefined) {
+      const parsers = await prisma.pdfParser.findMany({ where: { userId, status: { in: ['learning', 'ready'] } }, select: { id: true } });
+      parsers.forEach(p => startRecheck(p.id));
+    }
     res.json(await getPdfAiSettings(userId));
   } catch (err: any) {
     res.status(500).json({ error: err.message });

@@ -17,6 +17,7 @@ const eur0 = (n: number) => formatEUR(n, { decimals: 0 });
 /** Monat für die Auswertung: gewählter Monat bzw. Dezember des gewählten Jahres, sonst neueste Daten. */
 function useUntil() {
   const { filters } = useFilters();
+  if (filters.dateFrom && filters.dateTo) return filters.dateTo.slice(0, 7);
   if (filters.year && filters.month) return `${filters.year}-${filters.month.padStart(2, '0')}`;
   if (filters.year) return `${filters.year}-12`;
   return undefined;
@@ -127,7 +128,9 @@ export function SavingsChart() {
   if (!totals.length) return <div className="text-text-3 text-sm text-center py-10">Keine Daten</div>;
 
   const withRate = totals.filter(t => t.savings_rate !== null);
-  const avgRate = withRate.length ? Math.round(withRate.reduce((s, t) => s + (t.savings_rate || 0), 0) / withRate.length) : null;
+  // Über die Summen, nicht als Mittel der Monatsquoten: Ein Monat mit wenig Einnahmen zählt sonst so viel wie ein voller
+  const rateIncome = withRate.reduce((s, t) => s + t.income, 0);
+  const avgRate = rateIncome > 0 ? Math.round((withRate.reduce((s, t) => s + t.income - t.expenses - (t.rental || 0), 0) / rateIncome) * 100) : null;
 
   return (
     <div>
