@@ -18,6 +18,8 @@ Browser (React SPA) ──/api──▶ Express ──▶ Prisma ──▶ SQLit
 | `src/server/parsers/` | File formats: detection (`registry.ts`), CSV templates, MT940, CAMT.052, PDF layout and sandboxed PDF scripts |
 | `src/server/importManager.ts` | Import job state machine and worker |
 | `src/server/pdfLearning.ts`, `pdfAi.ts` | Learning PDF import |
+| `src/server/archive.ts`, `zip.ts` | Archive of original statement files (files on disk, `documents` table), ZIP download |
+| `src/server/uploadTokens.ts`, `uploadScript.ts` | Upload tokens and the generated script (Bash or PowerShell) for automatic uploads |
 | `src/server/flows.ts` | Transfers between own accounts, account zones, balances, money flows |
 | `src/server/insights.ts` | Recurring payments, anomalies, month overview with budgets, balance history |
 | `src/server/categorySuggestions.ts` | AI category suggestions for "Sonstiges" |
@@ -53,6 +55,10 @@ Files the user doesn't need to look at (known format, no AI involved) can skip `
 **Formats.** `registry.ts` detects the format: CSV by its header line, MT940 by the `:20:` tag, CAMT.052 by the XML namespace, PDF by extension. CSV files are parsed by a column-mapping template. For an unknown CSV layout the AI writes such a template once from the first lines of the file (`templateAi.ts`); after that the bank's files import without AI.
 
 **Duplicates.** Each transaction gets a `dedup_key` (account, date, amount, direction). The import counts keys per file and per database and only skips as many as already exist, so two identical purchases on the same day are both kept, and re-importing an overlapping export adds only the new rows.
+
+**Automatic upload.** A user can create upload tokens (Einstellungen → Auto-Upload). Each comes with a generated script (Bash for Linux, macOS and NAS, PowerShell for Windows) that walks a folder, asks `GET /api/upload/known/<sha256>` for every file and sends unknown ones to `POST /api/upload`. These two routes are mounted before `requireAuth` and authenticate with `Authorization: Bearer <token>` (`requireUploadToken`); a token cannot reach any other route, and only its SHA-256 is stored. A file counts as known as long as an import with its hash exists, whatever its state, so discarded or failed files are not sent again every week; undoing an import deletes it and makes the file unknown again. Uploads in the browser never skip.
+
+**Archive.** When an import reaches `done`, the original file moves from `import_log.file_data` to `ARCHIVE_DIR/<user>/<sha256>.<ext>` and a `documents` row records title, account and period. The period is the range of the booking dates, or the period printed on the statement if all bookings lie inside it. For PDFs the AI models and the parser scripts also return `statement: { title, from, to }`; it is not part of the consensus or of a script's proof. Without a title from the document one is built ("Kontoauszug November 2026"). The same file is archived once; it is removed when its last finished import is undone, and resets delete the user's archive folder.
 
 **Accounts.** Accounts are created from the IBAN or account number in the file. Accounts without statements ("virtual" accounts, e.g. a broker account) can be created by hand; their movements come from the transfers of other accounts.
 

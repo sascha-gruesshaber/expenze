@@ -14,7 +14,7 @@ const selectCls = 'bg-surface border border-border text-text font-body text-[13p
 const inputCls = 'bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft transition-colors';
 
 /** Debounced Texteingabe, die externe Änderungen (z. B. „Filter zurücksetzen“) übernimmt. */
-function DebouncedInput({ value, onCommit, ...props }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+export function DebouncedInput({ value, onCommit, ...props }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [local, setLocal] = useState(value);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const committed = useRef(value);

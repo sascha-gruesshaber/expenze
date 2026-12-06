@@ -29,6 +29,8 @@ export interface ImportJob {
   /** Status template_choice: die passende, geprüfte PDF-Vorlage */
   template_choice: { parser_id: number; name: string; version: number; proofs: number; proofs_required: number; samples: number } | null;
   file_size: number | null;
+  /** Name des Upload-Tokens, wenn die Datei per Skript kam; sonst null (im Browser hochgeladen) */
+  source: string | null;
   progress: { processed: number; total: number } | null;
 }
 
@@ -81,7 +83,7 @@ export function useImportJobs() {
       const data = await apiFetch<ImportJobList>('/imports');
       // Ein Import wurde fertig: abhängige Daten neu laden
       const finished = data.jobs.some(j => j.status === 'done' && prev?.jobs.find(p => p.id === j.id && p.status !== 'done'));
-      if (finished) invalidateTransactionData(qc);
+      if (finished) { invalidateTransactionData(qc); qc.invalidateQueries({ queryKey: ['archive'] }); }
       return data;
     },
     refetchInterval: (q) => (q.state.data && q.state.data.active > 0 ? 1000 : 15000),
@@ -128,7 +130,7 @@ export function useImportActions() {
     retry: useMutation({ mutationFn: (id: number) => apiPost(`/imports/${id}/retry`, {}), ...opts }),
     remove: useMutation({
       mutationFn: (id: number) => apiDelete<{ success: boolean; deleted_transactions: number }>(`/imports/${id}`),
-      onSuccess: () => { refresh(); invalidateTransactionData(qc); },
+      onSuccess: () => { refresh(); invalidateTransactionData(qc); qc.invalidateQueries({ queryKey: ['archive'] }); },
     }),
   };
 }

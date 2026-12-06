@@ -33,6 +33,8 @@ model User {
   budgets       Budget[]
   pdfParsers    PdfParser[]
   pdfSamples    PdfSample[]
+  uploadTokens  UploadToken[]
+  documents     Document[]
 
   @@map("user")
 }
@@ -138,6 +140,7 @@ model BankAccount {
   group_id       Int?
   group          AccountGroup? @relation(fields: [group_id], references: [id], onDelete: SetNull)
   transactions   Transaction[]
+  documents      Document[]
 
   @@index([iban])
   @@index([account_number])
@@ -267,6 +270,10 @@ model ImportLog {
   bank_name_override String?
   file_data          Bytes?
   file_size          Int?
+  // SHA-256 der Datei: daran erkennt der automatische Upload, was schon da ist, und das Archiv seine Datei
+  file_hash          String?
+  // Name des Upload-Tokens, wenn die Datei per Skript kam (null = im Browser hochgeladen)
+  source             String?
   preview_json       String?
   matching_templates String?
   consent_reason     String?
@@ -281,7 +288,55 @@ model ImportLog {
 
   @@index([userId])
   @@index([status])
+  @@index([userId, file_hash])
   @@map("import_log")
+}
+
+// Token für den automatischen Upload (Skript, das einen Ordner abgleicht). Darf nur Dateien einreichen und
+// fragen, ob eine Datei schon bekannt ist; lesen kann es nichts. Gespeichert ist nur der SHA-256 des Tokens.
+model UploadToken {
+  id           Int     @id @default(autoincrement())
+  userId       String
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  token_hash   String  @unique
+  // Anfang des Tokens, zum Wiedererkennen in der Liste
+  prefix       String
+  uploads      Int     @default(0)
+  created_at   String
+  last_used_at String?
+
+  @@index([userId])
+  @@map("upload_tokens")
+}
+
+// Archiv: Originaldatei eines abgeschlossenen Imports. Die Datei selbst liegt im Archivordner
+// (ARCHIVE_DIR/<Nutzer>/<file_hash>.<Endung>), hier stehen die Angaben zum Suchen und Filtern.
+// Ein Eintrag je Datei; er bleibt, solange es einen abgeschlossenen Import dieser Datei gibt.
+model Document {
+  id           Int          @id @default(autoincrement())
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file_hash    String
+  filename     String
+  file_size    Int
+  // pdf | csv | mt940 | camt
+  kind         String
+  title        String
+  // true = Titel steht so im Dokument (von KI oder Vorlage gelesen), false = aus Art und Zeitraum gebildet
+  title_from_document Boolean @default(false)
+  account_id   Int?
+  account      BankAccount? @relation(fields: [account_id], references: [id], onDelete: SetNull)
+  // Zeitraum des Auszugs (YYYY-MM-DD): wie im Dokument genannt, sonst erste bis letzte Buchung
+  period_from  String?
+  period_to    String?
+  tx_count     Int          @default(0)
+  import_id    Int?
+  created_at   String
+
+  @@unique([userId, file_hash])
+  @@index([userId, period_to])
+  @@map("documents")
 }
 
 // KI-Kategorievorschläge je Gegenpartei-Gruppe, persistent und mit Entscheidung

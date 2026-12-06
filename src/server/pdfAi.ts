@@ -74,6 +74,7 @@ function extractionPrompt(text: string, part?: { i: number; n: number }): string
 Gib ALLE Buchungen und die Salden als JSON zurück, exakt in diesem Format:
 
 {"account":{"iban":"DE..."|null,"account_number":"..."|null,"bank":"..."|null,"holder":"..."|null},
+ "statement":{"title":"..."|null,"from":"YYYY-MM-DD"|null,"to":"YYYY-MM-DD"|null},
  "opening_balance": Zahl|null,
  "closing_balance": Zahl|null,
  "transactions":[{"date":"YYYY-MM-DD","value_date":"YYYY-MM-DD"|null,"amount":-12.34,"counterparty":"...","purpose":"...","type":"...","iban":"..."|null}]}
@@ -86,6 +87,7 @@ Regeln:
 - Seitenwechsel: Übertragszeile, Fußzeile und der Kopf der nächsten Seite (Bankname, Anschrift, BLZ, Kontonummer, Spaltenüberschriften) gehören NICHT in purpose oder counterparty der Buchung davor. Geht eine Buchung auf der nächsten Seite weiter, lies dort nach dem Seitenkopf weiter.
 - counterparty = Name von Empfänger bzw. Auftraggeber; purpose = Verwendungszweck (höchstens 140 Zeichen); type = Buchungsart (z. B. Lastschrift, Gutschrift, Kartenzahlung).
 - Jede Buchung genau einmal, in der Reihenfolge des Auszugs.
+- statement.title = Überschrift des Auszugs mit Nummer oder Monat, so wie sie dasteht (z. B. "Kontoauszug 11/2026", "Kontoauszug Nr. 3 vom 31.03.2026", "Kontoauszug November 2026"), höchstens 80 Zeichen, ohne Namen, Anschrift und Kontonummer; null, wenn es keine gibt. statement.from und statement.to = Zeitraum des Auszugs, nur wenn er ausdrücklich dasteht (z. B. "01.11.2026 bis 30.11.2026"), sonst beide null.
 ${part ? `- Dies ist Teil ${part.i} von ${part.n} des Auszugs. Gib opening_balance nur an, wenn der Anfangssaldo in diesem Teil steht, closing_balance nur, wenn der Endsaldo in diesem Teil steht, sonst null.\n` : ''}- Antworte NUR mit dem JSON.
 
 Kontoauszug:
@@ -115,6 +117,8 @@ export async function extractWithModel(userId: string, model: string, layout: Pd
   const first = parts[0];
   const result: ScriptResult = {
     account: first.account,
+    // Überschrift und Zeitraum stehen am Anfang; bei geteilten Auszügen nennt sie nur der erste Teil
+    statement: parts.find(p => p.statement?.title || p.statement?.from)?.statement ?? first.statement,
     opening_balance: parts.find(p => p.opening_balance != null)?.opening_balance ?? null,
     closing_balance: [...parts].reverse().find(p => p.closing_balance != null)?.closing_balance ?? null,
     transactions: parts.flatMap(p => p.transactions),
@@ -134,6 +138,7 @@ export function layoutForCoder(layout: PdfLayout, maxLines = 1400): string {
 function referenceForCoder(r: ScriptResult): string {
   return JSON.stringify({
     account: r.account,
+    statement: r.statement,
     opening_balance: r.opening_balance,
     closing_balance: r.closing_balance,
     transactions: r.transactions.map(t => ({ date: t.date, amount: t.amount, counterparty: t.counterparty, type: t.type })),
@@ -151,6 +156,8 @@ Eingabe doc = { pages: Zahl, width: Seitenbreite in pt, lines: [ { page, y, text
 
 Rückgabe result = {
   account: { iban, account_number, bank, holder },   // aus dem Kopf des Auszugs, sonst null
+  statement: { title, from, to },   // title: Überschrift des Auszugs mit Nummer oder Monat, wie sie dasteht (z. B. "Kontoauszug 11/2026"), höchstens 80 Zeichen;
+                                    // from/to: Zeitraum des Auszugs als "YYYY-MM-DD", nur wenn er dasteht; was fehlt, ist null
   opening_balance: Zahl|null,   // Anfangssaldo mit Vorzeichen
   closing_balance: Zahl|null,   // Endsaldo mit Vorzeichen
   transactions: [ { date: "YYYY-MM-DD", value_date: "YYYY-MM-DD"|null, amount: Zahl (negativ = Soll/Ausgabe),

@@ -25,8 +25,18 @@ export interface ScriptTransaction {
   balance_after?: number | null;
 }
 
+/** Angaben zum Auszug selbst, für das Archiv. Zählen nicht zum Vergleich zweier Ergebnisse. */
+export interface StatementInfo {
+  /** Überschrift mit Nummer oder Monat, wie sie im Auszug steht, z. B. „Kontoauszug 11/2026“ */
+  title: string | null;
+  /** Zeitraum des Auszugs (YYYY-MM-DD), nur wenn er im Auszug steht */
+  from: string | null;
+  to: string | null;
+}
+
 export interface ScriptResult {
   account?: { iban?: string | null; account_number?: string | null; bank?: string | null; holder?: string | null };
+  statement?: StatementInfo;
   opening_balance?: number | null;
   closing_balance?: number | null;
   transactions: ScriptTransaction[];
@@ -120,6 +130,18 @@ export function stripPageBreak(text: string, truncated = false): string {
   return s.replace(/\s+/g, ' ').trim();
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Angaben zum Auszug bereinigen: einzeiliger Titel mit Buchstaben, höchstens 80 Zeichen; Zeitraum nur vollständig. */
+export function cleanStatement(v: any): StatementInfo {
+  const s = v && typeof v === 'object' ? v : {};
+  let title: string | null = typeof s.title === 'string' ? s.title.replace(/\s+/g, ' ').trim().slice(0, 80).trim() : null;
+  if (!title || title.length < 3 || !/\p{L}/u.test(title)) title = null;
+  const day = (d: unknown) => (typeof d === 'string' && ISO_DAY.test(d) && !isNaN(Date.parse(d)) ? d : null);
+  const from = day(s.from), to = day(s.to);
+  return from && to && from <= to ? { title, from, to } : { title, from: null, to: null };
+}
+
 /** Struktur prüfen und bereinigen; grobe Fehler als ScriptError. */
 export function validateResult(r: any): ScriptResult {
   if (!r || typeof r !== 'object' || !Array.isArray(r.transactions)) {
@@ -153,6 +175,7 @@ export function validateResult(r: any): ScriptResult {
   const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   return {
     account: { iban: s(acc.iban)?.replace(/\s/g, '') ?? null, account_number: s(acc.account_number), bank: s(acc.bank), holder: s(acc.holder) },
+    statement: cleanStatement(r.statement),
     opening_balance: num(r.opening_balance),
     closing_balance: num(r.closing_balance),
     transactions: txs,

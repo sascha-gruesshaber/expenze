@@ -5,6 +5,8 @@ import { invalidateTemplateCache } from './parsers/registry.js';
 import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
 import { detectTransfers, promoteImportedVirtualAccounts } from './flows.js';
 import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfLearning.js';
+import { archiveImport, sha256 } from './archive.js';
+import type { StatementInfo } from './parsers/pdfScript.js';
 import { getSetting } from './settings.js';
 import { normIban, nowIso as now } from './util.js';
 
@@ -48,6 +50,8 @@ export interface StoredPreview {
   generatedConfig?: { config: BankTemplateConfig; bankName: string };
   /** Wie ein PDF gelesen wurde (Skript oder Gegenprüfung durch Modelle) */
   pdfInfo?: PdfReadInfo;
+  /** Überschrift und Zeitraum aus dem Auszug, für das Archiv */
+  statement?: StatementInfo;
 }
 
 // Live-Fortschritt beim Einfügen (nur im Speicher; der Endstand steht in der DB)
@@ -246,7 +250,20 @@ async function resolveAccountInMemory(
 
 // ── Job anlegen ──────────────────────────────────────────────────────
 
-export async function enqueueImport(userId: string, file: { buffer: Buffer; originalname: string; size: number }) {
+/**
+ * Der jüngste Import dieser Datei (gleicher SHA-256), egal in welchem Zustand: Auch was verworfen wurde oder
+ * fehlschlug, soll der automatische Upload nicht jede Woche neu einreichen. Ein rückgängig gemachter Import
+ * ist gelöscht und zählt nicht mehr.
+ */
+export function findImportByHash(userId: string, hash: string) {
+  return prisma.importLog.findFirst({ where: { userId, file_hash: hash }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+}
+
+export async function enqueueImport(
+  userId: string,
+  file: { buffer: Buffer; originalname: string; size: number },
+  opts: { hash?: string; source?: string } = {},
+) {
   const job = await prisma.importLog.create({
     data: {
       userId,
@@ -254,6 +271,8 @@ export async function enqueueImport(userId: string, file: { buffer: Buffer; orig
       status: 'queued',
       file_data: new Uint8Array(file.buffer),
       file_size: file.size,
+      file_hash: opts.hash ?? sha256(file.buffer),
+      source: opts.source ?? null,
       created_at: now(),
       updated_at: now(),
     },
@@ -304,6 +323,7 @@ async function parseJob(jobId: number) {
     }
     let parsed: Awaited<ReturnType<typeof parseFile>>;
     let pdfInfo: PdfReadInfo | undefined;
+    let statement: StatementInfo | undefined;
     if (ext === 'pdf') {
       // Freigeschaltetes Skript braucht keine KI; sonst lesen mehrere Modelle gegen (nur mit Zustimmung)
       const once = job.consent_reason === AI_ONCE_REASON || job.consent_reason === AI_ONCE_CONSENT;
@@ -318,6 +338,7 @@ async function parseJob(jobId: number) {
         return;
       }
       pdfInfo = read.info;
+      statement = read.result.statement;
       const bank = read.result.account?.bank || read.info.parser?.name || 'PDF-Import';
       parsed = {
         transactions: toParsedTransactions(read.result, filename, bank),
@@ -346,6 +367,7 @@ async function parseJob(jobId: number) {
       accountInfo,
       generatedConfig,
       pdfInfo,
+      statement,
     };
 
     // Automatisch übernehmen, wenn gewünscht und nichts Auffälliges vorliegt
@@ -403,6 +425,8 @@ async function importJob(jobId: number) {
     });
     const accounts: InMemoryAccount[] = rawAccounts.map(a => ({ ...a }));
     const accountCache = new Map<string, number>();
+    // Wie viele Buchungen auf welchem Konto landen: Das häufigste ist das Konto des Auszugs im Archiv
+    const perAccount = new Map<number, number>();
 
     const p = { processed: 0, total: transactions.length };
     progress.set(jobId, p);
@@ -420,6 +444,7 @@ async function importJob(jobId: number) {
         accountId = await resolveAccountInMemory(tx, userId, accounts);
         accountCache.set(accountKey, accountId);
       }
+      perAccount.set(accountId, (perAccount.get(accountId) || 0) + 1);
 
       const { category, matched } = categorizeWithRulesDetailed(tx.description || '', tx.counterparty || '', dbRules, {
         counterparty_iban: tx.counterparty_iban,
@@ -474,6 +499,23 @@ async function importJob(jobId: number) {
       await prisma.transaction.deleteMany({ where: { import_id: jobId } });
       return;
     }
+    // Vor dem Verwerfen der Rohdaten: Originaldatei ins Archiv. Scheitert das, bleibt der Import trotzdem gültig
+    if (job.file_data) {
+      try {
+        let docAccount: number | null = [...perAccount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        // Nur Dubletten: Das Konto steht an den schon vorhandenen Buchungen
+        if (docAccount === null) {
+          const twin = await prisma.transaction.findFirst({ where: { dedup_key: { in: dedupKeys.slice(0, 200) }, account: { userId } }, select: { account_id: true } });
+          docAccount = twin?.account_id ?? null;
+        }
+        await archiveImport({
+          userId, importId: jobId, filename: job.filename || 'import', data: job.file_data, fileHash: job.file_hash,
+          dates: transactions.map(tx => tx.bu_date), statement: preview.statement, accountId: docAccount,
+        });
+      } catch (err) {
+        console.error(`[Import ${jobId}] Archivieren fehlgeschlagen:`, err);
+      }
+    }
     await setJob(jobId, {
       status: 'done',
       imported_at: now(),
@@ -481,7 +523,7 @@ async function importJob(jobId: number) {
       records_skipped: transactions.length - imported,
       duplicates,
       bank: override || job.bank,
-      // Rohdaten nach erfolgreichem Import verwerfen
+      // Rohdaten nach erfolgreichem Import verwerfen (die Datei liegt jetzt im Archiv)
       file_data: null,
       preview_json: null,
     });

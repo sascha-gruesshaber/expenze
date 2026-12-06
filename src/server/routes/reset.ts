@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../prisma.js';
 import { invalidateTemplateCache } from '../parsers/registry.js';
+import { removeArchiveFiles } from '../archive.js';
 
 const router = Router();
 
@@ -12,6 +13,8 @@ const router = Router();
 function transactionResetOps(userId: string) {
   return [
     prisma.importLog.deleteMany({ where: { userId } }),
+    // Das Archiv gehört zu den Importen; die Dateien dazu löscht removeArchiveFiles danach
+    prisma.document.deleteMany({ where: { userId } }),
     prisma.transaction.deleteMany({ where: { account: { userId } } }),
     prisma.categorySuggestion.deleteMany({ where: { userId } }),
     prisma.setting.deleteMany({ where: { userId, key: { startsWith: 'monthly_review_' } } }),
@@ -29,11 +32,13 @@ function accountResetOps(userId: string) {
 
 router.post('/reset/transactions', async (req, res) => {
   await prisma.$transaction(transactionResetOps(req.userId));
+  await removeArchiveFiles(req.userId);
   res.json({ ok: true });
 });
 
 router.post('/reset/accounts', async (req, res) => {
   await prisma.$transaction(accountResetOps(req.userId));
+  await removeArchiveFiles(req.userId);
   res.json({ ok: true });
 });
 
@@ -54,6 +59,7 @@ router.delete('/account', async (req, res) => {
     prisma.setting.deleteMany({ where: { userId } }),
   ]);
   invalidateTemplateCache();
+  await removeArchiveFiles(userId);
   await prisma.user.delete({ where: { id: userId } });
   res.json({ ok: true });
 });

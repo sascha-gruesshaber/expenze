@@ -54,6 +54,8 @@ export async function cleanDatabase() {
   // Delete in dependency order
   await prisma.transaction.deleteMany();
   await prisma.importLog.deleteMany();
+  await prisma.document.deleteMany();
+  await prisma.uploadToken.deleteMany();
   await prisma.bankAccount.deleteMany();
   await prisma.accountGroup.deleteMany();
   await prisma.categoryRule.deleteMany();

@@ -1,14 +1,16 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { User, Brain, FileCode2, Trash2 } from 'lucide-react';
+import { User, Brain, FileCode2, FolderSync, Trash2 } from 'lucide-react';
 import { AnmeldungTab } from '../components/settings/AnmeldungTab';
 import { AiTab } from '../components/settings/AiTab';
 import { TemplatesTab } from '../components/settings/TemplatesTab';
+import { UploadTab } from '../components/settings/UploadTab';
 import { DeleteTab } from '../components/settings/DeleteTab';
 
 const TABS = [
   { id: 'account', label: 'Anmeldung', icon: User },
   { id: 'ai', label: 'KI', icon: Brain },
   { id: 'templates', label: 'Vorlagen', icon: FileCode2 },
+  { id: 'upload', label: 'Auto-Upload', icon: FolderSync },
   { id: 'danger', label: 'Löschen', icon: Trash2 },
 ] as const;
 
@@ -51,6 +53,7 @@ function SettingsPage() {
       {activeTab === 'account' && <AnmeldungTab />}
       {activeTab === 'ai' && <AiTab />}
       {activeTab === 'templates' && <TemplatesTab />}
+      {activeTab === 'upload' && <UploadTab />}
       {activeTab === 'danger' && <DeleteTab />}
     </div>
   );

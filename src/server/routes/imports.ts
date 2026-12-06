@@ -1,5 +1,4 @@
 import { Router, type Request } from 'express';
-import multer from 'multer';
 import { prisma } from '../prisma.js';
 import {
   enqueueImport, kickWorker, getProgress, resumeTemplateJobs, AI_ONCE_REASON,
@@ -10,16 +9,16 @@ import { getPdfAiSettings } from '../pdfAi.js';
 import { demoteEmptiedAccounts, detectTransfers, releaseTwins } from '../flows.js';
 import { getSetting, setSetting } from '../settings.js';
 import { HttpError, nowIso as now, todayLocal } from '../util.js';
-import { idParam } from './http.js';
+import { releaseDocument } from '../archive.js';
+import { idParam, upload } from './http.js';
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 50 } });
 
 // Leichte Darstellung eines Jobs (ohne Datei und Vorschau)
 const listSelect = {
   id: true, filename: true, status: true, bank: true, total: true, duplicates: true,
   records_imported: true, records_skipped: true, imported_at: true, created_at: true, updated_at: true,
-  saldo_warning: true, ai_generated: true, error: true, consent_reason: true, matching_templates: true, file_size: true,
+  saldo_warning: true, ai_generated: true, error: true, consent_reason: true, matching_templates: true, file_size: true, source: true,
 } as const;
 
 const templateParserId = (job: { status: string; consent_reason: string | null }) =>
@@ -274,6 +273,8 @@ router.delete('/imports/:id', async (req, res) => {
   });
   const deleted = await prisma.transaction.deleteMany({ where });
   await prisma.importLog.delete({ where: { id: job.id } });
+  // Die Originaldatei geht mit, außer ein anderer abgeschlossener Import derselben Datei hält sie noch
+  await releaseDocument(userId, job.file_hash);
   await releaseTwins(going.filter(t => t.transfer_account_id != null), false, true);
   await demoteEmptiedAccounts(userId, [...new Set(going.map(t => t.account_id).filter((id): id is number => id != null))]);
   // Was über IBAN oder Namen zum Konto gehört, wird gleich wieder verknüpft

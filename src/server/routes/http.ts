@@ -9,6 +9,12 @@ export function idParam(req: Request, name = 'id'): number {
   return /^\d{1,15}$/.test(s) ? Number(s) : -1;
 }
 
+/**
+ * Datei-Upload (multipart) für Browser und Skript. Dateinamen kommen als UTF-8; die Vorgabe von multer (latin1)
+ * machte aus „März.pdf“ sonst „MÃ¤rz.pdf“.
+ */
+export const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 50 }, defParamCharset: 'utf8' });
+
 const UPLOAD_ERRORS: Record<string, string> = {
   LIMIT_FILE_SIZE: 'Die Datei ist zu groß (höchstens 20 MB).',
   LIMIT_FILE_COUNT: 'Zu viele Dateien auf einmal (höchstens 50).',
