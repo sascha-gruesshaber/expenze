@@ -12,8 +12,7 @@ const transporter = smtpConfigured
   ? nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port: parseInt(process.env.SMTP_PORT || '587'),
-      // Optional: TLS-Servername (SNI), wenn das Zertifikat des Mailservers nicht
-      // auf SMTP_HOST lautet (z. B. Plesk: Host plesk.onl1.eu, Zertifikat gruesshaber.eu)
+      // Für Mailserver, deren Zertifikat auf einen anderen Namen als SMTP_HOST ausgestellt ist
       ...(process.env.SMTP_TLS_SERVERNAME
         ? { tls: { servername: process.env.SMTP_TLS_SERVERNAME } }
         : {}),
@@ -48,7 +47,7 @@ export const auth = betterAuth({
     user: {
       create: {
         after: async (user) => {
-          await seedDefaultCategoriesForUser(user.id, user.email);
+          await seedDefaultCategoriesForUser(user.id);
         },
       },
     },
@@ -65,9 +64,10 @@ export const auth = betterAuth({
             subject: 'Dein Login-Link für expenze',
             html: `<p>Klicke <a href="${url}">hier</a> um dich bei expenze einzuloggen.</p><p>Oder kopiere diesen Link: ${url}</p>`,
           });
-          console.log(`  Magic link sent to ${email}`);
+          console.log('  Login-Link verschickt');
         } else {
-          console.log(`\n  Magic Link for ${email}:\n  ${url}\n`);
+          // Ohne SMTP (z. B. beim Entwickeln) kommt der Link nur hier an
+          console.log(`\n  Login-Link:\n  ${url}\n`);
         }
       },
     }),

@@ -191,3 +191,22 @@ describe('Account Groups CRUD', () => {
     expect(member.is_active).toBe(false);
   });
 });
+
+describe('PATCH /api/accounts/:id', () => {
+  it('lehnt beim Ändern eine IBAN ab, die schon ein anderes Konto hat, und speichert sie ohne Leerzeichen', async () => {
+    const a = await seedAccount({ iban: 'DE00120300000000202051' });
+    const b = await seedAccount({ iban: null as any });
+    const clash = await api().patch(`/api/accounts/${b.id}`).send({ iban: 'de00 1203 0000 0000 2020 51' });
+    expect(clash.status).toBe(409);
+    const ok = await api().patch(`/api/accounts/${b.id}`).send({ iban: 'de00 3704 0044 0532 0130 00' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.iban).toBe('DE00370400440532013000');
+    expect((await api().patch(`/api/accounts/${a.id}`).send({ name: '  ' })).status).toBe(400);
+  });
+
+  it('unlesbare ID ergibt 404 mit deutscher Meldung', async () => {
+    const res = await api().patch('/api/accounts/abc').send({ name: 'X' });
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Konto nicht gefunden' });
+  });
+});

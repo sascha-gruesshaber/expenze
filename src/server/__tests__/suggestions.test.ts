@@ -1,12 +1,12 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory, USER } from './helpers.js';
 
 // KI-Antwort: jede Gruppe → „Versicherungen“
-vi.mock('../ai.js', async (orig) => {
-  const actual = await orig<typeof import('../ai.js')>();
+vi.mock('../aiProvider.js', async (orig) => {
+  const actual = await orig<typeof import('../aiProvider.js')>();
   return {
     ...actual,
-    callAiJson: vi.fn(async (prompt: string) => {
+    aiJson: vi.fn(async (_userId: string, prompt: string) => {
       const m = prompt.match(/Zu kategorisierende Empfängergruppen:\n([\s\S]*?)\n\nHinweise/);
       const entries = JSON.parse(m![1]);
       return { results: entries.map((e: any) => ({ index: e.index, category: 'Versicherungen', confidence: 'high', reason: 'Gläubiger-ID' })) };
@@ -23,7 +23,7 @@ beforeEach(async () => {
 
 async function refreshAndWait() {
   const { refreshSuggestions } = await import('../categorySuggestions.js');
-  await refreshSuggestions('test-user-id');
+  await refreshSuggestions(USER);
   return (await api().get('/api/suggestions')).body;
 }
 
@@ -140,8 +140,8 @@ describe('Regeln', () => {
 
   it('trifft Regeln auf IBAN exakt', async () => {
     const acc = await seedAccount();
-    await seedTransaction(acc.id, { counterparty: 'X', counterparty_iban: 'DE02120300000000202051' });
-    const res = await api().post('/api/category-rules/preview').send({ pattern: 'DE02 1203 0000 0000 2020 51', match_field: 'counterparty_iban' });
+    await seedTransaction(acc.id, { counterparty: 'X', counterparty_iban: 'DE00120300000000202051' });
+    const res = await api().post('/api/category-rules/preview').send({ pattern: 'DE00 1203 0000 0000 2020 51', match_field: 'counterparty_iban' });
     expect(res.body.matches).toBe(1);
   });
 });

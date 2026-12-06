@@ -49,7 +49,7 @@ export const DEFAULT_RULES = [
   { pattern: 'PHOTOVOLTAIK|Einspeisung', category: 'Einspeisung Photovoltaik' },
   { pattern: 'TELEKOM|VODAFONE|O2 |INTERNET|1&1', category: 'Telefon & Internet' },
   { pattern: 'APOTHEKE|ARZT|KRANKENHAUS|KLINIK|ZAHNARZT|OPTIKER', category: 'Gesundheit & Apotheke' },
-  { pattern: 'Grundsteuer|Gemeinde Buttenwiesen|Finanzamt|GEZ|Rundfunk', category: 'Steuern & Abgaben' },
+  { pattern: 'Grundsteuer|Gemeindekasse|Stadtkasse|Finanzamt|GEZ|Rundfunk', category: 'Steuern & Abgaben' },
   { pattern: 'Teilzahlung Darlehen|Darlehen', category: 'Kredit & Darlehen' },
   { pattern: 'Haushaltsgeld|Haushaltskonto', category: 'Haushalt' },
   { pattern: 'AMAZON|EBAY|ZALANDO|OTTO|TEMU|SHEIN', category: 'Online Shopping' },

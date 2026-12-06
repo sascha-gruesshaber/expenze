@@ -7,7 +7,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   });
   if (res.status === 401) {
     window.location.href = '/login';
-    throw new Error('Nicht authentifiziert');
+    throw new Error('Bitte melde dich neu an.');
   }
   if (!res.ok) {
     const text = await res.text();
@@ -48,6 +48,8 @@ export async function apiPatch<T>(path: string, body: object): Promise<T> {
   });
 }
 
-export async function apiDelete<T>(path: string): Promise<T> {
-  return apiFetch<T>(path, { method: 'DELETE' });
+export async function apiDelete<T>(path: string, body?: object): Promise<T> {
+  return apiFetch<T>(path, body
+    ? { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+    : { method: 'DELETE' });
 }

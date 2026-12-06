@@ -4,14 +4,14 @@ const LOGO_COLORS = [
   'bg-orange-500', 'bg-pink-500',
 ];
 
-export function bankInitials(bank: string): string {
+function bankInitials(bank: string): string {
   const words = bank.trim().split(/\s+/);
   if (words.length >= 3) return (words[0][0] + words[1][0] + words[2][0]).toUpperCase();
   if (words.length === 2) return (words[0][0] + words[1][0] + (words[1][1] || '')).toUpperCase();
   return bank.slice(0, 3).toUpperCase();
 }
 
-export function bankColor(bank: string): string {
+function bankColor(bank: string): string {
   let hash = 0;
   for (let i = 0; i < bank.length; i++) hash = (hash * 31 + bank.charCodeAt(i)) | 0;
   return LOGO_COLORS[Math.abs(hash) % LOGO_COLORS.length];

@@ -89,7 +89,7 @@ export async function extractPdfLayout(buffer: Buffer | Uint8Array): Promise<Pdf
   await (doc as any).cleanup?.();
 
   if (!lines.some(l => l.text.trim())) {
-    throw new Error('PDF enthält keinen extrahierbaren Text. Bitte eine Text-PDF verwenden (kein Scan/Bild).');
+    throw new Error('Die PDF enthält nur Bilder, keinen Text (Scan?). Lade den Auszug direkt aus dem Onlinebanking.');
   }
   return { pages: pageCount, width: round1(width), lines };
 }
@@ -120,11 +120,4 @@ export function layoutToText(layout: PdfLayout): string {
     out.push(l.text.replace(/\s+$/, ''));
   }
   return out.join('\n');
-}
-
-/** Klassischer Fließtext (alle Stücke einer Seite mit Leerzeichen), wie bisher. */
-export function layoutToPlainText(layout: PdfLayout): string {
-  const pages: string[][] = [];
-  for (const l of layout.lines) (pages[l.page - 1] ||= []).push(l.items.map(i => i.text).join(' '));
-  return pages.map(p => p.join(' ')).join('\n--- Seitenumbruch ---\n');
 }

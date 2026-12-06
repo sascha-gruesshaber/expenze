@@ -4,16 +4,13 @@
  * Nutzers; bei OpenRouter ausschließlich über Anbieter mit Zero Data Retention (ZDR).
  */
 import { prisma } from './prisma.js';
-import { resolveAiConfig, isConfigured, aiComplete, AiNotConfiguredError, KEYS, listProviderModels, PROVIDER_DEFAULTS, getInstanceDefaults, type AiProviderId } from './aiProvider.js';
+import { resolveAiConfig, isConfigured, aiComplete, extractJson, firstModel, KEYS, PROVIDER_DEFAULTS, getInstanceDefaults, type AiProviderId } from './aiProvider.js';
 import { layoutToText, type PdfLayout } from './parsers/pdfLayout.js';
 import { validateResult, SCRIPT_HELPERS, type ScriptResult } from './parsers/pdfScript.js';
 import { sanitizeAnchors, type LayoutAnchor } from './parsers/pdfAnchors.js';
 
 // ── Einstellungen ────────────────────────────────────────────────────
 
-/** Voreinstellung für OpenRouter, siehe PROVIDER_DEFAULTS */
-export const DEFAULT_VERIFY_MODELS = PROVIDER_DEFAULTS.openrouter.verifyModels;
-export const DEFAULT_SCRIPT_MODEL = PROVIDER_DEFAULTS.openrouter.scriptModel!;
 export const DEFAULT_PROOFS_REQUIRED = 5;
 export const DEFAULT_SPOT_CHECK_EVERY = 5;
 
@@ -38,8 +35,7 @@ export function pdfModelDefaults(provider: AiProviderId, mainModel: string | nul
 export async function getPdfAiSettings(userId: string): Promise<PdfAiSettings> {
   const cfg = await resolveAiConfig(userId);
   const p = cfg.provider;
-  // Eigener Server ohne gewähltes Modell: das erste, das der Server anbietet
-  if (!cfg.model && isConfigured(cfg)) cfg.model = (await listProviderModels(cfg).catch(() => []))[0]?.id ?? null;
+  if (!cfg.model && isConfigured(cfg)) cfg.model = await firstModel(cfg);
   const rows = await prisma.setting.findMany({ where: { userId, key: { in: [KEYS.verifyModels(p), KEYS.scriptModel(p), 'pdf_proofs_required', 'pdf_spot_check_every'] } } });
   const get = (k: string) => rows.find(r => r.key === k)?.value;
   const defaults = pdfModelDefaults(p, cfg.model);
@@ -62,12 +58,9 @@ export async function getPdfAiSettings(userId: string): Promise<PdfAiSettings> {
 
 export interface ModelReply { content: string; cost_usd: number; model: string }
 
-export class NoApiKeyError extends AiNotConfiguredError {}
-
 /** Ruft ein Modell beim KI-Anbieter des Nutzers auf (bei OpenRouter nur über ZDR-Anbieter). */
-export async function callZdrModel(userId: string, model: string, prompt: string, opts: { json?: boolean; maxTokens?: number; timeoutMs?: number } = {}): Promise<ModelReply> {
+async function callModel(userId: string, model: string, prompt: string, opts: { json?: boolean; maxTokens?: number; timeoutMs?: number } = {}): Promise<ModelReply> {
   const cfg = await resolveAiConfig(userId);
-  if (!isConfigured(cfg)) throw new NoApiKeyError(cfg);
   const reply = await aiComplete(cfg, model, prompt, { json: opts.json, temperature: 0, maxTokens: opts.maxTokens ?? 32000, timeoutMs: opts.timeoutMs });
   return { content: reply.content, cost_usd: reply.costUsd, model };
 }
@@ -99,14 +92,6 @@ Kontoauszug:
 ${text}`;
 }
 
-function parseJsonReply(content: string): any {
-  const cleaned = content.replace(/^```(?:json)?\s*/m, '').replace(/```\s*$/m, '');
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('keine JSON-Antwort');
-  return JSON.parse(cleaned.slice(start, end + 1));
-}
-
 /** Einen Auszug von einem Modell auslesen lassen (bei sehr langen Auszügen seitenweise). */
 export async function extractWithModel(userId: string, model: string, layout: PdfLayout): Promise<{ result: ScriptResult; cost_usd: number }> {
   const text = layoutToText(layout);
@@ -123,9 +108,9 @@ export async function extractWithModel(userId: string, model: string, layout: Pd
   let cost = 0;
   const parts: ScriptResult[] = [];
   for (let i = 0; i < chunks.length; i++) {
-    const reply = await callZdrModel(userId, model, extractionPrompt(chunks[i], chunks.length > 1 ? { i: i + 1, n: chunks.length } : undefined), { json: true });
+    const reply = await callModel(userId, model, extractionPrompt(chunks[i], chunks.length > 1 ? { i: i + 1, n: chunks.length } : undefined), { json: true });
     cost += reply.cost_usd;
-    parts.push(validateResult(parseJsonReply(reply.content)));
+    parts.push(validateResult(extractJson(reply.content)));
   }
   const first = parts[0];
   const result: ScriptResult = {
@@ -247,7 +232,7 @@ Erwartetes Ergebnis für diesen Auszug (von mehreren Modellen unabhängig bestä
 ${referenceForCoder(main.reference)}
 ${others.map(o => `\nWeiterer Auszug desselben Layouts "${o.label}" (zum Verallgemeinern; erwartet ${o.reference.transactions.length} Buchungen, Anfangssaldo ${o.reference.opening_balance}, Endsaldo ${o.reference.closing_balance}):\n${layoutForCoder(o.layout, 400)}\n`).join('')}
 ${CODER_RULES}`;
-  const reply = await callZdrModel(userId, model, prompt, { maxTokens: 24000 });
+  const reply = await callModel(userId, model, prompt, { maxTokens: 24000 });
   return parseCoderReply(reply.content, model, reply.cost_usd);
 }
 
@@ -271,7 +256,7 @@ ${shown.map(c => `\n### ${c.label}\nProblem:\n${c.problem}\n\nZeilen (Zeilennumm
 Finde die Ursache im Skript und korrigiere sie, ohne die korrekten Fälle zu verschlechtern.
 
 ${CODER_RULES}`;
-  const reply = await callZdrModel(userId, model, prompt, { maxTokens: 24000 });
+  const reply = await callModel(userId, model, prompt, { maxTokens: 24000 });
   return parseCoderReply(reply.content, model, reply.cost_usd);
 }
 

@@ -68,7 +68,7 @@ export function DropZone({ onFiles, compact }: DropZoneProps) {
         Kontoauszüge importieren
       </div>
       <div className="text-text-3 text-[13px]">
-        CSV, MT940, CAMT.052 oder PDF Dateien hier ablegen oder klicken
+        CSV-, MT940-, CAMT.052- oder PDF-Dateien hierher ziehen oder klicken
       </div>
     </div>
   );

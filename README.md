@@ -1,136 +1,75 @@
 # expenze
 
-A self-hosted personal finance app for importing, categorizing, and analyzing bank transactions. Built for German banks with support for CSV, MT940, CAMT.052, and PDF formats.
+Self-hosted household ledger for German bank accounts. Import your statements (CSV, MT940, CAMT.052 or PDF), let rules and AI sort them into categories, and see where your money goes. Your data stays in one SQLite file on your own server.
 
-![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue)
-![React](https://img.shields.io/badge/React-19-61dafb)
-![Express](https://img.shields.io/badge/Express-5-000)
-![SQLite](https://img.shields.io/badge/SQLite-Prisma-2D3748)
-![License](https://img.shields.io/badge/License-MIT-green)
+The interface is in German.
+
+![Übersicht](docs/screenshots/dashboard.png)
 
 ## Features
 
-### Transaction Import
-- **Multi-format support**: CSV, MT940 (SWIFT), CAMT.052 (ISO 20022 XML), **PDF** (AI-powered)
-- **Preview-before-import flow** with duplicate detection
-- **AI-powered template generation** for unknown CSV formats
-- **Auto-detection** of file format and bank
-- **Custom templates** — create your own CSV column mappings via UI or AI
-- **Duplicate detection** with configurable hash fields
-- **Background processing** with import status tracking
+**Import**
+- MT940 and CAMT.052 work out of the box. For a CSV layout it hasn't seen yet, the AI writes a column template once from the first lines of the file; after that that bank's files import without AI.
+- PDF statements are read by several AI models and checked against the statement balance. From these readings expenze learns a parser script per bank; once you unlock it, that bank's PDFs import without AI.
+- Imports run in the background and survive closing the tab or restarting the server. Duplicates are detected per account, so re-importing an overlapping export is safe.
 
-### Categorization
-- Default categories for common expense/income types (groceries, insurance, subscriptions, etc.)
-- Custom categories per user
-- **Rule-based auto-categorization** with regex/keyword matching and priority ordering
-- **AI-powered suggestions** for uncategorized transactions
-- Batch recategorization from the transaction list
+**Categories**
+- Rules by keyword, exact text, regex, IBAN or creditor ID, with default rules for common German merchants.
+- AI suggestions for everything left in "Sonstiges", grouped by counterparty, which you accept or reject.
+- Categories you set yourself are locked; rules and AI never overwrite them.
 
-### Analytics & Dashboard
-- Income/expense summary with period comparison
-- Savings tracking
-- Monthly trends and category breakdowns (pie charts, bar charts)
-- **Advanced visualizations**: Sankey diagram, spending treemap, stacked area chart, calendar heatmap
-- AI-generated spending insights
+**Analysis**
+- Overview with income, spending, fixed costs and subscriptions, budgets per category and a projection for the running month.
+- Categories over time, spending treemap and a daily spending calendar.
+- Money flows between your own accounts: transfers are detected and kept out of income and spending, savings rate per month, accounts without statements (e.g. a broker account) tracked through the transfers to them.
+- Recurring payments and unusual transactions; an AI review of the last month.
 
-### Account Groups
-- Organize bank accounts into logical groups (e.g. "Girokonten", "Sparkonten")
-- Group-level analysis — filter all analytics and chat queries by group
-- Cascading properties (account type, active status) from group to member accounts
+**AI assistant**
+- Ask questions about your finances in a chat. The model computes sums in a sandbox over your real transactions instead of guessing, and changes (new rule, category, budget) are only proposed; you confirm them.
 
-### AI Chat
-- Ask questions about your finances in natural language
-- Streaming responses (SSE) with tool-calling (queries transactions, analyzes categories, summarizes stats)
-- Choose the AI provider per user: OpenRouter (default, Zero Data Retention only), Anthropic, OpenAI, or your own OpenAI-compatible server (llama.cpp, Ollama, vLLM, LM Studio)
-- Model browser with pricing and context length info (OpenRouter)
-- Per-user API keys configured in settings, or one shared key for the whole installation
+**Everything else**
+- Passwordless login with magic links and passkeys, several users with fully separate data.
+- AI provider per user: OpenRouter (Zero Data Retention endpoints only), Anthropic, OpenAI or your own OpenAI-compatible server (llama.cpp, Ollama, vLLM, LM Studio). AI is optional; import of MT940/CAMT and of CSV layouts that already have a template, rules and analyses work without it.
+- CSV export of any filtered transaction list.
 
-### Multi-User & Auth
-- Passwordless authentication (magic links + passkeys/WebAuthn)
-- Full data isolation between users
-- Per-user categories, rules, templates, and settings
-- Per-user AI provider and API keys (stored in settings); the installation can set a default for everyone
+| | |
+|---|---|
+| ![Buchungen](docs/screenshots/transactions.png) | ![Analyse](docs/screenshots/analytics.png) |
+| ![Geldflüsse](docs/screenshots/flows.png) | ![Kategorien](docs/screenshots/categories.png) |
 
-### Other
-- German-localized UI
-- Responsive design (dark/light theme)
-- Docker deployment with single-command setup
-- SQLite — no external database needed
+The screenshots show made-up demo data (`npm run demo`).
 
-## Tech Stack
-
-| Layer     | Technology                                        |
-|-----------|---------------------------------------------------|
-| Frontend  | React 19, TanStack Router & Query, Tailwind CSS   |
-| Backend   | Express 5, Node.js 20                             |
-| Database  | SQLite via Prisma 7                                |
-| Auth      | better-auth (magic link, passkeys)                 |
-| AI        | OpenRouter, Anthropic, OpenAI or OpenAI-compatible, TanStack AI |
-| Charts    | Chart.js, Nivo (Sankey, Treemap, Calendar), pdfjs-dist |
-| Build     | Vite 6, TypeScript 5.7                             |
-| Deploy    | Docker / Docker Compose                            |
-
-## Getting Started
-
-### Prerequisites
-- Node.js 20+
-- npm
-
-### Setup
+## Quick start with Docker
 
 ```bash
-git clone https://github.com/sascha-gruesshaber/expenze.git
-cd expenze
+mkdir expenze && cd expenze
+curl -O https://raw.githubusercontent.com/sascha-gruesshaber/expenze/main/docker-compose.yml
+cat > .env <<EOF
+BETTER_AUTH_SECRET=$(openssl rand -hex 32)
+BETTER_AUTH_URL=http://localhost:3000
+EOF
+docker compose up -d
+```
+
+Open <http://localhost:3000> and log in with your e-mail address. Without SMTP settings the login link is printed in the container log (`docker compose logs expenze`).
+
+The database lives in the volume `expenze-data` (`/app/data` in the container). For access from other machines, put a reverse proxy with TLS in front of port 3000 (Caddy, Traefik, nginx) and set `BETTER_AUTH_URL` to exactly the address you open in the browser, e.g. `https://expenze.example.com`; passkeys need HTTPS.
+
+The published image is built for `linux/amd64`. For a Raspberry Pi or another ARM machine, build it on the device (`docker build -t expenze .`) or let GitHub build it in your fork: set the repository variable `DOCKER_PLATFORMS=linux/arm64` (Settings → Secrets and variables → Actions → Variables), and every push to `main` publishes `ghcr.io/<your-account>/expenze:latest`.
+
+## Run it locally
+
+```bash
 npm install
+npm run demo   # optional: demo user demo@example.com with sample data
+npm run dev    # http://localhost:5173
 ```
 
-Create a `.env` file:
+Set `BETTER_AUTH_SECRET` in `.env` first (it is created from `.env.template` on install). The login link appears in the terminal. [docs/development.md](docs/development.md) covers tests, the database schema, Docker and troubleshooting; [docs/architecture.md](docs/architecture.md) explains how import, categorization and the AI parts fit together.
 
-```env
-DATABASE_URL="file:../data/banking.db"
-BETTER_AUTH_SECRET="your-secret-at-least-32-characters-long"
-BETTER_AUTH_URL="http://localhost:3000"
+## AI providers
 
-# Optional: Email (magic links logged to console if omitted)
-SMTP_HOST=smtp.example.com
-SMTP_PORT=587
-SMTP_USER=you@example.com
-SMTP_PASS=password
-SMTP_FROM=noreply@example.com
-```
-
-AI features (chat, categorization, PDF import) need an AI provider. Each user picks one under Settings → KI, or the installation sets a default for everyone (see [AI providers](#ai-providers)).
-
-### Development
-
-```bash
-npm run dev           # Vite (5173) + Express (3001)
-```
-
-Magic links are printed to the console — no SMTP required for local development.
-
-### Production
-
-```bash
-npm run build
-npm run start         # Serves everything on port 3000
-```
-
-### Docker
-
-```bash
-docker-compose up
-```
-
-Exposes port 3000 with a persistent volume for the SQLite database.
-
-The published image is built for `linux/amd64`. For a Raspberry Pi or another ARM machine, either build it on the device (`docker build -t expenze .`) or let GitHub build it in your fork: set the repository variable `DOCKER_PLATFORMS=linux/arm64` (Settings → Secrets and variables → Actions → Variables), and every push to `main` publishes `ghcr.io/<your-account>/expenze:latest`. A one-off build is also possible via Actions → "Build and Push Docker Image" → Run workflow.
-
-Passkeys need HTTPS (or `localhost`) and `BETTER_AUTH_URL` set to exactly the address you open in the browser, e.g. `https://expenze.example.com`. Put a reverse proxy with TLS in front of port 3000 (Caddy, Traefik, nginx).
-
-### AI providers
-
-Every user chooses a provider under Settings → KI:
+Every user picks a provider under Einstellungen → KI:
 
 | Provider | Data handling |
 |----------|---------------|
@@ -139,7 +78,7 @@ Every user chooses a provider under Settings → KI:
 | **OpenAI** | Directly to OpenAI with the user's key. Retention depends on the user's OpenAI account. |
 | **Own server** | Any OpenAI-compatible API (`/v1/chat/completions`, `/v1/models`), e.g. llama.cpp, Ollama, vLLM, LM Studio. |
 
-The installation can preset a provider for all users who have not chosen one themselves, including a shared key. Example for a local llama.cpp server on the LAN:
+The installation can preset a provider for all users who have not chosen one, including a shared key. Example for a llama.cpp server on the LAN:
 
 ```env
 AI_PROVIDER=custom
@@ -149,91 +88,47 @@ AI_DISABLE_THINKING=true         # optional: no thinking phase (faster on Qwen/D
 # AI_API_KEY=...                 # only if the server requires one
 ```
 
-A shared `AI_API_KEY` is only ever sent to the installation's own provider and, for `custom`, only to `AI_BASE_URL`, never to an address a user entered. Set `AI_ALLOW_CUSTOM_URL=false` to stop users from entering their own server address.
+A shared `AI_API_KEY` is only sent to the installation's own provider and, for `custom`, only to `AI_BASE_URL`, never to an address a user entered. Set `AI_ALLOW_CUSTOM_URL=false` to stop users from entering their own server address.
 
-For llama.cpp, start `llama-server` with `--jinja` so tool calling in the chat works. PDF learning compares the output of at least two models; with a single local model, PDF statements are still imported (checked against the statement balance), but no parser scripts are learned.
+For llama.cpp, start `llama-server` with `--jinja` so tool calling in the chat works. Learning PDF parsers needs at least two models that agree; with a single local model PDF statements are still imported (checked against the statement balance), but no parser scripts are learned.
 
-### Database
+## Configuration
 
-```bash
-npm run db:push       # Apply schema changes
-npm run db:generate   # Regenerate Prisma client
-```
+All settings are environment variables, read from `.env` (see [.env.template](.env.template)).
 
-## Project Structure
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `BETTER_AUTH_SECRET` | yes | Secret for sessions and login links, 32+ characters |
+| `BETTER_AUTH_URL` | yes in production | Address users open in the browser, e.g. `https://expenze.example.com`; default `http://localhost:5173` |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | no | Further allowed origins, comma-separated |
+| `DATABASE_URL` | no | SQLite file, default `file:./data/banking.db` (Docker: `file:/app/data/banking.db`) |
+| `PORT` | no | Port in production, default `3000` |
+| `TZ` | no | Time zone for "today", default `Europe/Berlin` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | no | Mail server for login links; without it links are printed to the log |
+| `SMTP_TLS_SERVERNAME` | no | TLS server name (SNI) if the mail server certificate does not match `SMTP_HOST` |
+| `AUTH_DISABLE_SIGNUP` | no | `true`: login links only for existing users, no new sign-ups |
+| `PASSKEY_RP_ID` | no | Passkey domain, default: host of `BETTER_AUTH_URL` |
+| `PASSKEY_RP_NAME` | no | Name shown when creating a passkey, default `expenze` |
+| `AI_PROVIDER` | no | Default AI provider for users without their own choice: `openrouter` (default), `anthropic`, `openai`, `custom` |
+| `AI_API_KEY` | no | Shared key for `AI_PROVIDER` |
+| `AI_BASE_URL` | no | Server address for `AI_PROVIDER=custom` |
+| `AI_MODEL` | no | Default model for `AI_PROVIDER` |
+| `AI_PDF_VERIFY_MODELS` | no | Comma-separated models that read PDF statements independently |
+| `AI_PDF_SCRIPT_MODEL` | no | Model that writes PDF parser scripts |
+| `AI_DISABLE_THINKING` | no | `true`: ask models to skip their thinking phase |
+| `AI_ALLOW_CUSTOM_URL` | no | `false`: users may not enter their own server address |
 
-```
-src/
-├── client/              # React frontend
-│   ├── components/      # UI components
-│   │   └── BankLogo.tsx # Bank logo resolver
-│   ├── lib/             # Auth client, API helpers
-│   │   └── sidebarContext.tsx
-│   └── routes/          # TanStack file-based routes
-│       ├── _app/        # Authenticated app routes
-│       │   ├── dashboard.tsx
-│       │   ├── import.tsx
-│       │   ├── transactions.tsx
-│       │   ├── categories.tsx
-│       │   ├── analytics.tsx
-│       │   ├── templates.tsx
-│       │   ├── accounts.tsx
-│       │   ├── settings.tsx
-│       │   └── chat.tsx
-│       └── login.tsx
-├── server/
-│   ├── server.ts        # Express entry point
-│   ├── routes.ts        # API routes
-│   ├── auth.ts          # better-auth config
-│   ├── authMiddleware.ts
-│   └── parsers/         # Bank statement parsers
-│       ├── builtinTemplates.ts
-│       ├── templateParser.ts
-│       ├── mt940Parser.ts
-│       ├── camt052Parser.ts
-│       ├── pdfParser.ts
-│       ├── csvUtils.ts
-│       └── registry.ts
-└── prisma/
-    └── schema.prisma    # Database schema
-```
+## What expenze does not do
 
-## What expenze Does NOT Do
+- No connection to bank APIs (FinTS, PSD2): transactions come from files you download.
+- No investment tracking (prices, positions) and no tax reports.
+- No splitting of one transaction into several categories.
+- No mobile app; the web app works in mobile browsers.
+- Built for a household, not for many concurrent users.
 
-- **No bank API integration** — transactions are imported from files, not fetched automatically
-- **No scheduled payments or bill reminders**
-- **No export** to CSV, PDF, or other formats
-- **No investment tracking or tax reporting**
-- **No transaction splitting** (e.g., splitting a grocery receipt into food + household)
-- **No mobile app** — web-only (responsive design works on mobile browsers)
-- **No real-time sync** across devices (standard request/response)
-- **Not designed for scale** — SQLite is great for personal use, not for thousands of concurrent users
+## Tech stack
 
-## Environment Variables
-
-| Variable                      | Required | Description                              |
-|-------------------------------|----------|------------------------------------------|
-| `DATABASE_URL`                | Yes      | SQLite file path                         |
-| `BETTER_AUTH_SECRET`          | Yes      | Auth secret (32+ chars)                  |
-| `BETTER_AUTH_URL`             | Yes      | App URL for auth callbacks               |
-| `BETTER_AUTH_TRUSTED_ORIGINS` | No       | Comma-separated CORS origins             |
-| `SMTP_HOST`                   | No       | SMTP server for magic link emails        |
-| `SMTP_PORT`                   | No       | SMTP port                                |
-| `SMTP_USER`                   | No       | SMTP username                            |
-| `SMTP_PASS`                   | No       | SMTP password                            |
-| `SMTP_FROM`                   | No       | Sender email address                     |
-| `SMTP_TLS_SERVERNAME`         | No       | TLS server name (SNI) if the mail server certificate does not match `SMTP_HOST` |
-| `AUTH_DISABLE_SIGNUP`         | No       | `true`: login links only for existing accounts, no new sign-ups |
-| `PASSKEY_RP_ID`               | No       | Passkey domain, default: host of `BETTER_AUTH_URL` |
-| `PASSKEY_RP_NAME`             | No       | Name shown when creating a passkey, default `expenze` |
-| `AI_PROVIDER`                 | No       | Default AI provider for users without their own choice: `openrouter` (default), `anthropic`, `openai`, `custom` |
-| `AI_API_KEY`                  | No       | Shared key for `AI_PROVIDER` |
-| `AI_BASE_URL`                 | No       | Server address for `AI_PROVIDER=custom`, e.g. `http://192.168.1.20:8080/v1` |
-| `AI_MODEL`                    | No       | Default model for `AI_PROVIDER` |
-| `AI_PDF_VERIFY_MODELS`        | No       | Comma-separated models that read PDF statements independently |
-| `AI_PDF_SCRIPT_MODEL`         | No       | Model that writes PDF parser scripts |
-| `AI_DISABLE_THINKING`         | No       | `true`: ask models to skip their thinking phase by default |
-| `AI_ALLOW_CUSTOM_URL`         | No       | `false`: users may not enter their own server address (default `true`) |
+React 19, TanStack Router and Query, Tailwind CSS, Chart.js and Nivo on the client; Express 5, Prisma 7 with SQLite (better-sqlite3), better-auth and TanStack AI on the server; QuickJS (WebAssembly) as sandbox for AI-written code; Vitest and Supertest for tests.
 
 ## License
 

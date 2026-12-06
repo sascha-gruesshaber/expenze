@@ -1,13 +1,15 @@
 import { createRootRoute, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useCallback } from 'react';
-import { useUrlState } from '../lib/urlState';
+import { useUrlState, validateGlobalSearch } from '../lib/urlState';
 import { Sidebar } from '../components/layout/Sidebar';
 import { Topbar } from '../components/layout/Topbar';
 import { FilterContext, type FilterState } from '../lib/filterContext';
 import { useSession } from '../lib/auth';
 import { SidebarProvider } from '../lib/sidebarContext';
+import { Loading } from '../components/ui/States';
 
 export const Route = createRootRoute({
+  validateSearch: validateGlobalSearch,
   component: RootLayout,
 });
 
@@ -30,26 +32,11 @@ function RootLayout() {
     }
   }, [isPending, session, isLoginPage, navigate]);
 
-  // Login page: render without layout
-  if (isLoginPage) {
-    return <Outlet />;
-  }
+  if (isLoginPage) return <Outlet />;
+  if (isPending) return <Loading className="h-screen bg-bg" />;
+  // Ohne Sitzung nichts zeigen, die Weiterleitung zur Anmeldung läuft
+  if (!session) return null;
 
-  // Loading state
-  if (isPending) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-bg">
-        <div className="text-text-3 text-sm">Laden...</div>
-      </div>
-    );
-  }
-
-  // Not authenticated: show nothing while redirecting
-  if (!session) {
-    return null;
-  }
-
-  // Authenticated: full layout
   return (
     <SidebarProvider>
       <FilterContext.Provider value={{ filters, setFilters }}>

@@ -10,7 +10,11 @@
  * Installation, nie an eine Adresse, die ein Nutzer selbst eingetragen hat.
  */
 import Anthropic from '@anthropic-ai/sdk';
+import { createOpenaiChat, createOpenaiChatCompletions } from '@tanstack/ai-openai';
+import { createAnthropicChat } from '@tanstack/ai-anthropic';
 import { prisma } from './prisma.js';
+import { OPENROUTER_BASE, assertZdrModel } from './openrouter.js';
+import { HttpError } from './util.js';
 
 export type AiProviderId = 'openrouter' | 'anthropic' | 'openai' | 'custom';
 
@@ -28,7 +32,7 @@ export interface ProviderInfo {
 }
 
 export const PROVIDERS: Record<AiProviderId, ProviderInfo> = {
-  openrouter: { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', zdr: true, keyUrl: 'https://openrouter.ai/settings/keys', keyPlaceholder: 'sk-or-v1-…', thinkingToggle: true },
+  openrouter: { id: 'openrouter', label: 'OpenRouter', baseUrl: OPENROUTER_BASE, zdr: true, keyUrl: 'https://openrouter.ai/settings/keys', keyPlaceholder: 'sk-or-v1-…', thinkingToggle: true },
   anthropic: { id: 'anthropic', label: 'Anthropic (Claude)', baseUrl: 'https://api.anthropic.com', zdr: false, keyUrl: 'https://platform.claude.com/settings/keys', keyPlaceholder: 'sk-ant-…', thinkingToggle: true },
   openai: { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', zdr: false, keyUrl: 'https://platform.openai.com/api-keys', keyPlaceholder: 'sk-…', thinkingToggle: false },
   custom: { id: 'custom', label: 'Eigener Server', baseUrl: null, zdr: false, keyUrl: null, keyPlaceholder: 'optional', thinkingToggle: true },
@@ -63,6 +67,7 @@ export const KEYS = {
   model: (p: AiProviderId) => p === 'openrouter' ? 'ai_model' : `ai_model_${p}`,
   verifyModels: (p: AiProviderId) => p === 'openrouter' ? 'pdf_verify_models' : `pdf_verify_models_${p}`,
   scriptModel: (p: AiProviderId) => p === 'openrouter' ? 'pdf_script_model' : `pdf_script_model_${p}`,
+  customModels: (p: AiProviderId) => p === 'openrouter' ? 'custom_models' : `custom_models_${p}`,
 };
 
 // ── Vorgaben der Installation ─────────────────────────────────────────
@@ -82,16 +87,16 @@ function envBool(name: string, fallback: boolean): boolean {
   return ['1', 'true', 'yes', 'ja', 'on'].includes(v);
 }
 
-export function normalizeBaseUrl(url: string): string {
+function normalizeBaseUrl(url: string): string {
   return url.trim().replace(/\/+$/, '');
 }
 
 /** Prüft eine vom Nutzer eingetragene Server-Adresse. */
 export function validateBaseUrl(url: string): string {
   let parsed: URL;
-  try { parsed = new URL(url.trim()); } catch { throw new Error('Ungültige Adresse. Beispiel: http://192.168.1.20:8080/v1'); }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Die Adresse muss mit http:// oder https:// beginnen');
-  if (parsed.username || parsed.password) throw new Error('Zugangsdaten bitte nicht in die Adresse schreiben, sondern als API-Key');
+  try { parsed = new URL(url.trim()); } catch { throw new HttpError(400, 'Ungültige Adresse. Beispiel: http://192.168.1.20:8080/v1'); }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new HttpError(400, 'Die Adresse muss mit http:// oder https:// beginnen');
+  if (parsed.username || parsed.password) throw new HttpError(400, 'Zugangsdaten bitte nicht in die Adresse schreiben, sondern als API-Key');
   return normalizeBaseUrl(parsed.toString());
 }
 
@@ -183,22 +188,28 @@ export function isConfigured(cfg: AiConfig): boolean {
   return !!cfg.apiKey;
 }
 
-export class AiNotConfiguredError extends Error {
+export class AiNotConfiguredError extends HttpError {
   constructor(cfg?: AiConfig) {
-    super(cfg?.provider === 'custom'
+    super(400, cfg?.provider === 'custom'
       ? 'Keine Adresse für den eigenen KI-Server hinterlegt. Bitte in den Einstellungen unter KI eintragen.'
       : `Kein API-Key für ${cfg ? PROVIDERS[cfg.provider].label : 'den KI-Anbieter'} hinterlegt. Bitte in den Einstellungen unter KI eintragen.`);
   }
 }
 
+export async function hasAiForUser(userId: string): Promise<boolean> {
+  return isConfigured(await resolveAiConfig(userId));
+}
+
+/** Ohne gewähltes Modell (eigener Server): das erste, das der Anbieter anbietet. */
+export async function firstModel(cfg: AiConfig): Promise<string | null> {
+  return (await listProviderModels(cfg).catch(() => []))[0]?.id ?? null;
+}
+
 export async function requireAiConfig(userId: string): Promise<AiConfig & { model: string }> {
   const cfg = await resolveAiConfig(userId);
   if (!isConfigured(cfg)) throw new AiNotConfiguredError(cfg);
-  if (!cfg.model) {
-    const models = await listProviderModels(cfg).catch(() => []);
-    if (!models.length) throw new Error('Kein KI-Modell gewählt. Bitte in den Einstellungen unter KI ein Modell auswählen.');
-    cfg.model = models[0].id;
-  }
+  cfg.model ??= await firstModel(cfg);
+  if (!cfg.model) throw new HttpError(400, 'Kein KI-Modell gewählt. Bitte in den Einstellungen unter KI ein Modell auswählen.');
   return cfg as AiConfig & { model: string };
 }
 
@@ -217,7 +228,7 @@ function anthropicClient(cfg: AiConfig): Anthropic {
   return new Anthropic({ apiKey: cfg.apiKey ?? undefined, maxRetries: 2 });
 }
 
-/** Für OpenRouter liefert ai.ts die ZDR-Liste mit Preisen; hier die übrigen Anbieter. */
+/** Für OpenRouter siehe openrouter.ts; hier die übrigen Anbieter. */
 export async function listProviderModels(cfg: AiConfig): Promise<ProviderModel[]> {
   if (cfg.provider === 'openrouter') return [];
   if (!isConfigured(cfg)) return [];
@@ -231,7 +242,7 @@ export async function listProviderModels(cfg: AiConfig): Promise<ProviderModel[]
     for await (const m of anthropicClient(cfg).models.list()) data.push({ id: m.id, name: m.display_name || m.id });
   } else {
     const res = await fetch(`${cfg.baseUrl}/models`, { headers: authHeaders(cfg), signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`Modellliste nicht abrufbar (${res.status})`);
+    if (!res.ok) throw new HttpError(502, `Die Modellliste ist gerade nicht abrufbar (${res.status}).`);
     const body = await res.json() as { data?: { id: string; name?: string }[] };
     data = (body.data ?? []).map(m => ({ id: m.id, name: m.name || m.id }));
     if (cfg.provider === 'openai') {
@@ -249,8 +260,8 @@ export async function listProviderModels(cfg: AiConfig): Promise<ProviderModel[]
 /** Bankdaten gehen bei OpenRouter nur an Anbieter ohne Datenspeicherung, auch wenn die ZDR-Liste gerade nicht abrufbar ist. */
 export const ZDR_PROVIDER = { zdr: true, data_collection: 'deny' } as const;
 
-/** Zusätzliche Felder für OpenAI-kompatible Anfragen (Chat Completions). */
-export function extraRequestFields(cfg: AiConfig): Record<string, unknown> {
+/** Zusätzliche Felder für OpenAI-kompatible Anfragen (Chat Completions). Gegenstück für den Chat: chatAdapter. */
+function extraRequestFields(cfg: AiConfig): Record<string, unknown> {
   const extra: Record<string, unknown> = {};
   if (cfg.provider === 'openrouter') {
     extra.provider = ZDR_PROVIDER;
@@ -259,6 +270,29 @@ export function extraRequestFields(cfg: AiConfig): Record<string, unknown> {
   // llama.cpp, vLLM und SGLang schalten das Denken von Qwen-, DeepSeek- u. ä. Modellen über die Chat-Vorlage ab
   if (cfg.provider === 'custom' && cfg.disableThinking) extra.chat_template_kwargs = { enable_thinking: false };
   return extra;
+}
+
+/** Chat-Adapter (TanStack AI) für den Anbieter des Nutzers. Neue Anbieter-Vorgaben auch in extraRequestFields eintragen. */
+export function chatAdapter(cfg: AiConfig & { model: string }): { adapter: any; modelOptions?: Record<string, unknown>; reasoning?: 'low' } {
+  const key = cfg.apiKey ?? 'kein-key';
+  switch (cfg.provider) {
+    case 'anthropic':
+      return { adapter: createAnthropicChat(cfg.model as any, key), reasoning: cfg.disableThinking ? 'low' : undefined };
+    case 'custom':
+      // Eigene Server (llama.cpp, Ollama, vLLM) sprechen Chat Completions, nicht die Responses-API
+      return {
+        adapter: createOpenaiChatCompletions(cfg.model as any, key, { baseURL: cfg.baseUrl! }),
+        modelOptions: cfg.disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : undefined,
+      };
+    case 'openai':
+      return { adapter: createOpenaiChat(cfg.model as any, key) };
+    case 'openrouter':
+      return {
+        adapter: createOpenaiChat(cfg.model as any, key, { baseURL: cfg.baseUrl! }),
+        // OpenRouter-Routing; wird unverändert in den Request übernommen
+        modelOptions: { provider: ZDR_PROVIDER },
+      };
+  }
 }
 
 export interface CompleteOptions {
@@ -270,10 +304,6 @@ export interface CompleteOptions {
 }
 
 export interface CompleteResult { content: string; costUsd: number; model: string }
-
-export class AiHttpError extends Error {
-  constructor(public status: number, message: string) { super(message); }
-}
 
 function sleep(ms: number) { return new Promise(r => setTimeout(r, ms)); }
 
@@ -289,11 +319,11 @@ async function completeAnthropic(cfg: AiConfig, model: string, prompt: string, o
       ...(cfg.disableThinking ? { output_config: { effort: 'low' as const } } : {}),
     });
     const msg = await stream.finalMessage();
-    if (msg.stop_reason === 'refusal') throw new Error(`${model}: Anfrage vom Modell abgelehnt`);
+    if (msg.stop_reason === 'refusal') throw new HttpError(502, `${model} hat die Anfrage abgelehnt.`);
     const content = msg.content.map(b => b.type === 'text' ? b.text : '').join('');
     return { content, costUsd: 0, model };
   } catch (err) {
-    if (err instanceof Anthropic.APIError) throw new AiHttpError(err.status ?? 0, `Anthropic-Fehler ${err.status ?? ''}: ${err.message}`.slice(0, 400));
+    if (err instanceof Anthropic.APIError) throw new HttpError(502, `Anthropic-Fehler ${err.status ?? ''}: ${err.message}`.slice(0, 400));
     throw err;
   }
 }
@@ -325,8 +355,8 @@ async function completeOpenAiCompatible(cfg: AiConfig, model: string, prompt: st
         body: JSON.stringify(body),
       });
     } catch (err: any) {
-      if (err?.name === 'TimeoutError') throw new Error(`${model}: keine Antwort innerhalb von ${Math.round((opts.timeoutMs ?? 240_000) / 1000)} s`);
-      throw new Error(`${model}: ${label} nicht erreichbar (${err?.cause?.code || err?.message || err})`);
+      if (err?.name === 'TimeoutError') throw new HttpError(504, `${model} hat nicht innerhalb von ${Math.round((opts.timeoutMs ?? 240_000) / 1000)} s geantwortet.`);
+      throw new HttpError(502, `${label} antwortet nicht. Prüf die Server-Adresse in den Einstellungen. (${err?.cause?.code || err?.message || err})`);
     }
     if ((res.status === 429 || res.status >= 500) && attempt < retries - 1) {
       await sleep(1500 * 2 ** attempt);
@@ -334,37 +364,48 @@ async function completeOpenAiCompatible(cfg: AiConfig, model: string, prompt: st
     }
     if (!res.ok) {
       const text = (await res.text()).slice(0, 300);
-      throw new AiHttpError(res.status, `${label}-Fehler ${res.status} ${text}`);
+      throw new HttpError(502, `${label}-Fehler ${res.status} ${text}`);
     }
     const data: any = await res.json();
     const content: string = data.choices?.[0]?.message?.content || '';
     return { content, costUsd: Number(data.usage?.cost) || 0, model };
   }
-  throw new Error(`${model}: zu viele Wiederholungen`);
+  throw new HttpError(503, `${model} ist gerade überlastet. Bitte später noch einmal versuchen.`);
 }
 
 /** Schickt einen Prompt an den KI-Anbieter des Nutzers. Leere Antworten gelten als Fehler. */
 export async function aiComplete(cfg: AiConfig, model: string, prompt: string, opts: CompleteOptions = {}): Promise<CompleteResult> {
   if (!isConfigured(cfg)) throw new AiNotConfiguredError(cfg);
-  if (cfg.provider === 'openrouter') {
-    const { assertZdrModel } = await import('./ai.js');
-    await assertZdrModel(model);
-  }
+  if (cfg.provider === 'openrouter') await assertZdrModel(model);
   const reply = cfg.provider === 'anthropic'
     ? await completeAnthropic(cfg, model, prompt, opts)
     : await completeOpenAiCompatible(cfg, model, prompt, opts);
-  if (!reply.content.trim()) throw new Error(`${model}: leere Antwort`);
+  if (!reply.content.trim()) throw new HttpError(502, `${model} hat nichts geantwortet. Versuch es noch einmal oder wähl ein anderes Modell.`);
   return reply;
+}
+
+/** KI-Aufruf mit JSON-Antwort über Anbieter und Modell des Nutzers. */
+export async function aiJson(userId: string, prompt: string): Promise<any> {
+  const cfg = await requireAiConfig(userId);
+  const reply = await aiComplete(cfg, cfg.model, prompt, { json: true, temperature: 0.3 });
+  try {
+    return extractJson(reply.content);
+  } catch (err) {
+    console.error('[KI] Keine gültige JSON-Antwort:', reply.content.substring(0, 500));
+    throw err;
+  }
 }
 
 /**
  * Liest das erste vollständige JSON-Objekt aus einer Modellantwort. Kleine lokale Modelle setzen gern
  * Text oder Markdown-Zäune drumherum oder hängen nach dem Objekt noch etwas an.
  */
+const UNUSABLE = 'Die KI-Antwort war unbrauchbar. Bitte noch einmal versuchen.';
+
 export function extractJson(content: string): any {
   const text = content.replace(/<think>[\s\S]*?<\/think>/g, '');
   const start = text.indexOf('{');
-  if (start < 0) throw new Error('KI-Antwort enthält kein JSON');
+  if (start < 0) throw new HttpError(502, UNUSABLE);
   let depth = 0, inString = false, escaped = false;
   for (let i = start; i < text.length; i++) {
     const c = text[i];
@@ -382,5 +423,5 @@ export function extractJson(content: string): any {
   }
   // Fallback: vom ersten { bis zur letzten }
   const end = text.lastIndexOf('}');
-  try { return JSON.parse(text.slice(start, end + 1)); } catch { throw new Error('KI-Antwort enthält kein gültiges JSON'); }
+  try { return JSON.parse(text.slice(start, end + 1)); } catch { throw new HttpError(502, UNUSABLE); }
 }

@@ -1,9 +1,8 @@
-import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { callAiJson } from './ai.js';
+import { aiJson } from './aiProvider.js';
 import { ensureCategoryExists } from './sqlHelpers.js';
-import { categorizeWithRulesDetailed, ruleMatches, type DbCategoryRule } from './parsers/types.js';
+import { HttpError, nowIso as now, normIban } from './util.js';
 
 // ── KI-Kategorievorschläge ──────────────────────────────────────────
 //
@@ -12,9 +11,6 @@ import { categorizeWithRulesDetailed, ruleMatches, type DbCategoryRule } from '.
 // einen gespeicherten Vorschlag. Abgelehnte oder bewusst belassene Gruppen
 // kommen erst wieder, wenn neue Buchungen dazukommen.
 
-const router = Router();
-const getUserId = (req: Request) => (req as any).userId as string;
-const now = () => new Date().toISOString();
 const FALLBACK = 'Sonstiges';
 
 interface OpenTx {
@@ -71,8 +67,8 @@ export function detectRhythm(dates: (string | null)[]): string | null {
 
 /** Beste eindeutige Kennung einer Gruppe für eine robuste Regel. */
 function ruleProposal(txs: OpenTx[], counterparty: string, groupKey = '') {
-  const ibans = new Set(txs.map(t => t.counterparty_iban?.replace(/\s/g, '').toUpperCase()).filter(Boolean));
-  const creditors = new Set(txs.map(t => t.creditor_id?.replace(/\s/g, '').toUpperCase()).filter(Boolean));
+  const ibans = new Set(txs.map(t => t.counterparty_iban && normIban(t.counterparty_iban)).filter(Boolean));
+  const creditors = new Set(txs.map(t => t.creditor_id && normIban(t.creditor_id)).filter(Boolean));
   if (creditors.size === 1 && txs.every(t => t.creditor_id)) {
     return { match_field: 'creditor_id', match_type: 'keyword', pattern: [...creditors][0]!, label: `Gläubiger-ID ${[...creditors][0]}` };
   }
@@ -186,10 +182,10 @@ export async function refreshSuggestions(userId: string): Promise<void> {
 
       let parsed: z.infer<typeof AiResult> | null = null;
       try {
-        parsed = AiResult.parse(await callAiJson(buildPrompt(entries, categories, examples), userId));
+        parsed = AiResult.parse(await aiJson(userId, buildPrompt(entries, categories, examples)));
       } catch (err: any) {
         state.error = err.message || 'KI-Anfrage fehlgeschlagen';
-        if (/API-Key|401|403|Keine Adresse|nicht erreichbar/.test(state.error!)) break; // sinnlos, weiterzumachen
+        if (/API-Key|401|403|Keine Adresse|antwortet nicht/.test(state.error!)) break; // sinnlos, weiterzumachen
         continue;
       }
 
@@ -230,65 +226,49 @@ export async function refreshSuggestions(userId: string): Promise<void> {
   }
 }
 
-// ── Routen ──────────────────────────────────────────────────────────
-
-router.post('/suggestions/refresh', async (req: Request, res: Response) => {
-  const userId = getUserId(req);
-  refreshSuggestions(userId); // bewusst nicht abwarten
-  res.json({ started: true });
-});
-
-router.get('/suggestions', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const groups = groupTransactions(await loadOpenTransactions(userId));
-    const suggestions = await prisma.categorySuggestion.findMany({
-      where: { userId, status: 'pending' },
-      orderBy: [{ tx_count: 'desc' }, { id: 'asc' }],
+/** Offene Vorschläge mit ihren Buchungen, dazu wie viele offene Gruppen noch keinen Vorschlag haben. */
+export async function listSuggestions(userId: string) {
+  const groups = groupTransactions(await loadOpenTransactions(userId));
+  const suggestions = await prisma.categorySuggestion.findMany({
+    where: { userId, status: 'pending' },
+    orderBy: [{ tx_count: 'desc' }, { id: 'asc' }],
+  });
+  const items = suggestions
+    .filter(s => groups.has(s.group_key))
+    .map(s => {
+      const txs = groups.get(s.group_key)!;
+      const total = txs.reduce((sum, t) => sum + (t.amount || 0), 0);
+      return {
+        ...s,
+        tx_count: txs.length,
+        total,
+        rhythm: detectRhythm(txs.map(t => t.bu_date)),
+        rule: ruleProposal(txs, s.counterparty, s.group_key),
+        samples: txs.slice(0, 4).map(t => ({ id: t.id, bu_date: t.bu_date, amount: t.amount, direction: t.direction, text: t.purpose || t.description })),
+      };
     });
-    const items = suggestions
-      .filter(s => groups.has(s.group_key))
-      .map(s => {
-        const txs = groups.get(s.group_key)!;
-        const total = txs.reduce((sum, t) => sum + (t.amount || 0), 0);
-        return {
-          ...s,
-          tx_count: txs.length,
-          total,
-          rhythm: detectRhythm(txs.map(t => t.bu_date)),
-          rule: ruleProposal(txs, s.counterparty, s.group_key),
-          samples: txs.slice(0, 4).map(t => ({ id: t.id, bu_date: t.bu_date, amount: t.amount, direction: t.direction, text: t.purpose || t.description })),
-        };
-      });
 
-    // Offene Gruppen ohne Vorschlag (noch nie gefragt oder neue Buchungen)
-    const decided = await prisma.categorySuggestion.findMany({ where: { userId, status: { not: 'pending' } } });
-    const decidedMap = new Map(decided.map(d => [d.group_key, d]));
-    const pendingKeys = new Set(suggestions.map(s => s.group_key));
-    let unsuggested = 0;
-    for (const [key, txs] of groups) {
-      if (pendingKeys.has(key)) continue;
-      const d = decidedMap.get(key);
-      if (d && (d.decided_tx_count ?? 0) >= txs.length) continue;
-      unsuggested++;
-    }
-
-    const run = runs.get(userId) ?? null;
-    res.json({ items, unsuggested, open_groups: groups.size, run });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+  // Offene Gruppen ohne Vorschlag (noch nie gefragt oder neue Buchungen)
+  const decided = await prisma.categorySuggestion.findMany({ where: { userId, status: { not: 'pending' } } });
+  const decidedMap = new Map(decided.map(d => [d.group_key, d]));
+  const pendingKeys = new Set(suggestions.map(s => s.group_key));
+  let unsuggested = 0;
+  for (const [key, txs] of groups) {
+    if (pendingKeys.has(key)) continue;
+    const d = decidedMap.get(key);
+    if (d && (d.decided_tx_count ?? 0) >= txs.length) continue;
+    unsuggested++;
   }
-});
+  return { items, unsuggested, open_groups: groups.size, run: runs.get(userId) ?? null };
+}
 
-router.get('/suggestions/:id/transactions', async (req: Request, res: Response) => {
-  const userId = getUserId(req);
-  const s = await prisma.categorySuggestion.findFirst({ where: { id: parseInt(req.params.id as string), userId } });
-  if (!s) { res.status(404).json({ error: 'Vorschlag nicht gefunden' }); return; }
-  const txs = (await loadOpenTransactions(userId)).filter(t => groupKeyOf(t) === s.group_key);
-  res.json(txs);
-});
+export async function suggestionTransactions(userId: string, id: number) {
+  const s = await prisma.categorySuggestion.findFirst({ where: { id, userId } });
+  if (!s) throw new HttpError(404, 'Vorschlag nicht gefunden');
+  return (await loadOpenTransactions(userId)).filter(t => groupKeyOf(t) === s.group_key);
+}
 
-const Decision = z.object({
+export const Decision = z.object({
   action: z.enum(['accept', 'reject', 'keep']),
   category: z.string().optional(),
   create_rule: z.boolean().optional(),
@@ -297,10 +277,10 @@ const Decision = z.object({
 /** Entscheidung über einen Vorschlag. Wirkt auf alle aktuell offenen Buchungen der Gruppe. */
 export async function decideSuggestion(userId: string, id: number, input: z.infer<typeof Decision>) {
   const s = await prisma.categorySuggestion.findFirst({ where: { id, userId } });
-  if (!s) throw Object.assign(new Error('Vorschlag nicht gefunden'), { status: 404 });
+  if (!s) throw new HttpError(404, 'Vorschlag nicht gefunden');
   if (input.action === 'accept') {
     const wanted = (input.category || s.suggested_category).trim();
-    if (!wanted || wanted === FALLBACK) throw Object.assign(new Error('Bitte eine Kategorie wählen'), { status: 400 });
+    if (!wanted || wanted === FALLBACK) throw new HttpError(400, 'Bitte wähl eine Kategorie');
   }
   // Nur ein Aufruf entscheidet: Ein Doppelklick legte sonst zwei Regeln an
   const claimed = await prisma.categorySuggestion.updateMany({ where: { id, userId, status: 'pending' }, data: { status: 'deciding' } });
@@ -321,7 +301,7 @@ async function applyDecision(userId: string, id: number, s: { group_key: string;
 
   if (input.action === 'accept') {
     const category = (input.category || s.suggested_category).trim();
-    if (!category || category === FALLBACK) throw Object.assign(new Error('Bitte eine Kategorie wählen'), { status: 400 });
+    if (!category || category === FALLBACK) throw new HttpError(400, 'Bitte wähl eine Kategorie');
     await ensureCategoryExists(category, userId);
     const changedByUser = category !== s.suggested_category;
     const r = await prisma.transaction.updateMany({
@@ -352,94 +332,3 @@ async function applyDecision(userId: string, id: number, s: { group_key: string;
   }
   return { updated, rule_created: ruleCreated };
 }
-
-router.post('/suggestions/:id/decide', async (req: Request, res: Response) => {
-  try {
-    const input = Decision.parse(req.body);
-    res.json(await decideSuggestion(getUserId(req), parseInt(req.params.id as string), input));
-  } catch (err: any) {
-    res.status(err.status || (err instanceof z.ZodError ? 400 : 500)).json({ error: err.message });
-  }
-});
-
-// Abgelehnte/belassene Gruppen wieder vorschlagen lassen
-router.post('/suggestions/reset', async (req: Request, res: Response) => {
-  const userId = getUserId(req);
-  const r = await prisma.categorySuggestion.deleteMany({ where: { userId, status: { in: ['rejected'] } } });
-  res.json({ reset: r.count });
-});
-
-// ── Regeln: Vorschau und erneut anwenden ───────────────────────────
-
-const RulePreview = z.object({
-  pattern: z.string().min(1).max(500),
-  match_field: z.string().default('description'),
-  match_type: z.enum(['keyword', 'exact', 'regex']).default('keyword'),
-  category: z.string().optional(),
-});
-
-/** Welche Buchungen würde eine Regel treffen? */
-router.post('/category-rules/preview', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const rule = RulePreview.parse(req.body);
-    if (rule.match_type === 'regex') {
-      try { new RegExp(rule.pattern); } catch { res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); return; }
-    }
-    const txs = await prisma.transaction.findMany({
-      where: { account: { userId } },
-      select: { id: true, bu_date: true, counterparty: true, description: true, amount: true, direction: true, category: true, category_locked: true, counterparty_iban: true, creditor_id: true },
-      orderBy: { bu_date: 'desc' },
-    });
-    const hits = txs.filter(t => ruleMatches(rule, {
-      description: t.description || '', counterparty: t.counterparty || '',
-      counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id,
-    }));
-    const differing = rule.category ? hits.filter(t => t.category !== rule.category) : [];
-    res.json({
-      matches: hits.length,
-      differing: differing.length,
-      locked: hits.filter(t => t.category_locked).length,
-      samples: (differing.length ? differing : hits).slice(0, 8),
-    });
-  } catch (err: any) {
-    res.status(err instanceof z.ZodError ? 400 : 500).json({ error: err.message });
-  }
-});
-
-/** Alle Regeln erneut auf nicht festgeschriebene Buchungen anwenden. dry_run zeigt nur die Änderungen. */
-router.post('/category-rules/apply', async (req: Request, res: Response) => {
-  try {
-    const userId = getUserId(req);
-    const dryRun = !!req.body?.dry_run;
-    const rules = await prisma.categoryRule.findMany({ where: { userId } }) as unknown as DbCategoryRule[];
-    const txs = await prisma.transaction.findMany({
-      where: { account: { userId }, category_locked: false, is_transfer: false },
-      select: { id: true, counterparty: true, description: true, category: true, counterparty_iban: true, creditor_id: true, bu_date: true, amount: true },
-    });
-    const changes: { id: number; from: string | null; to: string }[] = [];
-    for (const t of txs) {
-      const r = categorizeWithRulesDetailed(t.description || '', t.counterparty || '', rules, { counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id });
-      if (r.matched && r.category !== t.category) changes.push({ id: t.id, from: t.category, to: r.category });
-    }
-    if (!dryRun) {
-      const byCat = new Map<string, number[]>();
-      for (const c of changes) byCat.set(c.to, [...(byCat.get(c.to) || []), c.id]);
-      for (const [category, ids] of byCat) {
-        await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { category, category_source: 'rule' } });
-      }
-    }
-    // Zusammenfassung je Wechsel
-    const summary = new Map<string, number>();
-    for (const c of changes) summary.set(`${c.from || '–'} → ${c.to}`, (summary.get(`${c.from || '–'} → ${c.to}`) || 0) + 1);
-    res.json({
-      changed: changes.length,
-      applied: !dryRun,
-      summary: [...summary.entries()].map(([change, count]) => ({ change, count })).sort((a, b) => b.count - a.count).slice(0, 20),
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-export { router as suggestionRouter };

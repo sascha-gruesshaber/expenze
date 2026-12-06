@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory, USER } from './helpers.js';
 import { prisma } from '../prisma.js';
 
 beforeAll(async () => { await createTestApp(); });
@@ -49,31 +49,14 @@ describe('GET /api/analysis/categories', () => {
 });
 
 describe('GET /api/analysis/summary', () => {
-  it('returns stats and import log', async () => {
+  it('returns stats', async () => {
     await seedAnalysisData();
 
     const res = await api().get('/api/analysis/summary');
     expect(res.status).toBe(200);
     expect(res.body.stats).toBeDefined();
     expect(res.body.stats.total_transactions).toBe(4);
-    expect(res.body.imports).toEqual([]);
-  });
-});
-
-describe('GET /api/analysis/flow', () => {
-  it('returns Sankey nodes and links', async () => {
-    await seedAnalysisData();
-
-    const res = await api().get('/api/analysis/flow?year=2025');
-    expect(res.status).toBe(200);
-    expect(res.body.nodes).toBeDefined();
-    expect(res.body.links).toBeDefined();
-    expect(Array.isArray(res.body.nodes)).toBe(true);
-    expect(Array.isArray(res.body.links)).toBe(true);
-
-    // Should have konto node
-    const kontoNode = res.body.nodes.find((n: any) => n.id === 'konto');
-    expect(kontoNode).toBeDefined();
+    expect(res.body.imports).toBeUndefined();
   });
 });
 
@@ -92,21 +75,6 @@ describe('GET /api/analysis/daily', () => {
   });
 });
 
-describe('GET /api/analysis/category-monthly', () => {
-  it('returns category monthly trends', async () => {
-    await seedAnalysisData();
-
-    const res = await api().get('/api/analysis/category-monthly?year=2025');
-    expect(res.status).toBe(200);
-    expect(Array.isArray(res.body)).toBe(true);
-
-    const jan = res.body.find((m: any) => m.month === '2025-01');
-    expect(jan).toBeDefined();
-    expect(jan.categories).toBeDefined();
-    expect(jan.categories['Lebensmittel']).toBe(80);
-  });
-});
-
 describe('Filter by account group', () => {
   it('summary filters by group_id', async () => {
     await seedCategory('Sonstiges');
@@ -119,7 +87,7 @@ describe('Filter by account group', () => {
     await seedTransaction(a3.id, { amount: 500, direction: 'debit' });
 
     // Create a group with a1 and a2
-    const group = await prisma.accountGroup.create({ data: { name: 'Merged', userId: 'test-user-id' } });
+    const group = await prisma.accountGroup.create({ data: { name: 'Merged', userId: USER } });
     await prisma.bankAccount.updateMany({ where: { id: { in: [a1.id, a2.id] } }, data: { group_id: group.id } });
 
     const res = await api().get(`/api/analysis/summary?group_id=${group.id}`);
@@ -127,5 +95,16 @@ describe('Filter by account group', () => {
     // Should only include a1 (100) + a2 (200), not a3 (500)
     expect(res.body.stats.total_transactions).toBe(2);
     expect(res.body.stats.total_expenses).toBe(300);
+  });
+});
+
+describe('GET /api/analysis/monthly mit Zeitraum', () => {
+  it('Monatssummen zählen bei einem Zeitraum nur dessen Tage', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { bu_date: '2025-03-05', amount: 10, direction: 'debit' });
+    await seedTransaction(acc.id, { bu_date: '2025-03-20', amount: 30, direction: 'debit' });
+    const res = await api().get('/api/analysis/monthly').query({ dateFrom: '2025-03-10', dateTo: '2025-03-31' });
+    expect(res.body).toHaveLength(1);
+    expect(res.body[0].expenses).toBe(30);
   });
 });

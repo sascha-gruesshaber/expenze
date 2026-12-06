@@ -49,7 +49,7 @@ export function runAnalysisScript(
 export function stripAsync(script: string): string {
   return script.replace(
     /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/)|\bawait\s+|\basync\s+(?=function\b|\(|[A-Za-z_$][\w$]*\s*=>)/g,
-    (m, keep) => keep ?? '',
+    (_m, keep) => keep ?? '',
   );
 }
 

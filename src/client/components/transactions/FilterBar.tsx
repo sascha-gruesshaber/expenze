@@ -1,24 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, SlidersHorizontal, X, Download } from 'lucide-react';
-
-export type TxFilterState = {
-  search: string;
-  direction: string;
-  category: string;
-  counterparty: string;
-  min: string;
-  max: string;
-  source: string;
-  transfer: string;
-  /** Nur Buchungen aus einem bestimmten Import (Link aus dem Import-Verlauf) */
-  import_id: string;
-  sort: string;
-  order: string;
-};
-
-export const TX_FILTER_DEFAULTS: TxFilterState = {
-  search: '', direction: '', category: '', counterparty: '', min: '', max: '', source: '', transfer: '', import_id: '', sort: 'date', order: 'desc',
-};
+import { TX_FILTER_DEFAULTS, type TxFilterState } from '../../lib/urlState';
+import { CATEGORY_SOURCE_LABELS } from '../../lib/labels';
 
 interface FilterBarProps {
   value: TxFilterState;
@@ -61,7 +44,7 @@ function DebouncedInput({ value, onCommit, ...props }: { value: string; onCommit
 export function FilterBar({ value, onChange, categories, exportHref }: FilterBarProps) {
   const advancedActive = !!(value.min || value.max || value.source || value.transfer);
   const [showAdvanced, setShowAdvanced] = useState(advancedActive);
-  const anyActive = Object.entries(value).some(([k, v]) => v !== (TX_FILTER_DEFAULTS as any)[k]);
+  const anyActive = (Object.keys(TX_FILTER_DEFAULTS) as (keyof TxFilterState)[]).some(k => value[k] !== TX_FILTER_DEFAULTS[k]);
 
   return (
     <div className="mb-4 space-y-2">
@@ -77,7 +60,7 @@ export function FilterBar({ value, onChange, categories, exportHref }: FilterBar
           />
         </div>
         <select value={value.direction} onChange={(e) => onChange({ direction: e.target.value })} className={`${selectCls} flex-1 md:flex-none`}>
-          <option value="">Ein- & Ausgaben</option>
+          <option value="">Ein- und Ausgaben</option>
           <option value="credit">Nur Einnahmen</option>
           <option value="debit">Nur Ausgaben</option>
         </select>
@@ -125,10 +108,7 @@ export function FilterBar({ value, onChange, categories, exportHref }: FilterBar
           </div>
           <select value={value.source} onChange={(e) => onChange({ source: e.target.value })} className={selectCls} title="Wer hat die Kategorie gesetzt?">
             <option value="">Kategorie von allen</option>
-            <option value="user">Von dir gesetzt</option>
-            <option value="ai">Von der KI</option>
-            <option value="rule">Durch Regel</option>
-            <option value="none">Unbestimmt</option>
+            {['user', 'ai', 'rule', 'none'].map(k => <option key={k} value={k}>{CATEGORY_SOURCE_LABELS[k]}</option>)}
           </select>
           <select value={value.transfer} onChange={(e) => onChange({ transfer: e.target.value })} className={selectCls}>
             <option value="">Mit Umbuchungen</option>
