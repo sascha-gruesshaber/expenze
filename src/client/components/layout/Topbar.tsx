@@ -108,7 +108,7 @@ export function Topbar({ filters, setFilters }: TopbarProps) {
   const showPickers = !['/import', '/accounts', '/settings', '/templates', '/chat', '/review'].includes(location.pathname);
 
   return (
-    <div className="px-4 md:px-8 py-3 border-b border-border flex items-center justify-between gap-3 bg-surface sticky top-0 z-10">
+    <div className="px-4 md:px-8 py-3 min-h-14 border-b border-border flex items-center justify-between gap-3 bg-surface sticky top-0 z-10">
       <div className="flex items-center gap-3 min-w-0">
         <button
           onClick={() => setMobileOpen(true)}

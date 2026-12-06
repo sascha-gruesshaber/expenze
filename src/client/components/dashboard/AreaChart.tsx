@@ -9,7 +9,7 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import { fmt } from '../../lib/format';
+import { fmt, formatEUR } from '../../lib/format';
 import { ChartBox } from '../ChartBox';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend);
@@ -137,7 +137,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               ticks: {
                 color: '#7F7872',
                 font: { family: 'DM Sans', size: 11 },
-                callback: (v) => fmt(v as number),
+                callback: (v) => formatEUR(v as number, { decimals: 0 }),
                 maxTicksLimit: 5,
               },
               grid: { color: '#F0EFEB', drawTicks: false },

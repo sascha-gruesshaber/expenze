@@ -3,15 +3,18 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022"],
-    "outDir": "dist/server",
-    "rootDir": "src",
+    "lib": [
+      "ES2022"
+    ],
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
-    "sourceMap": true
+    "noEmit": true
   },
-  "include": ["src/server/**/*"]
+  "include": [
+    "src/server/**/*",
+    "scripts/**/*.ts"
+  ]
 }

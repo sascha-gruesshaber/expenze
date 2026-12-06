@@ -1,7 +1,7 @@
 {
   "name": "expenze",
   "version": "2.0.0",
-  "description": "Personal banking statement analyzer",
+  "description": "Self-hosted personal finance app for German bank statements",
   "type": "module",
   "scripts": {
     "dev": "prisma generate && prisma db push --accept-data-loss && concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
@@ -13,7 +13,9 @@
     "db:push": "prisma db push",
     "db:generate": "prisma generate",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.client.json",
+    "demo": "prisma db push && tsx scripts/demo.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
