@@ -4,8 +4,9 @@ import { formatEUR, formatPct } from '../../lib/format';
 import { Kpi, type KpiTone } from '../ui/Kpi';
 
 /** Kennzahl mit Veränderung zum Vorzeitraum. */
-export function TrendStatCard({ label, value, previousValue, tone, icon, risingIsBad = false }: {
+export function TrendStatCard({ label, sub, value, previousValue, tone, icon, risingIsBad = false }: {
   label: string;
+  sub?: ReactNode;
   value: number;
   previousValue?: number;
   tone: KpiTone;
@@ -25,5 +26,5 @@ export function TrendStatCard({ label, value, previousValue, tone, icon, risingI
       </span>
     );
   }
-  return <Kpi label={label} value={formatEUR(value)} icon={icon} tone={tone} badge={badge} />;
+  return <Kpi label={label} sub={sub} value={formatEUR(value)} icon={icon} tone={tone} badge={badge} />;
 }
