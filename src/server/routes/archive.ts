@@ -43,6 +43,8 @@ async function findDocuments(query: Record<string, unknown>, userId: string) {
     where.OR = scope.includeSavings ? [{ account }, { account_id: null }] : [{ account }];
   }
   const { from, to } = periodFromQuery(query);
+  // Widersprüchlicher Zeitraum (von nach bis): nichts, wie bei den Buchungen
+  if (from && to && from > to) return [];
   if (from) where.period_to = { gte: from };
   if (to) where.period_from = { lte: to };
 
@@ -91,16 +93,25 @@ router.get('/archive/zip', async (req, res) => {
   // Ohne Umlaute: Alte Programme zeigen sonst „Kontoausz?ge“
   res.attachment(`expenze-kontoauszuege-${label}.zip`);
   res.setHeader('Content-Type', 'application/zip');
+  // Bricht der Download ab, hört das Packen auf, ohne dass daraus ein Fehler wird
+  let gone = false;
+  res.on('close', () => { if (!res.writableEnded) gone = true; });
   const zip = new ZipWriter(res);
-  for (const d of documents) {
-    const data = await readDocumentFile(d);
-    // Fehlt eine Datei im Archivordner, soll der Rest trotzdem ankommen
-    if (!data) { console.error(`[Archiv] Datei fehlt: Dokument ${d.id}`); continue; }
-    const day = d.period_to ?? d.created_at.slice(0, 10);
-    await zip.add(zipEntryName(d), data, new Date(`${day}T12:00:00`));
+  try {
+    for (const d of documents) {
+      if (gone) return;
+      const data = await readDocumentFile(d);
+      // Fehlt eine Datei im Archivordner, soll der Rest trotzdem ankommen
+      if (!data) { console.error(`[Archiv] Datei fehlt: Dokument ${d.id}`); continue; }
+      const day = d.period_to ?? d.created_at.slice(0, 10);
+      await zip.add(zipEntryName(d), data, new Date(`${day}T12:00:00`));
+    }
+    await zip.finish();
+    res.end();
+  } catch (err) {
+    if (gone || res.destroyed) return;
+    throw err;
   }
-  await zip.finish();
-  res.end();
 });
 
 // Ein Auszug: zum Ansehen (PDF im Browser) oder mit ?download=1 als Datei mit sprechendem Namen

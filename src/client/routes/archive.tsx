@@ -11,7 +11,7 @@ import { EmptyState, Loading } from '../components/ui/States';
 import { Notice } from '../components/ui/Notice';
 
 export const Route = createFileRoute('/archive')({
-  validateSearch: (raw: Record<string, unknown>): { q?: string } => (raw.q !== undefined && raw.q !== '' ? { q: String(raw.q) } : {}),
+  validateSearch: (raw: Record<string, unknown>): { q?: string } => (raw.q != null && raw.q !== '' ? { q: String(raw.q) } : {}),
   component: ArchivePage,
 });
 
@@ -64,6 +64,9 @@ function ArchivePage() {
       >
         {isLoading ? (
           <Loading label="Lade Archiv…" />
+        ) : !data ? (
+          // Laden fehlgeschlagen (Meldung steht oben): nicht so tun, als wäre das Archiv leer
+          null
         ) : documents.length === 0 ? (
           data && data.total > 0 ? (
             <EmptyState

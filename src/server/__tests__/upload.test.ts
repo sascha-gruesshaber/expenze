@@ -83,6 +83,15 @@ describe('Upload-Token verwalten', () => {
     expect(await prisma.uploadToken.count()).toBe(0);
   });
 
+  it('erlaubt höchstens 20 Token je Nutzer', async () => {
+    await prisma.uploadToken.createMany({
+      data: Array.from({ length: 20 }, (_, i) => ({ userId: USER, name: `T${i}`, token_hash: String(i).padStart(64, '0'), prefix: 'expz_0000', created_at: new Date().toISOString() })),
+    });
+    const res = await api().post('/api/upload-tokens').send({ name: 'eins zu viel', base_url: 'http://nas:3000' });
+    expect(res.status).toBe(409);
+    expect(await prisma.uploadToken.count()).toBe(20);
+  });
+
   it('widerruft ein Token; fremde Token lassen sich nicht löschen', async () => {
     const { token, secret } = await createToken();
     await prisma.user.upsert({ where: { id: 'other' }, update: {}, create: { id: 'other', name: 'Other', email: 'other@example.com' } });
@@ -131,6 +140,19 @@ describe('Upload per Token', () => {
     const row = await prisma.uploadToken.findUniqueOrThrow({ where: { id: token.id } });
     expect(row.uploads).toBe(2);
     expect(row.last_used_at).not.toBeNull();
+  });
+
+  it('verrät nicht, welche Dateien ein anderer Nutzer hochgeladen hat', async () => {
+    const { secret } = await createToken();
+    const file = Buffer.from(csv('09'));
+    const hash = sha256(file);
+    await prisma.user.upsert({ where: { id: 'other' }, update: {}, create: { id: 'other', name: 'Other', email: 'other@example.com' } });
+    const foreign = await prisma.importLog.create({ data: { userId: 'other', filename: 'fremd.csv', status: 'done', file_hash: hash, created_at: new Date().toISOString(), updated_at: new Date().toISOString() } });
+    expect((await api().get(`/api/upload/known/${hash}`).set(bearer(secret))).status).toBe(404);
+    const up = await api().post('/api/upload').set(bearer(secret)).attach('files', file, 'a.csv');
+    expect(up.body.results[0].status).toBe('queued');
+    expect(up.body.results[0].import_id).not.toBe(foreign.id);
+    await prisma.importLog.deleteMany({ where: { userId: 'other' } });
   });
 
   it('reicht weder Verworfenes noch Rückgängiggemachtes noch einmal ein', async () => {
@@ -323,6 +345,7 @@ describe('Upload-Skript', () => {
       writeFileSync(join(folder, 'gesperrt.csv'), csv('04'));
       chmodSync(join(folder, 'gesperrt.csv'), 0o000);
       writeFileSync(join(folder, 'mit\\backslash.csv'), csv('05'));
+      writeFileSync(join(folder, 'riesig.csv'), Buffer.alloc(21 * 1024 * 1024, 65));
       symlinkSync(folder, join(dir, 'verweis'));
       const { script } = await createScript('NAS', join(dir, 'verweis'));
 
@@ -330,6 +353,7 @@ describe('Upload-Skript', () => {
       expect(res.out).toContain('expenze: 2 neu hochgeladen, 0 schon bekannt, 1 Fehler');
       expect(res.err).toContain('nicht lesbar');
       expect(res.err).toContain('gesperrt.csv');
+      expect(res.err).toContain('übersprungen (größer als 20 MB)');
       expect(res.status).toBe(1);
       expect(await prisma.importLog.count()).toBe(2);
       chmodSync(join(folder, 'gesperrt.csv'), 0o600);

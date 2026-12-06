@@ -9,7 +9,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { prisma } from './prisma.js';
 import type { StatementInfo } from './parsers/pdfScript.js';
-import { nowIso } from './util.js';
+import { isRealDay, nowIso } from './util.js';
 
 export type DocumentKind = 'pdf' | 'csv' | 'mt940' | 'camt';
 
@@ -60,7 +60,6 @@ export async function readDocumentFile(doc: { userId: string; file_hash: string;
 // ── Titel und Zeitraum ───────────────────────────────────────────────
 
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const de = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 const DAY_MS = 86_400_000;
 
@@ -79,10 +78,10 @@ export interface DocumentMeta { title: string; title_from_document: boolean; per
  * Ohne Überschrift aus dem Dokument wird der Titel aus Art und Zeitraum gebildet.
  */
 export function describeDocument(kind: DocumentKind, dates: (string | null | undefined)[], statement?: StatementInfo | null): DocumentMeta {
-  const days = dates.filter((d): d is string => !!d && ISO_DAY.test(d)).sort();
+  const days = dates.filter(isRealDay).sort();
   let from = days[0] ?? null;
   let to = days[days.length - 1] ?? null;
-  if (statement?.from && statement.to && statement.from <= statement.to
+  if (isRealDay(statement?.from) && isRealDay(statement?.to) && statement.from <= statement.to
     && (Date.parse(statement.to) - Date.parse(statement.from)) / DAY_MS <= 400
     && (!from || (statement.from <= from && to! <= statement.to))) {
     from = statement.from;
@@ -98,7 +97,7 @@ export function describeDocument(kind: DocumentKind, dates: (string | null | und
 
 /** Namensteil ohne Zeichen, die Windows, macOS oder ZIP-Programme nicht mögen. */
 export function safeName(s: string, max = 80): string {
-  return s.replace(/\p{Cf}/gu, '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]+/g, '-').replace(/\s+/g, ' ').trim().replace(/^[.\s-]+|[.\s]+$/g, '').slice(0, max).trim();
+  return s.replace(/\p{Cf}/gu, '').replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]+/g, '-').replace(/\s+/g, ' ').trim().replace(/^[.\s-]+|[.\s]+$/g, '').slice(0, max).replace(/[.\s]+$/, '');
 }
 
 interface NamedDocument { title: string; filename: string; kind: string; period_to: string | null; account?: { name: string } | null }
@@ -170,6 +169,8 @@ export async function archiveImport(a: ArchiveInput): Promise<void> {
     } else {
       // Noch einmal importiert: Angaben auffrischen, aber einen im Dokument gelesenen Titel nicht durch einen gebildeten ersetzen
       const keepTitle = existing.title_from_document && !meta.title_from_document;
+      // Dieselben Bytes unter anderer Endung: Die alte Datei bliebe sonst ohne Eintrag liegen
+      if (existing.kind !== kind) await fs.rm(documentPath(existing), { force: true }).catch(() => {});
       // Der Eintrag zeigt auf den Import, an dem die Buchungen hängen: Einer, der nur Dubletten fand, löst ihn nicht ab
       const keepImport = a.imported === 0 && existing.import_id != null
         && await prisma.importLog.count({ where: { id: existing.import_id, userId: a.userId, status: 'done' } }) > 0;

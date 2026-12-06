@@ -185,9 +185,12 @@ export async function verifyLayout(userId: string, layout: PdfLayout, models: st
   }));
   const ok = runs.filter(r => r.result) as { label: string; model: string; result: ScriptResult; cost_usd: number }[];
   const cons = consensus(ok, 2);
-  // Überschrift und Zeitraum zählen nicht zum Konsens: vom ersten einigen Modell nehmen, das eine Überschrift nennt
-  const named = cons.agreed.find(a => a.result.statement?.title)?.result.statement;
-  if (cons.result && named) cons.result = { ...cons.result, statement: named };
+  // Überschrift und Zeitraum zählen nicht zum Konsens: je vom ersten einigen Modell nehmen, das sie nennt
+  const titled = cons.agreed.find(a => a.result.statement?.title)?.result.statement;
+  const dated = (titled?.from ? titled : cons.agreed.find(a => a.result.statement?.from)?.result.statement) ?? null;
+  if (cons.result && (titled || dated)) {
+    cons.result = { ...cons.result, statement: { title: titled?.title ?? null, from: dated?.from ?? null, to: dated?.to ?? null } };
+  }
   const agreedSet = new Set(cons.agreed.map(a => a.model));
   const verifications: Verification[] = runs.map(r => ({
     model: r.model,

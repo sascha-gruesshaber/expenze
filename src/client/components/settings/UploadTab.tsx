@@ -51,7 +51,7 @@ function CopyButton({ text }: { text: string }) {
       size="sm"
       variant="secondary"
       icon={copied ? <Check size={12} /> : <Copy size={12} />}
-      onClick={() => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); })}
+      onClick={() => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }, () => {})}
     >
       {copied ? 'Kopiert' : 'Kopieren'}
     </Button>
@@ -107,7 +107,7 @@ function CreatedPanel({ created, onClose }: { created: CreatedUploadToken; onClo
 }
 
 export function UploadTab() {
-  const { data, isLoading } = useUploadTokens();
+  const { data, isLoading, error } = useUploadTokens();
   const create = useCreateUploadToken();
   const remove = useDeleteUploadToken();
   const { data: auto } = useImportAutoApprove();
@@ -172,6 +172,8 @@ export function UploadTab() {
         </p>
         {isLoading ? (
           <Loading inline label="Lade Token…" className="py-4 text-[13px]" />
+        ) : error ? (
+          <Notice tone="error">Die Upload-Token ließen sich nicht laden: {error.message}</Notice>
         ) : tokens.length === 0 ? (
           <p className="text-[12px] text-text-3">Noch kein Upload-Token.</p>
         ) : (
@@ -211,6 +213,7 @@ export function UploadTab() {
         </p>
         <button
           onClick={() => setAuto.mutate(!auto?.enabled)}
+          disabled={!auto || setAuto.isPending}
           className={`flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
             auto?.enabled ? 'bg-accent/10 text-accent' : 'text-text-2 bg-surface-2 hover:text-text'
           }`}

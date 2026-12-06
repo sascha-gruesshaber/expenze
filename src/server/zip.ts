@@ -3,7 +3,11 @@
  * ohne das ganze Archiv im Speicher zu halten. Ohne ZIP64, also bis 4 GB und 65.535 Dateien.
  */
 import zlib from 'zlib';
+import { promisify } from 'util';
 import type { Writable } from 'stream';
+
+// Nicht synchron packen: Große Auszüge würden sonst alle anderen Anfragen aufhalten
+const deflateRaw = promisify(zlib.deflateRaw);
 
 /** Grenzen des klassischen ZIP-Formats, mit etwas Luft */
 export const ZIP_MAX_BYTES = 3.5 * 1024 ** 3;
@@ -11,8 +15,10 @@ export const ZIP_MAX_FILES = 60_000;
 
 const UTF8_NAMES = 0x0800;
 
+/** Datum im DOS-Format des ZIP: Es kennt nur die Jahre 1980 bis 2107; alles andere wird zum 1.1.1980. */
 function dosDateTime(d: Date): { time: number; date: number } {
-  const year = Math.max(1980, d.getFullYear());
+  const year = d.getFullYear();
+  if (isNaN(d.getTime()) || year < 1980 || year > 2107) return { time: 0, date: (1 << 5) | 1 };
   return {
     time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
     date: ((year - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
@@ -28,8 +34,17 @@ export class ZipWriter {
 
   private write(chunk: Buffer): Promise<void> {
     this.offset += chunk.length;
-    // Der Callback kommt, wenn der Teil geschrieben ist – oder mit Fehler, wenn die Verbindung weg ist
-    return new Promise((resolve, reject) => this.out.write(chunk, err => (err ? reject(err) : resolve())));
+    return new Promise((resolve, reject) => {
+      if (this.out.destroyed) { reject(new Error('ZIP: Der Empfänger ist weg')); return; }
+      // Der Callback kommt, wenn der Teil geschrieben ist. Bricht die Verbindung währenddessen ab, kommt er
+      // nicht immer: Dann beendet „close“ das Warten
+      const onClose = () => reject(new Error('ZIP: Der Empfänger ist weg'));
+      this.out.once('close', onClose);
+      this.out.write(chunk, err => {
+        this.out.off('close', onClose);
+        if (err) reject(err); else resolve();
+      });
+    });
   }
 
   /** Gleiche Namen bekommen „ (2)“, „ (3)“ … vor der Endung. */
@@ -45,7 +60,7 @@ export class ZipWriter {
 
   async add(name: string, data: Buffer, modified = new Date()): Promise<void> {
     const nameBytes = Buffer.from(this.uniqueName(name), 'utf8');
-    const deflated = zlib.deflateRawSync(data);
+    const deflated = await deflateRaw(data);
     // PDFs sind schon komprimiert: Wird es nicht kleiner, unverändert ablegen
     const stored = deflated.length >= data.length;
     const body = stored ? data : deflated;

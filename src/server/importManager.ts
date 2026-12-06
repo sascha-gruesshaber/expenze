@@ -93,6 +93,33 @@ export function disambiguateHashes(transactions: ParsedTransaction[]): void {
   }
 }
 
+/** Die Datei nennt für diese Buchung kein Konto (weder IBAN noch Kontonummer). */
+const noAccount = (tx: ParsedTransaction) => !tx.iban && (!tx.account_number || tx.account_number === 'unknown');
+
+/**
+ * Auf welchen Konten liegen die Buchungen, die als Dubletten erkannt wurden? Konto → Anzahl.
+ * Gleiche Abgrenzung wie in planDuplicates: Ohne Konto in der Datei zählen nur Buchungen derselben Bank.
+ */
+async function accountsOfDuplicates(transactions: ParsedTransaction[], dedupKeys: string[], isDuplicate: boolean[], userId: string): Promise<Map<number, number>> {
+  const scopes = new Map<string | null, Set<string>>();
+  transactions.forEach((tx, i) => {
+    if (!isDuplicate[i] || !dedupKeys[i]) return;
+    const bank = noAccount(tx) ? tx.bank_name || '' : null;
+    if (!scopes.has(bank)) scopes.set(bank, new Set());
+    scopes.get(bank)!.add(dedupKeys[i]);
+  });
+  const votes = new Map<number, number>();
+  for (const [bank, keys] of scopes) {
+    // Für die Mehrheit reicht ein Ausschnitt
+    const rows = await prisma.transaction.findMany({
+      where: { dedup_key: { in: [...keys].slice(0, 500) }, account: bank === null ? { userId } : { userId, bank } },
+      select: { account_id: true },
+    });
+    for (const r of rows) if (r.account_id != null) votes.set(r.account_id, (votes.get(r.account_id) || 0) + 1);
+  }
+  return votes;
+}
+
 /**
  * Bestimmt Duplikate als Multimenge: Kommt ein Schlüssel in der Datei n-mal
  * und in der DB k-mal vor, sind genau min(n, k) Zeilen Duplikate. Zeilen, deren
@@ -105,7 +132,6 @@ export async function planDuplicates(transactions: ParsedTransaction[], userId: 
 
   // Nennt die Datei kein Konto, enthält der Schlüssel keins: Dann zählen nur Buchungen derselben Bank als
   // vorhanden, sonst wäre eine gleich hohe Buchung vom selben Tag bei einer anderen Bank eine „Dublette“.
-  const noAccount = (tx: ParsedTransaction) => !tx.iban && (!tx.account_number || tx.account_number === 'unknown');
   const scopes = new Map<string | null, Set<string>>();
   transactions.forEach((tx, i) => {
     if (!dedupKeys[i]) return;
@@ -425,7 +451,7 @@ async function importJob(jobId: number) {
     });
     const accounts: InMemoryAccount[] = rawAccounts.map(a => ({ ...a }));
     const accountCache = new Map<string, number>();
-    // Wie viele Buchungen auf welchem Konto landen: Das häufigste ist das Konto des Auszugs im Archiv
+    // Wie viele neue Buchungen auf welchem Konto landen (für das Konto des Auszugs im Archiv)
     const perAccount = new Map<number, number>();
 
     const p = { processed: 0, total: transactions.length };
@@ -518,12 +544,10 @@ async function importJob(jobId: number) {
     // Scheitert das Archivieren, bleibt der Import trotzdem gültig
     if (job.file_data) {
       try {
-        let docAccount: number | null = [...perAccount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
-        // Nur Dubletten: Das Konto steht an den schon vorhandenen Buchungen
-        if (docAccount === null) {
-          const twin = await prisma.transaction.findFirst({ where: { dedup_key: { in: dedupKeys.slice(0, 200) }, account: { userId } }, select: { account_id: true } });
-          docAccount = twin?.account_id ?? null;
-        }
+        // Konto des Auszugs: das mit den meisten Buchungen der Datei, neue wie schon vorhandene (Dubletten)
+        const votes = await accountsOfDuplicates(transactions, dedupKeys, isDuplicate, userId);
+        for (const [id, n] of perAccount) votes.set(id, (votes.get(id) || 0) + n);
+        const docAccount: number | null = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
         await archiveImport({
           userId, importId: jobId, filename: job.filename || 'import', data: job.file_data, fileHash,
           dates: transactions.map(tx => tx.bu_date), statement: preview.statement, accountId: docAccount, imported,

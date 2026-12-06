@@ -143,6 +143,9 @@ describe('Titel und Zeitraum', () => {
     expect(cleanStatement({ title: '12/2026', from: '2026-03-31', to: '2026-03-01' })).toEqual({ title: null, from: null, to: null });
     expect(cleanStatement({ title: 'x'.repeat(200), from: '31.03.2026', to: '2026-03-31' }).title).toHaveLength(80);
     expect(cleanStatement(undefined)).toEqual({ title: null, from: null, to: null });
+    // Tage, die es nicht gibt, sind kein Zeitraum
+    expect(cleanStatement({ title: 'Kontoauszug', from: '2026-02-01', to: '2026-02-31' })).toEqual({ title: 'Kontoauszug', from: null, to: null });
+    expect(describeDocument('csv', ['2026-13-01', '2026-11-03', '2026-11-28'])).toMatchObject({ title: 'Umsätze November 2026', period_from: '2026-11-03', period_to: '2026-11-28' });
     // Unsichtbare Richtungs- und Steuerzeichen könnten einen Namen anders aussehen lassen, als er ist
     expect(cleanStatement({ title: 'Konto\u202eauszug\u0085 3' }).title).toBe('Konto auszug 3');
   });
@@ -150,6 +153,8 @@ describe('Titel und Zeitraum', () => {
   it('baut Dateinamen ohne Zeichen, die im Dateisystem stören', () => {
     expect(safeName('Konto: A/B "x" <1>?')).toBe('Konto- A-B -x- -1-');
     expect(safeName('fdp.\u202egnp')).toBe('fdp.gnp');
+    // Auch nach dem Kürzen kein Punkt am Ende: Windows nimmt solche Ordnernamen nicht
+    expect(safeName(`${'A'.repeat(59)}.de`, 60)).toBe('A'.repeat(59));
     const doc = { title: 'Kontoauszug 11/2026', filename: 'auszug.PDF', kind: 'pdf', period_to: '2026-11-30', account: { name: 'Giro ···3000' } };
     expect(downloadName(doc)).toBe('2026-11-30 Giro ···3000 Kontoauszug 11-2026.pdf');
     expect(zipEntryName(doc)).toBe('Giro ···3000/2026-11-30 Kontoauszug 11-2026.pdf');
@@ -173,6 +178,26 @@ describe('ZIP', () => {
     expect(files['Giro/2026-11-30 Kontoauszug März.csv'].equals(text)).toBe(true);
     expect(files['Giro/2026-11-30 Kontoauszug März (2).csv'].equals(noise)).toBe(true);
     expect(Buffer.concat(chunks).length).toBeLessThan(text.length);
+  });
+
+  it('verkraftet Datumswerte außerhalb des ZIP-Formats und einen Empfänger, der weg ist', async () => {
+    const out = new PassThrough();
+    const chunks: Buffer[] = [];
+    out.on('data', c => chunks.push(c));
+    const zip = new ZipWriter(out);
+    await zip.add('a.csv', Buffer.from('a'), new Date('2108-01-31T12:00:00'));
+    await zip.add('b.csv', Buffer.from('b'), new Date('kein Datum'));
+    await zip.finish();
+    expect(Object.keys(unzip(Buffer.concat(chunks)))).toEqual(['a.csv', 'b.csv']);
+
+    // Abgebrochener Download: Das Schreiben endet mit einem Fehler, statt für immer zu warten
+    const gone = new PassThrough();
+    gone.destroy();
+    await expect(new ZipWriter(gone).add('a.csv', Buffer.from('a'))).rejects.toThrow();
+    const slow = new PassThrough({ highWaterMark: 1 });
+    const pending = new ZipWriter(slow).add('a.csv', Buffer.alloc(100_000, 1));
+    setTimeout(() => slow.destroy(), 20);
+    await expect(pending).rejects.toThrow();
   });
 });
 
@@ -225,6 +250,8 @@ describe('Archiv', () => {
     expect(await titles('?include_savings=true&q=tagesgeld')).toEqual(['sparkonto.csv']);
     expect(await titles('?q=NOVEMBER')).toEqual(['november.csv']);
     expect(await titles('?account_id=abc')).toEqual([]);
+    // „von“ nach „bis“: nichts, auch wenn ein Auszug beide Tage überspannt
+    expect(await titles('?dateFrom=2027-01-01&dateTo=2026-12-31')).toEqual([]);
   });
 
   it('packt die gefilterten Auszüge in ein ZIP, ein Ordner je Konto', async () => {
@@ -250,6 +277,9 @@ describe('Archiv', () => {
     expect(archiveFiles()).toHaveLength(1);
     // Der Eintrag zeigt weiter auf den Import mit den Buchungen, nicht auf den, der nur Dubletten fand
     expect((await prisma.document.findFirstOrThrow()).import_id).toBe(first);
+    // Auch ohne neue Buchung bleibt der Auszug bei seinem Konto
+    const giro = await prisma.bankAccount.findFirstOrThrow({ where: { iban: IBAN_GIRO } });
+    expect((await prisma.document.findFirstOrThrow()).account_id).toBe(giro.id);
     expect((await api().get(`/api/transactions/page?import_id=${first}&account=all`)).body.total).toBe(2);
 
     // Geht der erste Import, hält der zweite die Datei, und der Eintrag zeigt auf ihn

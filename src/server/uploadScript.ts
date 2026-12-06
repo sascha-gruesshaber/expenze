@@ -92,13 +92,13 @@ neu=0; bekannt=0; fehler=0
 while IFS= read -r -d '' datei; do
   # Der Hash kommt aus einer Pipe, deren Fehler nicht ankäme: Es zählt, ob am Ende ein SHA-256 dasteht
   groesse=$( { wc -c < "$datei"; } 2>/dev/null ) || groesse=0
+  if [ "$groesse" -gt "$MAX_BYTES" ]; then
+    echo "übersprungen (größer als 20 MB): $datei" >&2
+    continue
+  fi
   hash=$( { hash_of "$datei"; } 2>/dev/null )
   if ! [[ $hash =~ ^[0-9a-f]{64}$ ]]; then
     echo "nicht lesbar: $datei" >&2; fehler=$((fehler + 1))
-    continue
-  fi
-  if [ "$groesse" -gt "$MAX_BYTES" ]; then
-    echo "übersprungen (größer als 20 MB): $datei" >&2
     continue
   fi
 
@@ -152,7 +152,10 @@ if (-not (Test-Path -LiteralPath $Ordner -PathType Container)) {
   exit 2
 }
 
-[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+# 0 = Vorgabe des Systems, die TLS 1.2 und neuer schon kann. Nur eine ältere, feste Vorgabe wird um TLS 1.2 ergänzt
+if ([int][Net.ServicePointManager]::SecurityProtocol -ne 0) {
+  [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+}
 Add-Type -AssemblyName System.Net.Http
 $client = New-Object System.Net.Http.HttpClient
 $client.Timeout = [TimeSpan]::FromMinutes(5)
@@ -172,7 +175,6 @@ foreach ($datei in $dateien) {
   }
   try {
     $hash = (Get-FileHash -LiteralPath $datei.FullName -Algorithm SHA256).Hash.ToLower()
-    $bytes = [IO.File]::ReadAllBytes($datei.FullName)
   } catch {
     Write-Warning "nicht lesbar: $($datei.FullName)"
     $fehler++
@@ -196,6 +198,14 @@ foreach ($datei in $dateien) {
     exit 4
   }
 
+  # Erst jetzt in den Speicher lesen: Bekannte Dateien werden nur für den Hash gelesen
+  try {
+    $bytes = [IO.File]::ReadAllBytes($datei.FullName)
+  } catch {
+    Write-Warning "nicht lesbar: $($datei.FullName)"
+    $fehler++
+    continue
+  }
   # Dateiname als filename*=utf-8''…: so kommen auch Umlaute richtig an
   $teil = New-Object System.Net.Http.ByteArrayContent -ArgumentList @(, $bytes)
   $kopf = New-Object System.Net.Http.Headers.ContentDispositionHeaderValue -ArgumentList 'form-data'
