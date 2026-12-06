@@ -2,30 +2,36 @@
  * Seitenköpfe und Fußzeilen eines Auszugs erkennen (ohne KI) und aus Buchungstexten heraushalten.
  *
  * Buchungen stehen auf einem Zeilenraster: Derselbe Händler landet leicht auf zwei Seiten in derselben Höhe.
- * „Gleicher Text, gleiche Höhe, zwei Seiten“ reicht deshalb nicht. Als Seitenelement gilt eine Zeile nur, wenn
- *  - sie in der Mehrheit der Auszüge desselben Layouts auf (fast) jeder Seite an derselben Stelle steht
- *    (`knownFurnitureLines`, gelernt aus den gespeicherten Auszügen), oder
- *  - der Auszug selbst mindestens vier Seiten hat und die Zeile auf (fast) jeder davon steht.
- * Zeilen, die sich nur in Zahlen unterscheiden (Blattnummer, Übertrag mit Betrag), zählen mit, wenn sie direkt
- * an ein Seitenelement grenzen.
+ * „Gleicher Text, gleiche Höhe, zwei Seiten“ reicht deshalb nicht. Als Beleg zählt ein Auszug erst ab vier
+ * Seiten, und nur Zeilen, die dort auf (fast) jeder Seite an derselben Stelle stehen. Gelernt (`knownFurnitureLines`)
+ * wird eine Zeile, wenn das in der Mehrheit von mindestens drei solchen Auszügen desselben Layouts so ist.
+ * Kürzere Auszüge lernen nichts, werden aber mit dem Gelernten bereinigt – an derselben Höhe wie gelernt.
  *
  * Ein Buchungstext gilt erst als verunreinigt, wenn er mindestens ZWEI verschiedene Seitenelemente enthält:
  * Ein einzelnes kann echt sein (der Bankname als Empfänger der Kontoführungsgebühr).
  */
 import type { PdfLayout, PdfLine } from './pdfLayout.js';
-import { stripPageBreak, type ScriptResult } from './pdfScript.js';
+import { stripPageBreak, type ScriptResult, type ScriptTransaction } from './pdfScript.js';
 
 /** Höhenabweichung in pt, bis zu der zwei Zeilen als „gleiche Stelle“ gelten. */
 const Y_TOLERANCE = 2.5;
-/** Ab so vielen Seiten reicht der Auszug allein als Beleg. */
-const OWN_EVIDENCE_PAGES = 4;
+/** Ab so vielen Seiten zählt ein Auszug als Beleg. */
+const EVIDENCE_PAGES = 4;
+/** So viele Auszüge mit Beleg braucht es mindestens, um aus ihnen zu lernen. */
+const EVIDENCE_SAMPLES = 3;
+
+/** Gelernte Zeile eines Layouts. */
+export interface KnownLine {
+  text: string;
+  /** Abstand von oben in pt, an dem die Zeile steht */
+  y: number;
+  /** Zahlen dürfen abweichen (Seitenzahl, Erstellungsdatum) */
+  loose: boolean;
+}
 
 export interface Furniture {
   /** Text der Zeile, wie er im Auszug steht (Leerzeichen vereinheitlicht) */
   line: string;
-  /** Wörter der bis zu zwei Zeilen davor und danach (Kontoinhaber, Kontonummer): Bruchstücke davon fallen beim Bereinigen mit weg */
-  near: string[];
-  /** Zahlen dürfen abweichen (Blattnummer, Übertragsbetrag) */
   loose: boolean;
   /** ganze Zeile zuerst, danach längere einzelne Textstücke (für Skripte, die nur eine Spalte lesen) */
   patterns: RegExp[];
@@ -36,7 +42,10 @@ const lineText = (l: PdfLine) => collapse(l.items.map(i => i.text).join(' '));
 /** Vergleichsschlüssel ohne Leerzeichen: manche PDFs sperren Text („R a iffe is e n b a n k“). */
 const exactKey = (s: string) => s.toLowerCase().replace(/\s+/g, '');
 const looseKey = (s: string) => exactKey(s).replace(/\d[\d.,]*/g, '#');
+const keyOf = (text: string, loose: boolean) => (loose ? `~${looseKey(text)}` : exactKey(text));
 const usable = (s: string) => s.replace(/\s/g, '').length >= 4 && /\p{L}{2}/u.test(s.replace(/\s/g, ''));
+/** Ohne Zahlen muss genug Text bleiben: „Rechnung 12“ oder ein Datum mit Betrag sind keine Seitenelemente. */
+const enoughWords = (s: string) => (s.replace(/\d[\d.,]*/g, ' ').match(/\p{L}{3,}/gu) || []).length >= 2;
 
 /** Muster für einen Text; Leerzeichen sind überall optional, Zahlen bei `loose` beliebig. */
 function toPattern(text: string, loose: boolean): RegExp {
@@ -55,112 +64,123 @@ function rowsOf(layout: PdfLayout): Row[] {
 }
 
 /**
- * Steht die Zeile (nach Schlüssel) auf (fast) jeder Seite in derselben Höhe? Eine Seite darf abweichen:
- * Die erste hat oft einen eigenen Kopf, die letzte ist manchmal ein Hinweisblatt.
+ * Zeilen, die im Auszug auf (fast) jeder Seite in derselben Höhe stehen. Eine Seite darf abweichen: Die erste
+ * hat oft einen eigenen Kopf, die letzte ist manchmal ein Hinweisblatt. Auszüge unter vier Seiten liefern nichts.
  */
-function onEveryPage(rows: Row[], pageCount: number, key: (s: string) => string): (r: Row) => boolean {
-  const seen = new Map<string, Row[]>();
-  for (const r of rows) { const k = key(r.text); if (!seen.has(k)) seen.set(k, []); seen.get(k)!.push(r); }
-  const need = Math.max(2, pageCount - 1);
-  return r => new Set(seen.get(key(r.text))!.filter(o => Math.abs(o.y - r.y) <= Y_TOLERANCE).map(o => o.page)).size >= need;
-}
-
-/** Kennzeichen für Zeilen, bei denen die Zahlen abweichen dürfen (in `known`). */
-const LOOSE = '~';
-
-/**
- * Zeilen, die im Auszug auf jeder Seite (ab der zweiten) an derselben Stelle stehen. Mit `~` davor: nur bis auf
- * Zahlen gleich (Seitenzahl, Übertrag). Einzeln noch kein Beleg, siehe oben.
- */
-export function repeatedLines(layout: PdfLayout): string[] {
-  const rows = rowsOf(layout);
-  const exact = onEveryPage(rows, layout.pages || 0, exactKey);
-  const loose = onEveryPage(rows, layout.pages || 0, looseKey);
-  const out = new Map<string, string>();
-  for (const r of rows) {
-    if (!usable(r.text)) continue;
-    if (exact(r)) out.set(exactKey(r.text), r.text);
-    // Ohne Zahlen muss genug Text bleiben: „Rechnung 12“ oder ein Datum mit Betrag sind keine Seitenelemente
-    else if (loose(r) && (r.text.replace(/\d[\d.,]*/g, ' ').match(/\p{L}{3,}/gu) || []).length >= 2) out.set(LOOSE + looseKey(r.text), LOOSE + r.text);
+export function repeatedLines(layout: PdfLayout): KnownLine[] {
+  const pageCount = layout.pages || 0;
+  if (pageCount < EVIDENCE_PAGES) return [];
+  const rows = rowsOf(layout).filter(r => usable(r.text));
+  const need = pageCount - 1;
+  const out = new Map<string, KnownLine>();
+  for (const loose of [false, true]) {
+    const groups = new Map<string, Row[]>();
+    for (const r of rows) { const k = keyOf(r.text, loose); if (!groups.has(k)) groups.set(k, []); groups.get(k)!.push(r); }
+    for (const [k, list] of groups) {
+      if (loose && (out.has(exactKey(list[0].text)) || !enoughWords(list[0].text))) continue;
+      for (const r of list) {
+        const pages = new Set(list.filter(o => Math.abs(o.y - r.y) <= Y_TOLERANCE).map(o => o.page));
+        if (pages.size >= need) { out.set(k, { text: r.text, y: r.y, loose }); break; }
+      }
+    }
   }
   return [...out.values()];
 }
 
-const knownKey = (t: string) => (t.startsWith(LOOSE) ? LOOSE + looseKey(t.slice(1)) : exactKey(t));
-
-/** Seitenelemente eines Layouts aus mehreren Auszügen: Zeilen, die in der Mehrheit der mehrseitigen Auszüge wiederkehren. */
-export function knownFurnitureLines(layouts: PdfLayout[]): string[] {
-  const multi = layouts.filter(l => (l.pages || 0) >= 2);
-  if (multi.length < 2) return [];
-  const count = new Map<string, { text: string; n: number }>();
-  for (const l of multi) {
-    for (const text of repeatedLines(l)) {
-      const c = count.get(knownKey(text)) || { text, n: 0 };
-      c.n++;
-      count.set(knownKey(text), c);
+/** Seitenelemente eines Layouts: Zeilen, die in der Mehrheit der Auszüge mit Beleg (≥ 4 Seiten, mindestens 3 Auszüge) wiederkehren. */
+export function knownFurnitureLines(layouts: PdfLayout[]): KnownLine[] {
+  const evidence = layouts.filter(l => (l.pages || 0) >= EVIDENCE_PAGES);
+  if (evidence.length < EVIDENCE_SAMPLES) return [];
+  const count = new Map<string, { line: KnownLine; n: number }>();
+  for (const l of evidence) {
+    for (const line of repeatedLines(l)) {
+      const k = keyOf(line.text, line.loose);
+      const c = count.get(k);
+      // gleiche Zeile muss auch in derselben Höhe stehen
+      if (c && Math.abs(c.line.y - line.y) > Y_TOLERANCE * 2) continue;
+      if (c) c.n++; else count.set(k, { line, n: 1 });
     }
   }
-  const need = Math.max(2, Math.ceil(multi.length / 2));
-  return [...count.values()].filter(c => c.n >= need).map(c => c.text);
+  const need = Math.max(EVIDENCE_SAMPLES, Math.ceil(evidence.length / 2));
+  return [...count.values()].filter(c => c.n >= need).map(c => c.line);
 }
 
-/** Seitenelemente eines Auszugs. `known`: Zeilen aus `knownFurnitureLines` (andere Auszüge desselben Layouts). */
-export function pageFurniture(layout: PdfLayout, known: string[] = []): Furniture[] {
-  const rows = rowsOf(layout);
-  const keys = new Set(known.map(knownKey));
-  if ((layout.pages || 0) >= OWN_EVIDENCE_PAGES) for (const t of repeatedLines(layout)) keys.add(knownKey(t));
-  const exact = rows.map(r => usable(r.text) && keys.has(exactKey(r.text)));
+/** Gespeicherte Zeilen prüfen (Einstellung `pdf_furniture`); Unbrauchbares fällt weg. */
+export function sanitizeKnownLines(v: unknown): KnownLine[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((l): l is KnownLine => !!l && typeof l.text === 'string' && typeof l.y === 'number' && typeof l.loose === 'boolean');
+}
+
+/**
+ * Seitenelemente eines Auszugs: gelernte Zeilen (`known`, aus `knownFurnitureLines`), die hier in der gelernten
+ * Höhe stehen. Ein Auszug ab vier Seiten bringt zusätzlich seine eigenen mit.
+ */
+export function pageFurniture(layout: PdfLayout, known: KnownLine[] = []): Furniture[] {
+  const lines = [...known, ...repeatedLines(layout)];
+  if (!lines.length) return [];
+  const byKey = new Map<string, KnownLine[]>();
+  for (const l of lines) { const k = keyOf(l.text, l.loose); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k)!.push(l); }
+  const at = (text: string, loose: boolean, y: number) => (byKey.get(keyOf(text, loose)) || []).some(l => Math.abs(l.y - y) <= Y_TOLERANCE * 2);
 
   const seen = new Set<string>();
   const out: Furniture[] = [];
-  rows.forEach((r, i) => {
-    let loose = false;
-    if (!exact[i]) {
-      if (!usable(r.text)) return;
-      // nur bis auf Zahlen gleich (Seitenzahl, Übertrag)
-      if (!keys.has(LOOSE + looseKey(r.text))) return;
-      loose = true;
-    }
-    const key = loose ? LOOSE + looseKey(r.text) : exactKey(r.text);
-    if (seen.has(key)) return;
+  for (const r of rowsOf(layout)) {
+    if (!usable(r.text)) continue;
+    const loose = !at(r.text, false, r.y);
+    if (loose && !at(r.text, true, r.y)) continue;
+    const key = keyOf(r.text, loose);
+    if (seen.has(key)) continue;
     seen.add(key);
     // Einzelne Textstücke nur, wenn sie lang und mehrteilig sind – ein Wort wie „Kontonummer“ kommt auch in Buchungen vor
     const parts = r.items.filter(t => t !== r.text && t.length >= 12 && t.split(' ').length >= 2 && usable(t));
-    const near = [rows[i - 2], rows[i - 1], rows[i + 1], rows[i + 2]].filter(n => n && n.page === r.page).flatMap(n => n.text.toLowerCase().split(' '));
-    out.push({ line: r.text, loose, near, patterns: [r.text, ...parts].map(t => toPattern(t, loose)) });
-  });
+    out.push({ line: r.text, loose, patterns: [r.text, ...parts].map(t => toPattern(t, loose)) });
+  }
   return out;
 }
 
-function hits(text: string, furniture: Furniture[]): Furniture[] {
-  return furniture.filter(f => f.patterns.some(p => { p.lastIndex = 0; return p.test(text); }));
+interface Hit { start: number; end: number; line: string }
+
+/** Fundstellen im Text, überlappende zusammengefasst. Derselbe Text an zwei Stellen oder in zwei Zeilen zählt einmal. */
+function hits(text: string, furniture: Furniture[]): { ranges: Hit[]; distinct: number } {
+  const raw: Hit[] = [];
+  for (const f of furniture) {
+    for (const p of f.patterns) {
+      p.lastIndex = 0;
+      for (let m = p.exec(text); m; m = p.exec(text)) {
+        raw.push({ start: m.index, end: m.index + m[0].length, line: f.line });
+        if (!m[0].length) p.lastIndex++;
+      }
+    }
+  }
+  raw.sort((a, b) => a.start - b.start || b.end - a.end);
+  const ranges: Hit[] = [];
+  for (const h of raw) {
+    const last = ranges[ranges.length - 1];
+    if (last && h.start < last.end) last.end = Math.max(last.end, h.end);
+    else ranges.push({ ...h });
+  }
+  return { ranges, distinct: new Set(ranges.map(r => exactKey(text.slice(r.start, r.end)))).size };
 }
 
-/** Enthält der Text Seitenelemente (mindestens zwei verschiedene)? Liefert sie, sonst []. */
+/** Enthält der Text Seitenelemente (mindestens zwei verschiedene)? Liefert die betroffenen Zeilen, sonst []. */
 export function furnitureIn(text: string | null | undefined, furniture: Furniture[]): string[] {
   if (!text || furniture.length < 2) return [];
-  const found = hits(text, furniture);
-  return found.length >= 2 ? found.map(f => f.line) : [];
+  const h = hits(text, furniture);
+  return h.distinct >= 2 ? [...new Set(h.ranges.map(r => r.line))] : [];
 }
 
-/** Seitenelemente aus einem Buchungstext entfernen (nur wenn mindestens zwei darin vorkommen). */
+/**
+ * Seitenelemente aus einem Buchungstext entfernen (nur wenn mindestens zwei verschiedene darin vorkommen).
+ * Entfernt werden nur die Fundstellen selbst: Geht die Buchung auf der nächsten Seite weiter, bleibt der Rest stehen.
+ */
 export function stripFurniture(text: string, furniture: Furniture[]): string {
   if (furniture.length < 2) return text;
-  const found = hits(text, furniture);
-  if (found.length < 2) return text;
-  // Alles vor dem ersten Seitenelement gehört sicher zur Buchung
-  let first = text.length;
-  for (const f of found) for (const p of f.patterns) { p.lastIndex = 0; const m = p.exec(text); if (m && m.index < first) first = m.index; }
-  let tail = text.slice(first);
-  for (const f of [...found].sort((a, b) => b.line.length - a.line.length)) {
-    for (const p of f.patterns) { p.lastIndex = 0; tail = tail.replace(p, ' '); }
-  }
-  // Bleiben dahinter nur Bruchstücke von Seitenelementen („und EUR-Konto Kontonummer“), fallen sie auch weg.
-  // Geht die Buchung auf der nächsten Seite weiter, bleibt der Rest stehen.
-  const words = new Set(furniture.flatMap(f => [...f.line.toLowerCase().split(' '), ...f.near]));
-  const rest = collapse(tail);
-  if (rest && rest.split(' ').every(w => words.has(w.toLowerCase()))) tail = '';
-  return stripPageBreak(`${text.slice(0, first)} ${tail}`);
+  const h = hits(text, furniture);
+  if (h.distinct < 2) return text;
+  let s = '';
+  let pos = 0;
+  for (const r of h.ranges) { s += `${text.slice(pos, r.start)} `; pos = r.end; }
+  return stripPageBreak(s + text.slice(pos));
 }
 
 /** Buchungstexte eines Ergebnisses bereinigen. `cleaned` = Zahl der geänderten Buchungen. */
@@ -187,5 +207,21 @@ export function furnitureProblem(result: ScriptResult, furniture: Furniture[]): 
   }
   if (!bad.length) return null;
   return `Seitenkopf oder Fußzeile im Buchungstext (${bad.length} Buchung${bad.length === 1 ? '' : 'en'}): Diese Zeilen stehen auf jeder Seite an derselben Stelle und gehören zu keiner Buchung. `
-    + `Sie dürfen weder in purpose noch in counterparty landen; eine Buchung endet vor dem Seitenwechsel oder geht nach dem Seitenkopf weiter.\n${bad.slice(0, 8).join('\n')}`;
+    + `Sie dürfen weder in purpose noch in counterparty landen; eine Buchung endet vor dem Seitenwechsel oder geht nach dem Seitenkopf weiter. `
+    + `Der übrige Text der Buchung muss vollständig erhalten bleiben.\n${bad.slice(0, 8).join('\n')}`;
+}
+
+/**
+ * Behält `after` allen Buchungstext von `before`, der kein Seitenelement ist? Schutz davor, dass eine Reparatur
+ * den Seitenkopf loswird, indem sie Verwendungszwecke kürzt oder leert.
+ */
+export function keepsText(before: ScriptResult, after: ScriptResult, furniture: Furniture[]): boolean {
+  const words = (t: ScriptTransaction) => `${t.counterparty || ''} ${t.purpose || ''}`.toLowerCase().split(/\s+/).filter(Boolean);
+  const key = (t: ScriptTransaction) => `${t.date}|${Math.round(t.amount * 100)}`;
+  const have = new Map<string, Set<string>>();
+  for (const t of after.transactions) { if (!have.has(key(t))) have.set(key(t), new Set()); words(t).forEach(w => have.get(key(t))!.add(w)); }
+  return cleanResult(before, furniture).result.transactions.every(t => {
+    const got = have.get(key(t));
+    return !!got && words(t).every(w => got.has(w));
+  });
 }

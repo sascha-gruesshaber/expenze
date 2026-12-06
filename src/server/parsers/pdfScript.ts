@@ -104,12 +104,16 @@ function num(v: unknown): number | null {
 /**
  * Seitenwechsel aus einem Buchungstext entfernen: „Übertrag auf Blatt 4“, der Seitenkopf der nächsten
  * Seite und „Übertrag von Blatt 3“ hängen sonst an der letzten Buchung der Seite. Geht die Buchung auf
- * der nächsten Seite weiter, bleibt der Text dahinter erhalten. `truncated`: Text wurde abgeschnitten
- * (alte Daten), dann zählt auch ein angeschnittenes Ende.
+ * der nächsten Seite weiter, bleibt der Text dahinter erhalten. Fehlt „Übertrag von Blatt“, fällt nur die
+ * Übertragszeile selbst weg (den Seitenkopf erkennt pdfFurniture). `truncated`: Text wurde abgeschnitten
+ * (alte Daten), dann zählt auch ein angeschnittenes Ende und alles nach „Übertrag auf Blatt“ ist Seitenkopf.
  */
 export function stripPageBreak(text: string, truncated = false): string {
+  const between = truncated
+    ? /\s*Übertrag\s+auf\s+Blatt\s+\d+\b[\s\S]*?(?:Übertrag\s+von\s+Blatt\s+\d+\b|$)/gi
+    : /\s*Übertrag\s+auf\s+Blatt\s+\d+\b[\s\S]*?Übertrag\s+von\s+Blatt\s+\d+\b/gi;
   let s = text
-    .replace(/\s*Übertrag\s+auf\s+Blatt\s+\d+\b[\s\S]*?(?:Übertrag\s+von\s+Blatt\s+\d+\b|$)/gi, ' ')
+    .replace(between, ' ')
     .replace(/\s*Übertrag\s+(?:auf|von)\s+Blatt\s+\d+\b/gi, ' ');
   if (truncated) s = s.replace(/\s+Übertrag(?:\s+a(?:uf?)?(?:\s+B(?:l(?:a(?:tt?)?)?)?)?)?\s*$/i, '');
   return s.replace(/\s+/g, ' ').trim();

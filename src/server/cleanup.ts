@@ -12,8 +12,10 @@ const CLEANED_KEY = 'pdf_furniture_cleaned';
 export async function cleanFurnitureTexts(userId: string): Promise<number> {
   if (await prisma.setting.findFirst({ where: { userId, key: CLEANED_KEY } })) return 0;
   const samples = await prisma.pdfSample.findMany({ where: { userId }, select: { parser_id: true, import_id: true, layout_json: true } });
-  const groups = new Map<number | null, { import_id: number | null; layout: PdfLayout }[]>();
+  const groups = new Map<number, { import_id: number | null; layout: PdfLayout }[]>();
   for (const s of samples) {
+    // Auszüge ohne Vorlage können von verschiedenen Banken sein: daraus wird nichts gelernt
+    if (!s.parser_id) continue;
     let layout: PdfLayout;
     try { layout = JSON.parse(s.layout_json); } catch { continue; }
     if (!groups.has(s.parser_id)) groups.set(s.parser_id, []);
@@ -22,8 +24,10 @@ export async function cleanFurnitureTexts(userId: string): Promise<number> {
   // Beschreibung wie beim Import: Buchungsart + Verwendungszweck, auf 400 Zeichen gekürzt
   const describe = (type: string | null, purpose: string | null) => [type, purpose].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 400).trim();
   let changed = 0;
+  let learned = false;
   for (const list of groups.values()) {
     const known = knownFurnitureLines(list.map(s => s.layout));
+    if (known.length) learned = true;
     for (const s of list) {
       if (!s.import_id) continue;
       const furniture = pageFurniture(s.layout, known);
@@ -44,7 +48,8 @@ export async function cleanFurnitureTexts(userId: string): Promise<number> {
       }
     }
   }
-  await prisma.setting.create({ data: { userId, key: CLEANED_KEY, value: new Date().toISOString() } });
+  // Erst abhaken, wenn es etwas zu lernen gab – sonst beim nächsten Start mit mehr Auszügen noch einmal versuchen
+  if (learned) await prisma.setting.create({ data: { userId, key: CLEANED_KEY, value: new Date().toISOString() } });
   return changed;
 }
 

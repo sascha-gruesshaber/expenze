@@ -437,6 +437,8 @@ describe('Seitenwechsel im Buchungstext', () => {
     // Die Buchung geht auf der nächsten Seite weiter: der Rest bleibt
     expect(stripPageBreak(`EREF: 7433 Übertrag auf Blatt 4 ${kopf} Übertrag von Blatt 3 MREF: MT90`)).toBe('EREF: 7433 MREF: MT90');
     expect(stripPageBreak('Übertrag von Blatt 1 Miete Mai')).toBe('Miete Mai');
+    // Ohne „Übertrag von Blatt“ fällt nur die Übertragszeile weg, die Fortsetzung bleibt
+    expect(stripPageBreak('Abschlag Übertrag auf Blatt 2 Kd-Nr 4711 Zähler 0815')).toBe('Abschlag Kd-Nr 4711 Zähler 0815');
     // gewöhnliche Texte mit „Übertrag“ bleiben
     expect(stripPageBreak('Übertrag Sparkonto')).toBe('Übertrag Sparkonto');
     // abgeschnittene Altdaten
