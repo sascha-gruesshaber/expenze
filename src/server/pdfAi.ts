@@ -113,6 +113,7 @@ Regeln:
 - date = Buchungstag. Fehlt das Jahr ("01.07."), leite es aus dem Auszug ab (Zeitraum, Auszugsdatum, alter Kontostand) und beachte den Jahreswechsel Dezember→Januar.
 - opening_balance = Kontostand zu Beginn des Auszugs (alter Kontostand, Anfangssaldo, Kontostand am Vortag), closing_balance = Kontostand am Ende (neuer Kontostand, Endsaldo). Mit Vorzeichen (Soll = negativ).
 - Überträge, Zwischensummen, Seitenüberträge und Kontostandszeilen sind KEINE Buchungen.
+- Seitenwechsel: Übertragszeile, Fußzeile und der Kopf der nächsten Seite (Bankname, Anschrift, BLZ, Kontonummer, Spaltenüberschriften) gehören NICHT in purpose oder counterparty der Buchung davor. Geht eine Buchung auf der nächsten Seite weiter, lies dort nach dem Seitenkopf weiter.
 - counterparty = Name von Empfänger bzw. Auftraggeber; purpose = Verwendungszweck (höchstens 140 Zeichen); type = Buchungsart (z. B. Lastschrift, Gutschrift, Kartenzahlung).
 - Jede Buchung genau einmal, in der Reihenfolge des Auszugs.
 ${part ? `- Dies ist Teil ${part.i} von ${part.n} des Auszugs. Gib opening_balance nur an, wenn der Anfangssaldo in diesem Teil steht, closing_balance nur, wenn der Endsaldo in diesem Teil steht, sonst null.\n` : ''}- Antworte NUR mit dem JSON.

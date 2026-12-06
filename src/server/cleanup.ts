@@ -1,5 +1,52 @@
 import { prisma } from './prisma.js';
 import { stripPageBreak } from './parsers/pdfScript.js';
+import { knownFurnitureLines, pageFurniture, stripFurniture } from './parsers/pdfFurniture.js';
+import type { PdfLayout } from './parsers/pdfLayout.js';
+
+const CLEANED_KEY = 'pdf_furniture_cleaned';
+
+/**
+ * Einmalig je Nutzer: Seitenköpfe/Fußzeilen aus schon importierten PDF-Buchungen entfernen. Die Seitenelemente
+ * kommen aus den gespeicherten Auszügen (PdfSample) des jeweiligen Imports.
+ */
+export async function cleanFurnitureTexts(userId: string): Promise<number> {
+  if (await prisma.setting.findFirst({ where: { userId, key: CLEANED_KEY } })) return 0;
+  const samples = await prisma.pdfSample.findMany({ where: { userId }, select: { parser_id: true, import_id: true, layout_json: true } });
+  const groups = new Map<number | null, { import_id: number | null; layout: PdfLayout }[]>();
+  for (const s of samples) {
+    let layout: PdfLayout;
+    try { layout = JSON.parse(s.layout_json); } catch { continue; }
+    if (!groups.has(s.parser_id)) groups.set(s.parser_id, []);
+    groups.get(s.parser_id)!.push({ import_id: s.import_id, layout });
+  }
+  // Beschreibung wie beim Import: Buchungsart + Verwendungszweck, auf 400 Zeichen gekürzt
+  const describe = (type: string | null, purpose: string | null) => [type, purpose].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 400).trim();
+  let changed = 0;
+  for (const list of groups.values()) {
+    const known = knownFurnitureLines(list.map(s => s.layout));
+    for (const s of list) {
+      if (!s.import_id) continue;
+      const furniture = pageFurniture(s.layout, known);
+      if (furniture.length < 2) continue;
+      const txs = await prisma.transaction.findMany({
+        where: { import_id: s.import_id, account: { userId } },
+        select: { id: true, type: true, description: true, purpose: true, counterparty: true },
+      });
+      for (const t of txs) {
+        const purpose = t.purpose ? stripFurniture(t.purpose, furniture) || null : t.purpose;
+        const counterparty = t.counterparty ? stripFurniture(t.counterparty, furniture) : t.counterparty;
+        const description = t.description === describe(t.type, t.purpose)
+          ? describe(t.type, purpose)
+          : stripFurniture(t.description || '', furniture);
+        if (purpose === t.purpose && counterparty === t.counterparty && description === t.description) continue;
+        await prisma.transaction.update({ where: { id: t.id }, data: { purpose, counterparty, description } });
+        changed++;
+      }
+    }
+  }
+  await prisma.setting.create({ data: { userId, key: CLEANED_KEY, value: new Date().toISOString() } });
+  return changed;
+}
 
 /** Seitenwechsel-Text („Übertrag auf Blatt 4 … Übertrag von Blatt 3“) aus schon importierten PDF-Buchungen entfernen. */
 export async function cleanPageBreakTexts(): Promise<number> {
