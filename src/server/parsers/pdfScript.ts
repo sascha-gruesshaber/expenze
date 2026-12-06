@@ -101,6 +101,20 @@ function num(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Seitenwechsel aus einem Buchungstext entfernen: „Übertrag auf Blatt 4“, der Seitenkopf der nächsten
+ * Seite und „Übertrag von Blatt 3“ hängen sonst an der letzten Buchung der Seite. Geht die Buchung auf
+ * der nächsten Seite weiter, bleibt der Text dahinter erhalten. `truncated`: Text wurde abgeschnitten
+ * (alte Daten), dann zählt auch ein angeschnittenes Ende.
+ */
+export function stripPageBreak(text: string, truncated = false): string {
+  let s = text
+    .replace(/\s*Übertrag\s+auf\s+Blatt\s+\d+\b[\s\S]*?(?:Übertrag\s+von\s+Blatt\s+\d+\b|$)/gi, ' ')
+    .replace(/\s*Übertrag\s+(?:auf|von)\s+Blatt\s+\d+\b/gi, ' ');
+  if (truncated) s = s.replace(/\s+Übertrag(?:\s+a(?:uf?)?(?:\s+B(?:l(?:a(?:tt?)?)?)?)?)?\s*$/i, '');
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 /** Struktur prüfen und bereinigen; grobe Fehler als ScriptError. */
 export function validateResult(r: any): ScriptResult {
   if (!r || typeof r !== 'object' || !Array.isArray(r.transactions)) {
@@ -114,12 +128,13 @@ export function validateResult(r: any): ScriptResult {
     }
     if (amount === null || amount === 0) throw new ScriptError(`Buchung ${i + 1} (${t.date}): ungültiger Betrag ${JSON.stringify(t.amount)}`);
     const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const text = (v: unknown) => (typeof v === 'string' ? stripPageBreak(v) || null : null);
     txs.push({
       date: t.date,
       value_date: typeof t.value_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t.value_date) ? t.value_date : null,
       amount: Math.round(amount * 100) / 100,
-      counterparty: str(t.counterparty),
-      purpose: str(t.purpose),
+      counterparty: text(t.counterparty),
+      purpose: text(t.purpose),
       type: str(t.type),
       iban: str(t.iban)?.replace(/\s/g, '') ?? null,
       creditor_id: str(t.creditor_id),

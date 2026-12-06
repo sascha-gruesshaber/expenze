@@ -427,3 +427,36 @@ describe('Rückfrage beim Import, wenn eine geprüfte Vorlage passt', () => {
     expect((await prisma.pdfParser.findUnique({ where: { id: parser.id } }))!.status).toBe('ready');
   });
 });
+
+describe('Seitenwechsel im Buchungstext', () => {
+  const kopf = 'Raiffeisenbank Unteres Zusamtal eG 86647 Buttenwiesen BLZ 720 691 79 VR-NetKonto und EUR-Konto Kontonummer';
+
+  it('entfernt Übertrag, Seitenkopf und Übertrag der nächsten Seite', async () => {
+    const { stripPageBreak, validateResult } = await import('../parsers/pdfScript.js');
+    expect(stripPageBreak(`REF 906610/260022 Übertrag auf Blatt 3 ${kopf} Übertrag von Blatt 2`)).toBe('REF 906610/260022');
+    // Die Buchung geht auf der nächsten Seite weiter: der Rest bleibt
+    expect(stripPageBreak(`EREF: 7433 Übertrag auf Blatt 4 ${kopf} Übertrag von Blatt 3 MREF: MT90`)).toBe('EREF: 7433 MREF: MT90');
+    expect(stripPageBreak('Übertrag von Blatt 1 Miete Mai')).toBe('Miete Mai');
+    // gewöhnliche Texte mit „Übertrag“ bleiben
+    expect(stripPageBreak('Übertrag Sparkonto')).toBe('Übertrag Sparkonto');
+    // abgeschnittene Altdaten
+    expect(stripPageBreak(`REF 1 Übertrag auf Blatt 3 ${kopf} Übertrag v`, true)).toBe('REF 1');
+    expect(stripPageBreak('REF 1 Übertrag auf Bl', true)).toBe('REF 1');
+
+    const r = validateResult({ transactions: [{ date: '2023-05-31', amount: 1200, counterparty: 'Zuschuss Haushaltskonto', type: 'GUTSCHRIFT', purpose: `Übertrag auf Blatt 4 ${kopf} Übertrag von Blatt 3` }] });
+    expect(r.transactions[0]).toMatchObject({ counterparty: 'Zuschuss Haushaltskonto', purpose: null });
+  });
+
+  it('bereinigt schon importierte Buchungen', async () => {
+    const { prisma } = await import('../prisma.js');
+    const { seedAccount, seedTransaction } = await import('./helpers.js');
+    const { cleanPageBreakTexts } = await import('../cleanup.js');
+    const acc = await seedAccount();
+    const tx = await seedTransaction(acc.id, { description: `GUTSCHRIFT Übertrag auf Blatt 4 ${kopf} Übertrag von Blatt 3`, counterparty: 'Zuschuss' });
+    await prisma.transaction.update({ where: { id: tx.id }, data: { purpose: `Übertrag auf Blatt 4 ${kopf} Übertrag von Blatt 3` } });
+    const other = await seedTransaction(acc.id, { description: 'Übertrag Sparkonto', counterparty: 'Sparkonto' });
+    expect(await cleanPageBreakTexts()).toBe(1);
+    expect(await prisma.transaction.findUniqueOrThrow({ where: { id: tx.id } })).toMatchObject({ description: 'GUTSCHRIFT', purpose: null, counterparty: 'Zuschuss' });
+    expect((await prisma.transaction.findUniqueOrThrow({ where: { id: other.id } })).description).toBe('Übertrag Sparkonto');
+  });
+});
