@@ -3,7 +3,7 @@ import { createTestApp, cleanDatabase, seedAccount, seedImportLog, seedTransacti
 import { prisma } from '../prisma.js';
 import type { PdfLayout, PdfLine } from '../parsers/pdfLayout.js';
 import type { ScriptResult } from '../parsers/pdfScript.js';
-import { cleanResult, furnitureProblem, knownFurnitureLines, pageFurniture, stripFurniture } from '../parsers/pdfFurniture.js';
+import { cleanResult, furnitureProblem, keepsText, knownFurnitureLines, pageFurniture, stripFurniture } from '../parsers/pdfFurniture.js';
 
 // ── Synthetischer mehrseitiger Auszug „Musterbank“ (keine echten Daten) ──────
 
@@ -50,12 +50,17 @@ function statement(month: number, opening: number, pages: FakeTx[][]): { layout:
 }
 
 const tx = (day: number, name: string, amount: number, purpose = `Vertrag ${name}`): FakeTx => ({ day, type: amount < 0 ? 'Lastschrift' : 'Gutschrift', name, purpose, amount });
+const markt = (day: number, amount: number) => tx(day, 'Markt Mitte', amount, 'MARKT MITTE/MUSTERSTADT/DE');
 
-// In A steht derselbe Markt auf jeder Seite an derselben Stelle (erste Buchung der Seite): Zufall, kein Seitenelement
-const A = statement(3, 1000, [[tx(1, 'Markt Mitte', -10, 'MARKT MITTE/MUSTERSTADT/DE')], [tx(9, 'Markt Mitte', -20, 'MARKT MITTE/MUSTERSTADT/DE')], [tx(20, 'Markt Mitte', -15, 'MARKT MITTE/MUSTERSTADT/DE')]]);
-const B = statement(4, 955, [[tx(2, 'Arbeitgeber', 2500)], [tx(11, 'Markt Mitte', -5, 'MARKT MITTE/MUSTERSTADT/DE')], [tx(25, 'Versicherung', -45)]]);
-const C = statement(5, 3405, [[tx(3, 'Stadtwerke', -80)], [tx(12, 'Telefon', -30)], [tx(28, 'Miete', -950)]]);
-const TWO_PAGES = statement(6, 2345, [[tx(4, 'Stadtwerke', -80)], [tx(18, 'Telefon', -30)]]);
+// Vier Seiten je Auszug (erst ab vier Seiten zählt ein Auszug als Beleg).
+// In A und B steht derselbe Markt auf jeder Seite an derselben Stelle (erste Buchung der Seite): Zufall, kein Seitenelement
+const A = statement(3, 1000, [[markt(1, -10)], [markt(9, -20)], [markt(20, -15)], [markt(27, -5)]]);
+const B = statement(4, 950, [[markt(2, -10)], [markt(11, -5)], [markt(25, -45)], [markt(28, -40)]]);
+const C = statement(5, 850, [[tx(3, 'Stadtwerke', -80)], [tx(12, 'Telefon', -30)], [tx(20, 'Arbeitgeber', 2500)], [tx(28, 'Miete', -950)]]);
+const D = statement(6, 2290, [[tx(1, 'Versicherung', -45)], [tx(8, 'Stadtwerke', -80)], [tx(15, 'Telefon', -30)], [tx(22, 'Erstattung', 15)]]);
+const E = statement(7, 2150, [[tx(2, 'Miete', -950)], [tx(9, 'Baeckerei', -8)], [tx(16, 'Arbeitgeber', 2500)], [tx(23, 'Telefon', -30)]]);
+const ALL = [A, B, C, D, E];
+const TWO_PAGES = statement(8, 3662, [[tx(4, 'Stadtwerke', -80)], [tx(18, 'Telefon', -30)]]);
 
 /** Liest Zahlen richtig, hängt aber alles bis zur nächsten Buchung an den Verwendungszweck – auch Fuß- und Kopfzeilen. */
 const DIRTY_SCRIPT = `
@@ -114,35 +119,47 @@ beforeEach(async () => {
 
 describe('Seitenköpfe und Fußzeilen erkennen', () => {
   it('lernt den Seitenkopf aus mehreren Auszügen, nicht aber einen Händler an derselben Stelle', () => {
-    const known = knownFurnitureLines([A.layout, B.layout, C.layout]);
-    expect(known).toEqual(expect.arrayContaining([...HEADER, 'Bu-Tag Vorgang Betrag']));
-    // „Markt Mitte“ steht nur in A auf jeder Seite an derselben Stelle, nicht in der Mehrheit der Auszüge
-    expect(known.join('|')).not.toMatch(/Markt/i);
+    const known = knownFurnitureLines(ALL.map(s => s.layout));
+    expect(known.map(k => k.text)).toEqual(expect.arrayContaining([...HEADER, 'Bu-Tag Vorgang Betrag']));
+    // „Markt Mitte“ steht in A und B auf jeder Seite an derselben Stelle, aber nicht in der Mehrheit der Auszüge
+    expect(known.map(k => k.text).join('|')).not.toMatch(/Markt/i);
+    // Zwei Auszüge reichen nicht zum Lernen
+    expect(knownFurnitureLines([A.layout, B.layout])).toEqual([]);
 
-    const f = pageFurniture(A.layout, known);
+    const f = pageFurniture(C.layout, known);
     expect(f.filter(x => !x.loose).map(x => x.line)).toEqual(expect.arrayContaining(HEADER));
     // Die Fußzeile unterscheidet sich nur in der Seitenzahl
-    expect(f.filter(x => x.loose).map(x => x.line)).toEqual(['Musterbank eG Seite 1 von 3']);
+    expect(f.filter(x => x.loose).map(x => x.line)).toEqual(['Musterbank eG Seite 1 von 4']);
     expect(f.some(x => /Markt/i.test(x.line))).toBe(false);
   });
 
   it('braucht ohne andere Auszüge mindestens vier Seiten', () => {
-    expect(pageFurniture(A.layout)).toHaveLength(0);
-    const four = statement(7, 100, [[tx(1, 'A', -1)], [tx(2, 'B', -1)], [tx(3, 'C', -1)], [tx(4, 'D', -1)]]);
-    expect(pageFurniture(four.layout).map(x => x.line)).toEqual(expect.arrayContaining(HEADER));
+    const three = statement(7, 100, [[tx(1, 'A', -1)], [tx(2, 'B', -1)], [tx(3, 'C', -1)]]);
+    expect(pageFurniture(three.layout)).toHaveLength(0);
+    expect(pageFurniture(C.layout).map(x => x.line)).toEqual(expect.arrayContaining(HEADER));
+  });
+
+  it('nimmt eine gelernte Zeile nur in der gelernten Höhe', () => {
+    const known = knownFurnitureLines(ALL.map(s => s.layout));
+    // Der Bankname steht hier zusätzlich als Empfänger mitten in den Buchungen, der Seitenkopf fehlt
+    const moved: PdfLayout = { pages: 2, width: 595, lines: [line(1, 300, [[110, 'Musterbank eG']]), line(2, 300, [[110, 'Musterweg 1 12345 Musterstadt']])] };
+    expect(pageFurniture(moved, known)).toHaveLength(0);
   });
 
   it('erkennt den Kopf der zweiten Seite eines zweiseitigen Auszugs aus dem Gelernten', () => {
-    const known = knownFurnitureLines([A.layout, B.layout, C.layout]);
+    const known = knownFurnitureLines(ALL.map(s => s.layout));
     expect(pageFurniture(TWO_PAGES.layout).length).toBe(0);
     expect(pageFurniture(TWO_PAGES.layout, known).map(x => x.line)).toEqual(expect.arrayContaining(HEADER));
   });
 
   it('entfernt Seitenelemente erst ab zwei Treffern und lässt die Fortsetzung der Buchung stehen', () => {
-    const f = pageFurniture(A.layout, knownFurnitureLines([A.layout, B.layout, C.layout]));
+    const f = pageFurniture(TWO_PAGES.layout, knownFurnitureLines(ALL.map(s => s.layout)));
     const head = HEADER.join(' ');
     expect(stripFurniture(`Rechnung 4711 ${head} Bu-Tag Vorgang Betrag`, f)).toBe('Rechnung 4711');
-    expect(stripFurniture(`Rechnung 4711 ${head} Kundennummer 99`, f)).toBe('Rechnung 4711 Kundennummer 99');
+    // Die Buchung geht nach dem Seitenkopf weiter – auch mit Wörtern, die im Kopf vorkommen
+    expect(stripFurniture(`Rechnung 4711 ${head} Bu-Tag Vorgang Betrag Kundennummer 99 Betrag 12`, f)).toBe('Rechnung 4711 Kundennummer 99 Betrag 12');
+    // Derselbe Text zweimal ist ein Treffer, nicht zwei
+    expect(stripFurniture('Musterbank eG Kontoführung Musterbank eG', f)).toBe('Musterbank eG Kontoführung Musterbank eG');
     // gesperrter oder zusammengezogener Text
     expect(stripFurniture('Rechnung 4711 Musterbank  eG BLZ 000 000 00', f)).toBe('Rechnung 4711');
     // ein einzelner Treffer kann echt sein (Kontoführung bei der eigenen Bank)
@@ -155,19 +172,24 @@ describe('Seitenköpfe und Fußzeilen erkennen', () => {
     const cleaned = cleanResult(dirty, f);
     expect(cleaned.cleaned).toBe(1);
     expect(cleaned.result.transactions[0].purpose).toBe(A.reference.transactions[0].purpose);
+
+    // Eine „Reparatur“, die den Verwendungszweck leert, behält den Text nicht
+    const emptied: ScriptResult = { ...A.reference, transactions: A.reference.transactions.map(t => ({ ...t, purpose: null })) };
+    expect(keepsText(dirty, A.reference, f)).toBe(true);
+    expect(keepsText(dirty, emptied, f)).toBe(false);
   });
 });
 
 describe('Seitenkopf im Buchungstext: Lernschleife und Import', () => {
   it('lässt die Vorlage reparieren, ohne sie abzuwerten', async () => {
     const parser = await seedParser(DIRTY_SCRIPT);
-    for (const [name, s] of [['a.pdf', A], ['b.pdf', B], ['c.pdf', C]] as const) await seedSample(parser.id, name, s);
+    for (const [i, s] of ALL.entries()) await seedSample(parser.id, `${i}.pdf`, s);
     ai.repair.mockResolvedValue({ script: CLEAN_SCRIPT, name: 'Musterbank', keywords: [], anchors: [], cost_usd: 0.01, model: 'coder' });
 
     await improveParser(parser.id, 'Prüfung');
     expect(ai.repair).toHaveBeenCalledTimes(1);
     const cases = ai.repair.mock.calls[0][3];
-    expect(cases).toHaveLength(3);
+    expect(cases).toHaveLength(5);
     expect(cases[0].problem).toMatch(/Seitenkopf oder Fußzeile im Buchungstext/);
 
     const after = await prisma.pdfParser.findUniqueOrThrow({ where: { id: parser.id } });
@@ -178,9 +200,10 @@ describe('Seitenkopf im Buchungstext: Lernschleife und Import', () => {
 
   it('versucht es je Skript-Version nur begrenzt; die Vorlage bleibt benutzbar und der Import bereinigt', async () => {
     const parser = await seedParser(DIRTY_SCRIPT);
-    for (const [name, s] of [['a.pdf', A], ['b.pdf', B], ['c.pdf', C]] as const) await seedSample(parser.id, name, s);
-    // Die Reparatur bringt nichts
-    ai.repair.mockResolvedValue({ script: DIRTY_SCRIPT, name: 'Musterbank', keywords: [], anchors: [], cost_usd: 0.01, model: 'coder' });
+    for (const [i, s] of ALL.entries()) await seedSample(parser.id, `${i}.pdf`, s);
+    // Die Reparatur wird den Seitenkopf nur los, indem sie den Verwendungszweck weglässt: nicht übernehmen
+    const EMPTY_SCRIPT = CLEAN_SCRIPT.replace("cur.purpose = (cur.purpose + ' ' + t).trim();", "cur.purpose = '';");
+    ai.repair.mockResolvedValue({ script: EMPTY_SCRIPT, name: 'Musterbank', keywords: [], anchors: [], cost_usd: 0.01, model: 'coder' });
 
     await improveParser(parser.id, 'Prüfung');
     expect(ai.repair).toHaveBeenCalledTimes(2);
@@ -207,8 +230,7 @@ describe('Seitenkopf im Buchungstext: Lernschleife und Import', () => {
     const imp = await seedImportLog({});
     const parser = await seedParser(CLEAN_SCRIPT);
     await seedSample(parser.id, 'a.pdf', A, imp.id);
-    await seedSample(parser.id, 'b.pdf', B);
-    await seedSample(parser.id, 'c.pdf', C);
+    for (const [i, s] of [B, C, D, E].entries()) await seedSample(parser.id, `${i}.pdf`, s);
     const head = HEADER.join(' ');
     const dirty = await seedTransaction(acc.id, { description: `Lastschrift Rechnung 1 ${head}`, counterparty: 'Markt Mitte' });
     const fine = await seedTransaction(acc.id, { description: 'Lastschrift Kontoführung Musterbank eG', counterparty: 'Musterbank eG' });
