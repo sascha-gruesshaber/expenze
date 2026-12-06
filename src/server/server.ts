@@ -39,6 +39,9 @@ if (!isDev) {
   });
 }
 
+/** Namen der abgeschafften Umbuchungs- und Sparkategorien (Standard und übliche eigene). */
+const RETIRED_CATEGORIES = ['Sparen & Anlage', 'Umbuchung & Übertrag', 'Umbuchung', 'Sparen'];
+
 // ── Data migration: assign orphaned records + seed new users ────────
 async function migrateOrphanedData() {
   try {
@@ -76,6 +79,11 @@ async function migrateOrphanedData() {
     // Seed/backfill default categories + rules for all users
     for (const user of users) {
       await seedDefaultCategoriesForUser(user.id, user.email);
+      // Offene KI-Vorschläge auf die abgeschafften Kategorien würden sie beim Annehmen wieder anlegen
+      const stillThere = new Set((await prisma.category.findMany({ where: { userId: user.id, name: { in: RETIRED_CATEGORIES } }, select: { name: true } })).map(c => c.name));
+      await prisma.categorySuggestion.deleteMany({
+        where: { userId: user.id, status: 'pending', suggested_category: { in: RETIRED_CATEGORIES.filter(n => !stillThere.has(n)) } },
+      });
       await releaseRecategorizedTransfers(user.id).catch(e => console.error('Umbuchungen freigeben:', e));
       const migrated = await migrateTransferCategories(user.id).catch(e => { console.error('Umstellung Kategorien:', e); return null; });
       if (migrated) console.log(`  Kategorien ${migrated.categories.join(', ')} aufgelöst: ${migrated.transactions} Buchungen, davon ${migrated.marked} neu als Umbuchung markiert, ${migrated.rules} Regeln entfernt`);

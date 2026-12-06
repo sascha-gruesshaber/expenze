@@ -14,6 +14,7 @@ import {
   useAiImportSetting, useSaveAiImportSetting,
 } from '../api/hooks';
 import type { BankTemplate } from '../api/hooks';
+import { useQueryClient } from '@tanstack/react-query';
 import { useToast } from '../components/layout/Toast';
 import { ModelBrowserDialog } from '../components/layout/ModelBrowserDialog';
 import ManualTemplateWizard from '../components/templates/ManualTemplateWizard';
@@ -792,6 +793,7 @@ function DangerAction({ title, description, buttonLabel, confirmLabel, onConfirm
   redirect?: string;
 }) {
   const { toast } = useToast();
+  const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -802,7 +804,8 @@ function DangerAction({ title, description, buttonLabel, confirmLabel, onConfirm
       const res = await onConfirm();
       if (res.ok) {
         if (redirect) { window.location.href = redirect; }
-        else { toast(successMessage || 'Erledigt'); setOpen(false); setConfirm(''); }
+        // Alles neu laden: Seitenleiste, Dashboard und Listen zeigten sonst die gelöschten Daten weiter
+        else { qc.invalidateQueries(); toast(successMessage || 'Erledigt'); setOpen(false); setConfirm(''); }
       } else {
         toast('Aktion fehlgeschlagen', 'error');
       }

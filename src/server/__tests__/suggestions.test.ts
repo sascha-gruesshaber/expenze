@@ -74,6 +74,36 @@ describe('KI-Vorschläge', () => {
     expect(list.items[0].tx_count).toBe(2);
   });
 
+  it('schlägt nach „Annehmen“ ohne Regel schon die nächste neue Buchung wieder vor', async () => {
+    await seedCategory('Versicherungen');
+    const acc = await seedAccount();
+    for (const d of ['2025-01-01', '2025-02-01', '2025-03-01']) await seedTransaction(acc.id, { counterparty: 'HUK Coburg', bu_date: d });
+    let list = await refreshAndWait();
+    await api().post(`/api/suggestions/${list.items[0].id}/decide`).send({ action: 'accept' });
+
+    await seedTransaction(acc.id, { counterparty: 'HUK Coburg', bu_date: '2025-04-01' });
+    list = await refreshAndWait();
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0].tx_count).toBe(1);
+  });
+
+  it('nimmt offene Vorschläge beim Umbenennen mit und verwirft sie beim Löschen der Kategorie', async () => {
+    const cat = await seedCategory('Versicherungen');
+    await seedCategory('Sonstiges', { category_type: 'fallback' });
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { counterparty: 'HUK Coburg' });
+    await refreshAndWait();
+
+    await api().patch(`/api/categories/${cat.id}`).send({ name: 'Absicherung' });
+    let list = (await api().get('/api/suggestions')).body;
+    expect(list.items[0].suggested_category).toBe('Absicherung');
+
+    expect((await api().post(`/api/categories/${cat.id}/delete`).send({ replacement_category: 'Absicherung' })).status).toBe(400);
+    await api().post(`/api/categories/${cat.id}/delete`).send({ replacement_category: 'Sonstiges' });
+    list = (await api().get('/api/suggestions')).body;
+    expect(list.items).toHaveLength(0);
+  });
+
   it('„Sonstiges passt“ schreibt die Buchungen fest', async () => {
     const acc = await seedAccount();
     await seedTransaction(acc.id, { counterparty: 'Flohmarkt' });

@@ -147,3 +147,25 @@ describe('Summen der Buchungsliste', () => {
     expect(res.body.expenses).toBe(50);
   });
 });
+
+describe('Betragssuche und Export', () => {
+  it('liest „1.200“ in der Suche als 1200 € und „12.50“ als 12,50 €', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { amount: 1200, counterparty: 'Vermieter' });
+    await seedTransaction(acc.id, { amount: 1.2, counterparty: 'Kaugummi' });
+    await seedTransaction(acc.id, { amount: 12.5, counterparty: 'Imbiss' });
+    const names = async (q: string) => (await api().get(`/api/transactions/page?search=${encodeURIComponent(q)}`)).body.items.map((t: any) => t.counterparty);
+    expect(await names('1.200')).toEqual(['Vermieter']);
+    expect(await names('12.50')).toEqual(['Imbiss']);
+  });
+
+  it('entschärft Formelzeichen am Anfang von Textspalten im CSV-Export', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { amount: 5, counterparty: '=HYPERLINK("http://x")', description: '+49 170 123' });
+    const res = await api().get('/api/transactions/export.csv');
+    expect(res.text).toContain(`"'=HYPERLINK(""http://x"")"`);
+    expect(res.text).toContain("'+49 170 123");
+    // Der Betrag bleibt eine Zahl mit Vorzeichen
+    expect(res.text).toContain(';-5,00;');
+  });
+});

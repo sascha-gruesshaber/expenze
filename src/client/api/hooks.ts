@@ -384,7 +384,7 @@ export function useImportJob(id: number | null) {
 }
 
 export function invalidateTransactionData(qc: ReturnType<typeof useQueryClient>) {
-  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'accountGroups', 'categoryOverview', 'insights', 'suggestions', 'flows', 'flowAnalysis']) {
+  for (const key of ['summary', 'transactions', 'transactionPage', 'monthly', 'categories', 'categoryList', 'accounts', 'accountGroups', 'categoryOverview', 'insights', 'suggestions', 'flows', 'flowAnalysis', 'dailySpending', 'categoryMonthly', 'budgets']) {
     qc.invalidateQueries({ queryKey: [key] });
   }
 }
@@ -844,12 +844,10 @@ export function useUpdateCategoryMeta() {
   return useMutation({
     mutationFn: ({ id, ...data }: { id: number; name?: string }) =>
       apiPatch<{ id: number; name: string; category_type: string }>(`/categories/${id}`, data),
+    // Name oder Zuordnung ändert sich überall: Budgets, Geldflüsse, Analyse, Vorschläge
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['categoryList'] });
-      qc.invalidateQueries({ queryKey: ['categoryOverview'] });
+      invalidateTransactionData(qc);
       qc.invalidateQueries({ queryKey: ['categoryRules'] });
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
     },
   });
 }
@@ -859,12 +857,10 @@ export function useDeleteCategory() {
   return useMutation({
     mutationFn: ({ id, replacement_category }: { id: number; replacement_category: string }) =>
       apiPost<{ success: boolean; reassigned_transactions: number }>(`/categories/${id}/delete`, { replacement_category }),
+    // Name oder Zuordnung ändert sich überall: Budgets, Geldflüsse, Analyse, Vorschläge
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['categoryList'] });
-      qc.invalidateQueries({ queryKey: ['categoryOverview'] });
+      invalidateTransactionData(qc);
       qc.invalidateQueries({ queryKey: ['categoryRules'] });
-      qc.invalidateQueries({ queryKey: ['transactions'] });
-      qc.invalidateQueries({ queryKey: ['categories'] });
     },
   });
 }

@@ -71,7 +71,8 @@ function ReviewPage() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)) return;
+      // Auch auf Knöpfen und Links nichts abfangen: Enter auf „Ablehnen“ soll ablehnen, nicht übernehmen
+      if (t.closest?.('input, select, textarea, button, a, [role="button"]')) return;
       const s = items[active];
       if (!s) return;
       if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(items.length - 1, a + 1)); }

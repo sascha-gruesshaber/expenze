@@ -4,7 +4,7 @@ import { useDailySpending, useSummary } from '../../api/hooks';
 import { useFilters } from '../../lib/filterContext';
 
 const DAY_LABELS = ['', 'Mo', '', 'Mi', '', 'Fr', ''];
-const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const MONTH_LABELS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
 export function SpendingCalendar() {
   const { filters } = useFilters();

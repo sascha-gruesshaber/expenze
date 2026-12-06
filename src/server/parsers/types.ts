@@ -148,6 +148,9 @@ export function ruleMatches(rule: Pick<DbCategoryRule, 'pattern' | 'match_field'
   if (rule.match_type === 'keyword') {
     return textToMatch.toLowerCase().includes(rule.pattern.toLowerCase());
   }
+  if (rule.match_type === 'exact') {
+    return textToMatch.trim().toLowerCase() === rule.pattern.trim().toLowerCase();
+  }
   try {
     return new RegExp(rule.pattern, 'i').test(textToMatch);
   } catch {

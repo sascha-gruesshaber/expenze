@@ -81,3 +81,55 @@ describe('DELETE /api/category-rules/:id', () => {
     expect(listRes.body).toHaveLength(0);
   });
 });
+
+describe('Regeln: Prüfung und Standardregeln', () => {
+  it('prüft die Regex auch ohne Typangabe und bei geändertem Muster', async () => {
+    expect((await api().post('/api/category-rules').send({ category: 'Test', pattern: '(' })).status).toBe(400);
+    expect((await api().post('/api/category-rules').send({ category: '', pattern: 'x' })).status).toBe(400);
+    // Die Kategorie einer abgelehnten Regel wird nicht angelegt
+    expect((await api().get('/api/categories')).body).not.toContain('Test');
+
+    const rule = await seedRule({ category: 'Test', pattern: 'REWE', match_type: 'regex' });
+    expect((await api().patch(`/api/category-rules/${rule.id}`).send({ pattern: '(' })).status).toBe(400);
+    const keyword = await seedRule({ category: 'Test', pattern: 'A+(', match_type: 'keyword' });
+    expect((await api().patch(`/api/category-rules/${keyword.id}`).send({ match_type: 'regex' })).status).toBe(400);
+  });
+
+  it('vergleicht „exact“ wörtlich statt als Regex', async () => {
+    const { ruleMatches } = await import('../parsers/types.js');
+    const rule = { pattern: 'PayPal (Europe)', match_field: 'counterparty', match_type: 'exact' };
+    expect(ruleMatches(rule, { description: '', counterparty: 'paypal (europe)' })).toBe(true);
+    expect(ruleMatches(rule, { description: '', counterparty: 'PayPal (Europe) S.a.r.l.' })).toBe(false);
+  });
+
+  it('legt Standardregeln hinter eigene Regeln, prüft auch den Empfänger und holt Gelöschtes nicht zurück', async () => {
+    const { prisma } = await import('../prisma.js');
+    const { seedDefaultCategoriesForUser } = await import('../seedCategories.js');
+    const { categorizeWithRulesDetailed } = await import('../parsers/types.js');
+    await seedDefaultCategoriesForUser('test-user-id');
+    await seedRule({ category: 'Reisen', pattern: 'REWE Reisen', match_field: 'both', match_type: 'keyword', priority: 100 });
+    const rules = await prisma.categoryRule.findMany({ where: { userId: 'test-user-id' } }) as any[];
+    expect(Math.min(...rules.filter(r => r.is_default).map(r => r.priority))).toBeGreaterThan(1000);
+    // eigene Regel gewinnt gegen die pauschale Standardregel; Standardregel greift auch nur über den Empfänger
+    expect(categorizeWithRulesDetailed('Buchung', 'REWE Reisen GmbH', rules).category).toBe('Reisen');
+    expect(categorizeWithRulesDetailed('Kartenzahlung', 'REWE Markt', rules).category).toBe('Lebensmittel');
+
+    // Gelöschte Standardkategorie und -regel bleiben nach einem Neustart weg
+    const gone = await prisma.category.findFirstOrThrow({ where: { userId: 'test-user-id', is_default: true, name: { not: 'Sonstiges' } } });
+    await prisma.category.delete({ where: { id: gone.id } });
+    await prisma.categoryRule.deleteMany({ where: { userId: 'test-user-id', category: gone.name } });
+    await seedDefaultCategoriesForUser('test-user-id');
+    expect(await prisma.category.count({ where: { userId: 'test-user-id', name: gone.name } })).toBe(0);
+    expect(await prisma.categoryRule.count({ where: { userId: 'test-user-id', category: gone.name } })).toBe(0);
+  });
+
+  it('schiebt alte Standardregeln einmalig hinter die eigenen', async () => {
+    const { prisma } = await import('../prisma.js');
+    const { seedDefaultCategoriesForUser } = await import('../seedCategories.js');
+    await seedCategory('Lebensmittel');
+    const old = await prisma.categoryRule.create({ data: { category: 'Lebensmittel', pattern: 'REWE|LIDL', match_field: 'description', match_type: 'regex', priority: 10, is_default: true, userId: 'test-user-id', created_at: new Date().toISOString() } });
+    await seedDefaultCategoriesForUser('test-user-id');
+    await seedDefaultCategoriesForUser('test-user-id');
+    expect(await prisma.categoryRule.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({ priority: 1010, match_field: 'both' });
+  });
+});

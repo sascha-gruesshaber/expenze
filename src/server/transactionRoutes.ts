@@ -36,7 +36,9 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
     const like = `%${q.search}%`;
     // Betrag als Suchbegriff („63,27“, „-63.27“, „63,27 €“) findet auch die Buchung mit diesem Betrag
     const amountMatch = q.search.trim().match(/^[-−+]?\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s*€?$/);
-    const amount = amountMatch ? parseFloat(amountMatch[1].includes(',') ? amountMatch[1].replace(/\./g, '').replace(',', '.') : amountMatch[1]) : NaN;
+    // „1.200“ ist ein Tausenderpunkt, „12.50“ ein Dezimalpunkt
+    const german = amountMatch && (amountMatch[1].includes(',') || /^\d{1,3}(\.\d{3})+$/.test(amountMatch[1]));
+    const amount = amountMatch ? parseFloat(german ? amountMatch[1].replace(/\./g, '').replace(',', '.') : amountMatch[1]) : NaN;
     where += ` AND (t.description LIKE ? OR t.counterparty LIKE ? OR t.purpose LIKE ? OR REPLACE(COALESCE(t.counterparty_iban, ''), ' ', '') LIKE ? OR t.note LIKE ?${isNaN(amount) ? '' : ' OR ABS(t.amount - ?) < 0.005'})`;
     params.push(like, like, like, `%${q.search.replace(/\s/g, '')}%`, like);
     if (!isNaN(amount)) params.push(amount);
@@ -108,16 +110,19 @@ router.get('/transactions/export.csv', async (req: Request, res: Response) => {
         t.amount, t.direction, t.currency, t.category, t.is_transfer, t.note${FROM}${where} ORDER BY t.bu_date DESC, t.id DESC`,
       ...params,
     );
-    const esc = (v: unknown) => {
+    const quote = (s: string) => (/[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+    const esc = (v: unknown) => quote(v === null || v === undefined ? '' : String(v));
+    // Texte aus Auszügen, die mit = + - @ beginnen, würde Excel als Formel auswerten: Apostroph davor
+    const text = (v: unknown) => {
       const s = v === null || v === undefined ? '' : String(v);
-      return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      return quote(/^[=+\-@\t\r]/.test(s) ? `'${s}` : s);
     };
     const header = ['Buchungstag', 'Valuta', 'Konto', 'Empfänger', 'IBAN', 'Typ', 'Beschreibung', 'Verwendungszweck', 'Betrag', 'Währung', 'Kategorie', 'Umbuchung', 'Notiz'];
     const lines = rows.map(r => [
-      r.bu_date, r.value_date, r.account_name, r.counterparty, r.counterparty_iban, r.type, r.description, r.purpose,
-      ((r.direction === 'debit' ? -1 : 1) * Number(r.amount || 0)).toFixed(2).replace('.', ','),
-      r.currency || 'EUR', r.category, Number(r.is_transfer) ? 'ja' : '', r.note,
-    ].map(esc).join(';'));
+      esc(r.bu_date), esc(r.value_date), text(r.account_name), text(r.counterparty), text(r.counterparty_iban), text(r.type), text(r.description), text(r.purpose),
+      esc(((r.direction === 'debit' ? -1 : 1) * Number(r.amount || 0)).toFixed(2).replace('.', ',')),
+      esc(r.currency || 'EUR'), text(r.category), Number(r.is_transfer) ? 'ja' : '', text(r.note),
+    ].join(';'));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="expenze-export-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.send('﻿' + [header.join(';'), ...lines].join('\r\n'));

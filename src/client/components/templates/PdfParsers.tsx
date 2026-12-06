@@ -75,7 +75,7 @@ export function PdfParserSection() {
                   </div>
                   <div className="mt-2"><ProofDots proofs={p.proofs} required={required} /></div>
                   <div className="text-[11px] text-text-3 mt-1.5">
-                    v{p.version}{p.model ? ` · von ${shortModel(p.model)}` : ''} · {p.samples} Auszug{p.samples === 1 ? '' : 'üge'}
+                    v{p.version}{p.model ? ` · von ${shortModel(p.model)}` : ''} · {p.samples} {p.samples === 1 ? 'Auszug' : 'Auszüge'}
                     {p.runs > 0 && ` · ${p.runs}× nur per Skript`} · Kosten {usd(p.cost_usd)}
                   </div>
                 </div>

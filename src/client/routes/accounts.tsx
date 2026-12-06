@@ -233,7 +233,7 @@ function AccountEditDialog({ account, groups, onClose }: {
                 <FieldInput value={holder} onChange={setHolder} placeholder="Max Mustermann" />
               </div>
               <div>
-                <FieldLabel>Wahrung</FieldLabel>
+                <FieldLabel>Währung</FieldLabel>
                 <FieldSelect value={currency} onChange={setCurrency} options={CURRENCY_OPTIONS} />
               </div>
             </div>

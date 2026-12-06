@@ -516,11 +516,13 @@ router.get('/category-rules', async (req: Request, res: Response) => {
 router.post('/category-rules', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { category, pattern, match_field, match_type, priority } = req.body;
-    await ensureCategoryExists(category, userId);
-    if (match_type === 'regex') {
+    const { category, pattern, match_field, match_type, priority } = req.body || {};
+    if (!String(category || '').trim() || !String(pattern || '').trim()) return res.status(400).json({ error: 'Kategorie und Muster erforderlich' });
+    // Ohne Angabe gilt „regex“: dann auch als Regex prüfen
+    if ((match_type || 'regex') === 'regex') {
       try { new RegExp(pattern); } catch { return res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); }
     }
+    await ensureCategoryExists(category, userId);
     const rule = await prisma.categoryRule.create({
       data: {
         category,
@@ -548,9 +550,11 @@ router.patch('/category-rules/:id', async (req: Request, res: Response) => {
     if (!existing) return res.status(404).json({ error: 'Regel nicht gefunden' });
 
     const { category, pattern, match_field, match_type, priority } = req.body;
-    if (match_type === 'regex' && pattern) {
-      try { new RegExp(pattern); } catch { return res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); }
+    // Gilt für die Kombination, die danach gespeichert ist (auch wenn nur Muster oder nur Typ geändert wird)
+    if ((match_type ?? existing.match_type) === 'regex') {
+      try { new RegExp(pattern ?? existing.pattern); } catch { return res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); }
     }
+    if (category !== undefined && category !== existing.category) await ensureCategoryExists(category, userId);
     const data: any = {};
     if (category !== undefined) data.category = category;
     if (pattern !== undefined) data.pattern = pattern;
@@ -707,7 +711,10 @@ router.patch('/categories/:id', async (req: Request, res: Response) => {
       await prisma.$executeRawUnsafe(
         `UPDATE category_rules SET category = ? WHERE category = ? AND userId = ?`,
         data.name, cat.name, userId
-      );      // Budget mitnehmen, sofern unter dem neuen Namen noch keins existiert
+      );
+      // KI-Vorschläge auf den alten Namen würden ihn beim Annehmen wieder anlegen
+      await prisma.categorySuggestion.updateMany({ where: { userId, suggested_category: cat.name }, data: { suggested_category: data.name } });
+      // Budget mitnehmen, sofern unter dem neuen Namen noch keins existiert
       const clash = await prisma.budget.findFirst({ where: { userId, category: data.name } });
       if (clash) await prisma.budget.deleteMany({ where: { userId, category: cat.name } });
       else await prisma.budget.updateMany({ where: { userId, category: cat.name }, data: { category: data.name } });
@@ -729,7 +736,8 @@ router.post('/categories/:id/delete', async (req: Request, res: Response) => {
     if (!cat) return res.status(404).json({ error: 'Kategorie nicht gefunden' });
     if (cat.name === 'Sonstiges') return res.status(400).json({ error: '"Sonstiges" kann nicht gelöscht werden' });
 
-    const replacement = replacement_category || 'Sonstiges';
+    const replacement = String(replacement_category || 'Sonstiges').trim();
+    if (replacement === cat.name) return res.status(400).json({ error: 'Ersatzkategorie muss eine andere sein' });
     await ensureCategoryExists(replacement, userId);
 
     const txUpdated = await prisma.$executeRawUnsafe(
@@ -742,6 +750,8 @@ router.post('/categories/:id/delete', async (req: Request, res: Response) => {
     );
     await prisma.category.delete({ where: { id } });
     await prisma.budget.deleteMany({ where: { userId, category: cat.name } });
+    // Offene KI-Vorschläge auf die gelöschte Kategorie würden sie beim Annehmen wieder anlegen
+    await prisma.categorySuggestion.deleteMany({ where: { userId, suggested_category: cat.name, status: 'pending' } });
 
     res.json({ success: true, reassigned_transactions: txUpdated });
   } catch (err: any) {
