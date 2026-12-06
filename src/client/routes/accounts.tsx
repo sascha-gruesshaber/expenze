@@ -13,7 +13,7 @@ import { DialogBackdrop, FieldLabel, FieldInput, FieldSelect, FieldHint, splitLi
 import { CandidateList } from '../components/accounts/CandidateList';
 import { NewAccountDialog, type NewAccountPreset } from '../components/accounts/NewAccountDialog';
 import { TYPE_LABELS, TYPE_OPTIONS, ZONE_LABELS, ZONE_MEANING, zoneOf, parseAmount } from '../lib/zones';
-import { fmt, fmtDate, formatEUR } from '../lib/format';
+import { formatEUR, fmtDate } from '../lib/format';
 
 export const Route = createFileRoute('/accounts')({
   component: AccountsPage,
@@ -456,7 +456,7 @@ function AccountCard({ account, groups }: { account: Account; groups: AccountGro
           {account.balance != null ? (
             <div className="flex justify-between">
               <span className="text-text-3">Stand{account.balance_date ? ` am ${fmtDate(account.balance_date)}` : ''}</span>
-              <span className="text-text font-semibold tabular-nums">{fmt(account.balance)}</span>
+              <span className="text-text font-semibold tabular-nums">{formatEUR(account.balance)}</span>
             </div>
           ) : account.is_virtual && (
             <div className="flex justify-between">

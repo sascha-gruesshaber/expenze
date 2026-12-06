@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowUp, ArrowLeftRight, Bot, Lock, StickyNote, Wand2 } from 'lucide-react';
-import { fmtDate, fmt } from '../../lib/format';
+import { fmtDate, formatEUR } from '../../lib/format';
 import { CategoryTag } from './CategoryTag';
 import type { Transaction } from '../../api/hooks';
+import { EmptyState } from '../ui/States';
 
 interface TransactionTableProps {
   transactions: Transaction[];
@@ -19,10 +20,10 @@ interface TransactionTableProps {
 /** Kleines Symbol, wer die Kategorie gesetzt hat. */
 export function SourceIcon({ tx }: { tx: Transaction }) {
   // Die Herkunft zuerst: Ein übernommener KI-Vorschlag ist festgeschrieben, kommt aber von der KI
-  if (tx.category_source === 'user') return <span title="Von dir festgelegt"><Lock size={11} className="text-text-3" /></span>;
-  if (tx.category_source === 'ai') return <span title={tx.category_locked ? 'Von der KI vorgeschlagen, von dir übernommen' : 'Von der KI gesetzt'}><Bot size={11} className="text-purple-400" /></span>;
-  if (tx.category_source === 'rule') return <span title="Durch eine Regel gesetzt"><Wand2 size={11} className="text-text-3" /></span>;
-  if (tx.category_locked) return <span title="Festgelegt"><Lock size={11} className="text-text-3" /></span>;
+  if (tx.category_source === 'user') return <span title="Von dir"><Lock size={11} className="text-text-3" /></span>;
+  if (tx.category_source === 'ai') return <span title={tx.category_locked ? 'Von der KI, von dir übernommen' : 'Von der KI'}><Bot size={11} className="text-exp-purple" /></span>;
+  if (tx.category_source === 'rule') return <span title="Durch Regel"><Wand2 size={11} className="text-text-3" /></span>;
+  if (tx.category_locked) return <span title="Festgeschrieben"><Lock size={11} className="text-text-3" /></span>;
   return null;
 }
 
@@ -41,7 +42,7 @@ function SortHeader({ label, k, sort, order, onSort, align = 'left' }: { label: 
 }
 
 /** Umbuchungen haben keine Kategorie: Stattdessen steht da, von welchem oder an welches eigene Konto. */
-export function TransferTag({ tx }: { tx: Transaction }) {
+function TransferTag({ tx }: { tx: Transaction }) {
   const arrow = tx.direction === 'credit' ? '←' : '→';
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-exp-blue/10 text-exp-blue max-w-[220px]">
@@ -52,14 +53,7 @@ export function TransferTag({ tx }: { tx: Transaction }) {
 }
 
 export function TransactionTable({ transactions, selected, onToggleSelect, onToggleAll, sort, order, onSort, onOpen }: TransactionTableProps) {
-  if (!transactions.length) {
-    return (
-      <div className="text-center py-16 text-text-3">
-        <div className="text-3xl mb-3 opacity-40">&#9675;</div>
-        <div className="text-[14px]">Keine Transaktionen gefunden</div>
-      </div>
-    );
-  }
+  if (!transactions.length) return <EmptyState title="Keine Buchungen gefunden" />;
 
   const selectable = !!selected && !!onToggleSelect;
   const allSelected = selectable && transactions.every(t => selected!.has(t.id));
@@ -76,7 +70,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
               </th>
             )}
             <SortHeader label="Datum" k="date" sort={sort} order={order} onSort={onSort} />
-            <SortHeader label="Gegenkonto / Beschreibung" k="counterparty" sort={sort} order={order} onSort={onSort} />
+            <SortHeader label="Empfänger / Beschreibung" k="counterparty" sort={sort} order={order} onSort={onSort} />
             <SortHeader label="Kategorie" k="category" sort={sort} order={order} onSort={onSort} />
             <SortHeader label="Betrag" k="amount" sort={sort} order={order} onSort={onSort} align="right" />
           </tr>
@@ -113,7 +107,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                 </td>
                 <td className="px-4 py-3 border-b border-border/60 text-[13px]">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-medium text-text">{tx.counterparty || '—'}</span>
+                    <span className="font-medium text-text">{tx.counterparty || '–'}</span>
                     {isTransfer(tx) && <span title="Umbuchung zwischen eigenen Konten"><ArrowLeftRight size={12} className="text-exp-blue" /></span>}
                     {tx.note && <span title={tx.note}><StickyNote size={12} className="text-exp-amber" /></span>}
                   </div>
@@ -128,7 +122,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                   </div>
                 </td>
                 <td className={`px-4 py-3 border-b border-border/60 text-[13px] text-right whitespace-nowrap font-semibold tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
-                  {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
+                  {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
                 </td>
               </tr>
             );
@@ -152,11 +146,11 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                     />
                   </label>
                 )}
-                <div className="text-[13px] font-medium text-text truncate">{tx.counterparty || '—'}</div>
+                <div className="text-[13px] font-medium text-text truncate">{tx.counterparty || '–'}</div>
                 {isTransfer(tx) && <ArrowLeftRight size={12} className="text-exp-blue shrink-0" />}
               </div>
               <span className={`text-[14px] font-semibold whitespace-nowrap shrink-0 tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
-                {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
+                {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
               </span>
             </div>
             {(tx.description || tx.purpose) && <div className="text-[12px] text-text-3 truncate mt-0.5">{tx.description || tx.purpose}</div>}

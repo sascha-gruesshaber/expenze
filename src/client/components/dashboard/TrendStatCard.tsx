@@ -1,5 +1,5 @@
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
-import { fmt } from '../../lib/format';
+import { formatEUR } from '../../lib/format';
 
 interface TrendStatCardProps {
   label: string;
@@ -90,7 +90,7 @@ export function TrendStatCard({
         {label}
       </div>
       <div className={`font-heading font-bold text-2xl tracking-tight ${c.text}`}>
-        {isCurrency ? fmt(value) : value.toLocaleString('de-DE')}
+        {isCurrency ? formatEUR(value) : value.toLocaleString('de-DE')}
       </div>
     </div>
   );

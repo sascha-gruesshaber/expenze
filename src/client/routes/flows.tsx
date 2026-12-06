@@ -2,15 +2,17 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { ResponsiveSankey } from '@nivo/sankey';
 import { Bar } from 'react-chartjs-2';
-import { Chart as ChartJS, BarElement, CategoryScale, LinearScale, Tooltip, Legend, LineElement, PointElement, LineController, BarController } from 'chart.js';
+import { Chart as ChartJS, BarElement, CategoryScale, LinearScale, Tooltip, Legend, LineElement, PointElement, LineController, BarController, type ChartDataset } from 'chart.js';
 import { ArrowDownLeft, ArrowUpRight, PiggyBank, Percent, Home } from 'lucide-react';
 import { useFlowSummary, useAccountCandidates, type FlowSummary } from '../api/hooks';
 import { useFilters } from '../lib/filterContext';
 import { keepGlobalSearch } from '../lib/urlState';
-import { formatEUR, fmtDate } from '../lib/format';
-import { nivoTheme, fmtEuro } from '../lib/nivoTheme';
+import { formatEUR, fmtDate, eur0, monthShort, formatPct } from '../lib/format';
+import { nivoTheme, C, alpha, GRID, ACCOUNT_SHADES } from '../lib/colors';
 import { TYPE_LABELS, ZONE_COLORS, ZONE_LABELS } from '../lib/zones';
-import { ChartCard } from '../components/analytics/ChartCard';
+import { Card, SectionLabel } from '../components/ui/Card';
+import { Kpi } from '../components/ui/Kpi';
+import { EmptyState, Loading } from '../components/ui/States';
 import { ChartBox } from '../components/ChartBox';
 
 ChartJS.register(BarElement, CategoryScale, LinearScale, Tooltip, Legend, LineElement, PointElement, LineController, BarController);
@@ -19,12 +21,7 @@ export const Route = createFileRoute('/flows')({
   component: FlowsPage,
 });
 
-const SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
-const monthLabel = (m: string) => `${SHORT[parseInt(m.slice(5)) - 1]} ${m.slice(2, 4)}`;
-const eur0 = (n: number) => formatEUR(n, { decimals: 0 });
-const GREEN = '#0D9373', RED = '#DC5944', GREY = '#A8A29E';
-// Farben je Sparkonto: Blau- und Violetttöne, damit sie sich von Einnahmen (grün) und Ausgaben (rot) abheben
-const ACCOUNT_SHADES = ['#4A7AE5', '#7C5CDB', '#3BA0A8', '#A85C9E', '#6B8FE8', '#9C86E3'];
+const GREEN = C.accent, RED = C.red, GREY = C.grey;
 
 /** Feste Farbe je Konto, in allen Diagrammen dieselbe; Mietkonten in der Farbe der Vermietung. */
 function accountColors(d: FlowSummary): Record<number, string> {
@@ -32,19 +29,6 @@ function accountColors(d: FlowSummary): Record<number, string> {
   let i = 0;
   for (const a of d.accounts) out[a.id] = a.zone === 'rental' ? ZONE_COLORS.rental : ACCOUNT_SHADES[i++ % ACCOUNT_SHADES.length];
   return out;
-}
-
-function Kpi({ label, value, sub, icon, tone }: { label: string; value: string; sub?: string; icon: React.ReactNode; tone: string }) {
-  return (
-    <div className="bg-surface rounded-2xl shadow-card p-4 md:p-5">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-text-3 uppercase tracking-wider">{label}</span>
-        <span className={tone}>{icon}</span>
-      </div>
-      <div className={`mt-2 text-[22px] font-heading font-bold tabular-nums ${tone}`}>{value}</div>
-      {sub && <div className="text-[12px] text-text-3 mt-0.5">{sub}</div>}
-    </div>
-  );
 }
 
 /** Links, woher das Geld kam; rechts, wohin es ging. Beide Seiten sind gleich groß. */
@@ -73,19 +57,20 @@ function buildSankey(d: FlowSummary) {
     else add('in', `acc_${a.id}`, `Aus ${a.name}`, -a.net, colors[a.id]);
   };
   d.accounts.filter(a => a.zone !== 'rental').forEach(account);
-  if (d.saved.rest > 0) add('out', 'rest', 'Bleibt auf dem Girokonto', d.saved.rest, '#6FCFB5');
+  if (d.saved.rest > 0) add('out', 'rest', 'Bleibt auf dem Girokonto', d.saved.rest, '#6fcfb5');
   else add('in', 'rest', 'Vom Girokonto', -d.saved.rest, GREY);
   d.accounts.filter(a => a.zone === 'rental').forEach(account);
 
   if (!links.length) return null;
-  nodes.push({ id: HUB, label: 'Alltag', color: '#57534E' });
+  nodes.push({ id: HUB, label: 'Alltag', color: C.text2 });
   return { nodes, links };
 }
 
 function FlowSankey({ data }: { data: FlowSummary }) {
   const sankey = useMemo(() => buildSankey(data), [data]);
-  if (!sankey) return <div className="h-[200px] flex items-center justify-center text-text-3 text-sm">Keine Daten im Zeitraum</div>;
+  if (!sankey) return <EmptyState title="Keine Buchungen im Zeitraum" className="h-[200px]" />;
   const colors = Object.fromEntries(sankey.nodes.map(n => [n.id, n.color]));
+  const labels = Object.fromEntries(sankey.nodes.map(n => [n.id, n.label]));
   const height = Math.max(360, Math.max(sankey.links.filter(l => l.target === 'hub').length, sankey.links.filter(l => l.source === 'hub').length) * 34);
   return (
     <div className="overflow-x-auto -mx-4 md:mx-0 px-4 md:px-0">
@@ -96,8 +81,8 @@ function FlowSankey({ data }: { data: FlowSummary }) {
           margin={{ top: 12, right: 200, bottom: 12, left: 180 }}
           align="justify"
           sort="input"
-          label={(node: any) => { const l = node.label || node.id; return l.length > 28 ? l.slice(0, 28) + '…' : l; }}
-          colors={(node: any) => colors[node.id] || GREY}
+          label={(node) => { const l = labels[node.id] || node.id; return l.length > 28 ? l.slice(0, 28) + '…' : l; }}
+          colors={(node) => colors[node.id] || GREY}
           nodeOpacity={1}
           nodeHoverOthersOpacity={0.35}
           nodeThickness={16}
@@ -113,16 +98,16 @@ function FlowSankey({ data }: { data: FlowSummary }) {
           labelOrientation="horizontal"
           labelPadding={10}
           labelTextColor={{ from: 'color', modifiers: [['darker', 1.2]] }}
-          nodeTooltip={({ node }: any) => (
-            <div className="bg-white border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
+          nodeTooltip={({ node }) => (
+            <div className="bg-surface border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
               <strong>{node.label}</strong>
-              <div className="text-text-2">{fmtEuro(node.value)}</div>
+              <div className="text-text-2">{eur0(node.value)}</div>
             </div>
           )}
-          linkTooltip={({ link }: any) => (
-            <div className="bg-white border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
-              <span>{link.source.label}</span><span className="text-text-3 mx-1">&rarr;</span><span>{link.target.label}</span>
-              <div className="text-text-2 font-medium">{fmtEuro(link.value)}</div>
+          linkTooltip={({ link }) => (
+            <div className="bg-surface border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
+              <span>{link.source.label}</span><span className="text-text-3 mx-1">→</span><span>{link.target.label}</span>
+              <div className="text-text-2 font-medium">{eur0(link.value)}</div>
             </div>
           )}
         />
@@ -136,7 +121,7 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
   const months = data.months;
   const saving = data.accounts.filter(a => a.zone !== 'rental' && months.some(m => m.by_account[a.id]));
   const hasRental = months.some(m => m.rental);
-  if (!months.length) return <div className="text-text-3 text-sm text-center py-10">Keine Daten im Zeitraum</div>;
+  if (!months.length) return <EmptyState title="Keine Buchungen im Zeitraum" />;
   const colors = accountColors(data);
 
   // Gemeinsame Nulllinie für Euro- und Prozentachse: beide bekommen dasselbe Verhältnis unter zu über null
@@ -154,16 +139,16 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
       <ChartBox className="h-[300px]">
         <Bar
           data={{
-            labels: months.map(m => monthLabel(m.month)),
+            labels: months.map(m => monthShort(m.month)),
             datasets: [
               ...saving.map(a => ({
                 type: 'bar' as const, label: a.name, stack: 'saved', borderRadius: 3,
                 data: months.map(m => m.by_account[a.id] || 0),
                 backgroundColor: colors[a.id],
               })),
-              { type: 'bar' as const, label: 'Girokonto', stack: 'saved', borderRadius: 3, data: months.map(m => m.rest), backgroundColor: 'rgba(13,147,115,0.35)' },
+              { type: 'bar' as const, label: 'Girokonto', stack: 'saved', borderRadius: 3, data: months.map(m => m.rest), backgroundColor: alpha(GREEN, 0.35) },
               ...(hasRental ? [{ type: 'bar' as const, label: 'Zuschuss Vermietung', stack: 'rental', borderRadius: 3, data: months.map(m => m.rental), backgroundColor: ZONE_COLORS.rental }] : []),
-              { type: 'line' as const, label: 'Sparquote', data: months.map(m => m.savings_rate), borderColor: GREEN, backgroundColor: GREEN, yAxisID: 'rate', tension: 0.3, pointRadius: 2 } as any,
+              { type: 'line' as const, label: 'Sparquote', data: months.map(m => m.savings_rate), borderColor: GREEN, backgroundColor: GREEN, yAxisID: 'rate', tension: 0.3, pointRadius: 2 } as unknown as ChartDataset<'bar'>,
             ],
           }}
           options={{
@@ -173,21 +158,21 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
               legend: { labels: { boxWidth: 10, font: { size: 11 } } },
               tooltip: {
                 callbacks: {
-                  label: (ctx) => ctx.dataset.yAxisID === 'rate' ? ` Sparquote: ${ctx.parsed.y ?? '–'} %` : ` ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y, { sign: true })}`,
+                  label: (ctx) => ctx.dataset.yAxisID === 'rate' ? ` Sparquote: ${ctx.parsed.y == null ? '–' : formatPct(ctx.parsed.y)}` : ` ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y, { sign: true })}`,
                   afterBody: (items) => { const m = months[items[0].dataIndex]; return [`Gespart gesamt: ${formatEUR(m.saved, { sign: true })}`, `Einnahmen: ${formatEUR(m.income)}`, `Ausgaben: ${formatEUR(m.expenses)}`]; },
                 },
               },
             },
             scales: {
               x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11 }, color: GREY } },
-              y: { stacked: true, min: -ratio * yMax, max: yMax, grid: { color: (c) => c.tick.value === 0 ? 'rgba(0,0,0,0.25)' : 'rgba(0,0,0,0.04)' }, ticks: { includeBounds: false, font: { size: 11 }, color: GREY, callback: (v) => eur0(Number(v)) } },
-              rate: { position: 'right', min: -ratio * rMax, max: rMax, grid: { display: false }, ticks: { includeBounds: false, font: { size: 11 }, color: GREEN, callback: (v) => `${Math.round(Number(v))} %` } },
+              y: { stacked: true, min: -ratio * yMax, max: yMax, grid: { color: (c) => c.tick.value === 0 ? 'rgba(0,0,0,0.25)' : GRID }, ticks: { includeBounds: false, font: { size: 11 }, color: GREY, callback: (v) => eur0(Number(v)) } },
+              rate: { position: 'right', min: -ratio * rMax, max: rMax, grid: { display: false }, ticks: { includeBounds: false, font: { size: 11 }, color: GREEN, callback: (v) => formatPct(Number(v)) } },
             },
           }}
         />
       </ChartBox>
       <div className="mt-2 text-[12px] text-text-3">
-        Balken über null: dorthin ist Geld geflossen. Unter null: von dort wurde Geld geholt. „Girokonto“ ist, was rechnerisch auf den Alltagskonten geblieben ist oder gefehlt hat.
+        Über null: Geld ging dorthin. Unter null: Geld kam zurück. „Girokonto“ ist, was im Alltag übrig blieb oder fehlte.
       </div>
     </div>
   );
@@ -229,7 +214,7 @@ function AccountsTable({ data }: { data: FlowSummary }) {
                     {a.balance_date && <div className="text-[11px] text-text-3">{fmtDate(a.balance_date)}</div>}
                   </>
                 ) : (
-                  <Link to="/accounts" search={keepGlobalSearch as any} className="text-accent hover:underline text-[12px]">Stand eintragen</Link>
+                  <Link to="/accounts" search={keepGlobalSearch} className="text-accent hover:underline text-[12px]">Stand eintragen</Link>
                 )}
               </td>
             </tr>
@@ -248,7 +233,7 @@ function AccountsTable({ data }: { data: FlowSummary }) {
         )}
       </table>
       {rows.some(a => a.zone === 'investment' && a.is_virtual) && (
-        <div className="mt-2 text-[12px] text-text-3">Depots ohne Auszüge zeigen Einzahlungen, keine Kursänderungen: Der Stand ist der eingetragene Wert plus Einzahlungen seitdem.</div>
+        <div className="mt-2 text-[12px] text-text-3">Depots ohne Auszüge zeigen Einzahlungen, keine Kursänderungen: Trag ab und zu den Depotwert ein.</div>
       )}
     </div>
   );
@@ -263,7 +248,7 @@ function RentalCard({ data }: { data: FlowSummary }) {
     <div className="flex justify-between py-1.5 text-[13px]"><span className="text-text-2">{label}</span><span className={`font-semibold tabular-nums ${cls}`}>{value}</span></div>
   );
   return (
-    <ChartCard title="Vermietung" subtitle={accounts.map(a => a.name).join(', ')}>
+    <Card title="Vermietung" right={accounts.map(a => a.name).join(', ')}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-4">
         <div>
           {line('Zuschuss aus dem Alltag (netto)', formatEUR(r.net, { sign: true, decimals: 0 }), r.net > 0 ? 'text-exp-amber' : 'text-accent')}
@@ -280,14 +265,14 @@ function RentalCard({ data }: { data: FlowSummary }) {
         <div>
           {hasStatements && r.categories.length > 0 ? (
             <>
-              <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-1">Ausgaben der Mietkonten</div>
+              <SectionLabel className="mb-1">Ausgaben der Mietkonten</SectionLabel>
               {r.categories.slice(0, 6).map(c => (
                 <div key={c.category} className="flex justify-between py-1 text-[13px]"><span className="text-text-2">{c.category}</span><span className="tabular-nums text-text">{eur0(c.total)}</span></div>
               ))}
             </>
           ) : (
             <div className="text-[12px] text-text-3 leading-snug">
-              Ohne Auszüge der Mietkonten ist nur dein Zuschuss sichtbar. Mit importierten Auszügen erscheinen hier Mieteinnahmen, Darlehensraten und Kosten.
+              Ohne Auszüge der Mietkonten siehst du nur deinen Zuschuss.
             </div>
           )}
         </div>
@@ -295,7 +280,7 @@ function RentalCard({ data }: { data: FlowSummary }) {
       <div className="mt-3 text-[12px] text-text-3">
         Der Zuschuss zählt weder als Ausgabe noch als Sparen. Darlehensraten sind noch nicht in Zins (Kosten) und Tilgung (Vermögensaufbau) geteilt.
       </div>
-    </ChartCard>
+    </Card>
   );
 }
 
@@ -304,9 +289,7 @@ function FlowsPage() {
   const { data, isLoading } = useFlowSummary(filters);
   const { data: candidates } = useAccountCandidates();
 
-  if (isLoading || !data) {
-    return <div className="h-[320px] flex items-center justify-center"><span className="spinner" /></div>;
-  }
+  if (isLoading || !data) return <Loading className="h-[320px]" />;
 
   const hasTargets = data.accounts.length > 0;
   const openCandidates = candidates?.items.length ?? 0;
@@ -322,43 +305,42 @@ function FlowsPage() {
         <div className="bg-surface rounded-2xl shadow-card border border-border p-4 md:p-5 flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1 text-[13px] text-text-2">
             {!hasTargets
-              ? 'Noch kein Spar-, Anlage- oder Mietkonto angelegt. Leg sie unter „Konten“ an (auch ohne Auszüge), dann erscheinen hier die Flüsse dorthin und zurück.'
+              ? 'Noch kein Spar-, Anlage- oder Mietkonto. Leg eins unter „Konten“ an, auch ohne Auszüge.'
               : `${openCandidates} ${openCandidates === 1 ? 'Empfänger von Umbuchungen ist' : 'Empfänger von Umbuchungen sind'} noch keinem Konto zugeordnet. Bis dahin zählen diese Buchungen nirgends mit.`}
           </div>
-          <Link to="/accounts" search={keepGlobalSearch as any} className="shrink-0 px-4 py-2 rounded-xl text-[13px] font-medium bg-accent text-white hover:bg-accent/90 transition-colors">
+          <Link to="/accounts" search={keepGlobalSearch} className="shrink-0 px-3.5 py-2 rounded-lg text-[13px] font-medium bg-accent text-white hover:bg-accent-2 transition-colors">
             Zu den Konten
           </Link>
         </div>
       )}
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
-        <Kpi label="Einnahmen" value={eur0(data.income)} icon={<ArrowDownLeft size={16} />} tone="text-accent" />
-        <Kpi label="Ausgaben" value={eur0(data.expenses)} icon={<ArrowUpRight size={16} />} tone="text-exp-red" />
-        <Kpi label="Gespart" value={formatEUR(s.total, { sign: true, decimals: 0 })} sub={parts} icon={<PiggyBank size={16} />} tone={s.total >= 0 ? 'text-exp-blue' : 'text-exp-red'} />
+        <Kpi label="Einnahmen" value={eur0(data.income)} icon={<ArrowDownLeft size={14} />} tone="green" />
+        <Kpi label="Ausgaben" value={eur0(data.expenses)} icon={<ArrowUpRight size={14} />} tone="red" />
+        <Kpi label="Gespart" value={formatEUR(s.total, { sign: true, decimals: 0 })} sub={parts} icon={<PiggyBank size={14} />} tone={s.total >= 0 ? 'blue' : 'red'} />
         <Kpi
           label="Sparquote"
-          value={data.savings_rate === null ? '–' : `${data.savings_rate} %`}
+          value={data.savings_rate === null ? '–' : formatPct(data.savings_rate)}
           sub={data.rental.net !== 0 ? `Gespart ÷ Einnahmen, nach ${eur0(data.rental.net)} Zuschuss zur Vermietung` : 'Gespart ÷ Einnahmen'}
-          icon={data.rental.net !== 0 ? <Home size={16} /> : <Percent size={16} />}
-          tone="text-text"
+          icon={data.rental.net !== 0 ? <Home size={14} /> : <Percent size={14} />}
         />
       </div>
 
-      <ChartCard title="Woher und wohin" subtitle="Einnahmen und Entnahmen → Ausgaben, Sparen, Rest">
+      <Card title="Woher und wohin" right="Einnahmen und Entnahmen → Ausgaben, Sparen, Rest">
         <FlowSankey data={data} />
         <div className="mt-2 text-[12px] text-text-3">
-          Gespart = Einnahmen − Ausgaben{data.rental.net !== 0 ? ' − Zuschuss zur Vermietung' : ''}. Geld, das vom Sparkonto zurückkommt, steht links als Quelle: Wird es ausgegeben, sinkt das Gesparte; bleibt es auf dem Girokonto, ändert sich die Summe nicht.
+          Gespart = Einnahmen − Ausgaben{data.rental.net !== 0 ? ' − Zuschuss zur Vermietung' : ''}. Geld vom Sparkonto steht links als Quelle: Wird es ausgegeben, sinkt das Gesparte.
         </div>
-      </ChartCard>
+      </Card>
 
-      <ChartCard title="Gespart je Monat" subtitle="Wohin das Übriggebliebene floss">
+      <Card title="Gespart je Monat" right="Wohin das Übriggebliebene floss">
         <SavingsByMonth data={data} />
-      </ChartCard>
+      </Card>
 
       {data.accounts.some(a => a.zone !== 'rental') && (
-        <ChartCard title="Spar- und Anlagekonten" subtitle="Flüsse im Zeitraum und Stand">
+        <Card title="Spar- und Anlagekonten" right="Flüsse im Zeitraum und Stand">
           <AccountsTable data={data} />
-        </ChartCard>
+        </Card>
       )}
 
       <RentalCard data={data} />

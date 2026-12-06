@@ -1,54 +1,37 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, Link } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
-import { ChartCard } from '../components/analytics/ChartCard';
+import { Card } from '../components/ui/Card';
+import { Loading } from '../components/ui/States';
+import { keepGlobalSearch } from '../lib/urlState';
 
-const SankeyChart = lazy(() => import('../components/analytics/SankeyChart').then(m => ({ default: m.SankeyChart })));
 const SpendingTreemap = lazy(() => import('../components/analytics/SpendingTreemap').then(m => ({ default: m.SpendingTreemap })));
 const SpendingCalendar = lazy(() => import('../components/analytics/SpendingCalendar').then(m => ({ default: m.SpendingCalendar })));
 const CategoryTrendTable = lazy(() => import('../components/analytics/TrendViews').then(m => ({ default: m.CategoryTrendTable })));
-const SavingsChart = lazy(() => import('../components/analytics/TrendViews').then(m => ({ default: m.SavingsChart })));
 
 export const Route = createFileRoute('/analytics')({
   component: AnalyticsPage,
 });
 
-function ChartFallback() {
-  return <div className="h-[320px] flex items-center justify-center"><span className="spinner" /></div>;
-}
-
 function AnalyticsPage() {
+  const fallback = <Loading className="h-[320px]" />;
   return (
     <div className="space-y-5">
-      <ChartCard title="Kategorien im Verlauf" subtitle="Netto-Ausgaben je Monat, Erstattungen abgezogen">
-        <Suspense fallback={<ChartFallback />}>
-          <CategoryTrendTable />
-        </Suspense>
-      </ChartCard>
+      <Card title="Kategorien im Verlauf" right="Netto-Ausgaben je Monat, Erstattungen abgezogen">
+        <Suspense fallback={fallback}><CategoryTrendTable /></Suspense>
+      </Card>
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <ChartCard title="Sparquote" subtitle="Konsum, Gespartes und Rest je Monat">
-          <Suspense fallback={<ChartFallback />}>
-            <SavingsChart />
-          </Suspense>
-        </ChartCard>
-        <ChartCard title="Ausgaben nach Kategorie" subtitle="Treemap">
-          <Suspense fallback={<ChartFallback />}>
-            <SpendingTreemap />
-          </Suspense>
-        </ChartCard>
+      <Card title="Ausgaben nach Kategorie" right="Anteil je Kategorie">
+        <Suspense fallback={fallback}><SpendingTreemap /></Suspense>
+      </Card>
+
+      <Card title="Ausgaben-Kalender" right="Ausgaben je Tag">
+        <Suspense fallback={fallback}><SpendingCalendar /></Suspense>
+      </Card>
+
+      <div className="text-[12px] text-text-3">
+        Woher das Geld kam, wohin es ging und wie viel du gespart hast, zeigt{' '}
+        <Link to="/flows" search={keepGlobalSearch} className="text-accent hover:underline">Geldflüsse</Link>.
       </div>
-
-      <ChartCard title="Geldfluss" subtitle="Einnahmen → Konto → Ausgaben">
-        <Suspense fallback={<ChartFallback />}>
-          <SankeyChart />
-        </Suspense>
-      </ChartCard>
-
-      <ChartCard title="Ausgaben-Kalender" subtitle="Tagesausgaben">
-        <Suspense fallback={<ChartFallback />}>
-          <SpendingCalendar />
-        </Suspense>
-      </ChartCard>
     </div>
   );
 }

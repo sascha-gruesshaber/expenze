@@ -8,7 +8,7 @@ import {
   Filler,
   Tooltip,
 } from 'chart.js';
-import { fmt } from '../../lib/format';
+import { formatEUR } from '../../lib/format';
 import { ChartBox } from '../ChartBox';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip);
@@ -100,7 +100,7 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
               titleFont: { family: 'Bricolage Grotesque', size: 12, weight: 'bold' as const },
               bodyFont: { family: 'DM Sans', size: 11 },
               callbacks: {
-                label: (ctx) => `  ${ctx.dataset.label}: ${fmt(ctx.parsed.y)}`,
+                label: (ctx) => `  ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y)}`,
               },
             },
           },
@@ -114,7 +114,7 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
               ticks: {
                 color: '#A8A29E',
                 font: { family: 'DM Sans', size: 10 },
-                callback: (v) => fmt(v as number),
+                callback: (v) => formatEUR(v as number),
                 maxTicksLimit: 4,
               },
               grid: { color: '#F0EFEB', drawTicks: false },

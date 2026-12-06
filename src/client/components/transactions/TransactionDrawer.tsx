@@ -3,17 +3,14 @@ import { X, ArrowLeftRight, Filter, Lock, Unlock, Plus } from 'lucide-react';
 import { useUpdateTransaction, useAccounts, type Transaction } from '../../api/hooks';
 import { NewAccountDialog } from '../accounts/NewAccountDialog';
 import { TYPE_LABELS, ZONE_LABELS, zoneOf } from '../../lib/zones';
-import { fmt, fmtDate } from '../../lib/format';
+import { formatEUR, fmtDate } from '../../lib/format';
 import { CategoryTag } from './CategoryTag';
 import { SourceIcon } from './TransactionTable';
 import { useToast } from '../layout/Toast';
+import { CATEGORY_SOURCE_LABELS } from '../../lib/labels';
+import { inputCls } from '../ui/Field';
+import { SectionLabel } from '../ui/Card';
 
-const SOURCE_LABEL: Record<string, string> = {
-  user: 'von dir festgelegt',
-  ai: 'KI-Vorschlag, von dir übernommen',
-  rule: 'durch eine Regel',
-  import: 'aus der Bankdatei',
-};
 
 /** Seitenpanel mit allen Details einer Buchung. */
 export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
@@ -93,7 +90,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const ownZone = zoneOf(accounts.find(a => a.id === tx.account_id)?.account_type);
   /** Was die Umbuchung bedeutet, aus den Zonen beider Konten */
   const meaning = (() => {
-    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Mit Gegenkonto erscheint sie unter „Geldflüsse“. Ist es keine Umbuchung, entferne das Häkchen: Dann bekommt die Buchung wieder eine Kategorie.';
+    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Keine Umbuchung? Dann Häkchen raus.';
     const other = zoneOf(counter.account_type);
     if (ownZone === other) return `Beide Konten gehören zu „${ZONE_LABELS[other]}“: neutral.`;
     const [from, to] = outgoing ? [ownZone, other] : [other, ownZone];
@@ -109,10 +106,10 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
     ['Wertstellung', fmtDate(tx.value_date)],
     ['Konto', tx.account_name || tx.bank_name],
     ['Buchungsart', tx.type],
-    ['IBAN Gegenkonto', tx.counterparty_iban && <span className="font-mono text-[12px]">{tx.counterparty_iban}</span>],
+    ['IBAN des Empfängers', tx.counterparty_iban && <span className="font-mono text-[12px]">{tx.counterparty_iban}</span>],
     ['Gläubiger-ID', tx.creditor_id],
     ['Mandatsreferenz', tx.mandate_reference],
-    ['Saldo danach', tx.balance_after != null ? fmt(tx.balance_after) : null],
+    ['Saldo danach', tx.balance_after != null ? formatEUR(tx.balance_after) : null],
   ];
 
   const save = (data: Parameters<typeof update.mutate>[0], msg: string) =>
@@ -130,9 +127,9 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
       <div ref={panelRef} tabIndex={-1} className="relative w-full max-w-md h-full bg-surface shadow-card-hover overflow-y-auto animate-fade-slide-up outline-hidden">
         <div className="px-6 py-5 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="font-heading font-semibold text-[16px] text-text break-words">{tx.counterparty || '—'}</div>
+            <div className="font-heading font-semibold text-[16px] text-text break-words">{tx.counterparty || '–'}</div>
             <div className={`text-[22px] font-bold tabular-nums mt-1 ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
-              {tx.direction === 'credit' ? '+' : '−'} {fmt(tx.amount)}
+              {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
             </div>
           </div>
           <button onClick={close} className="p-1.5 rounded-lg text-text-3 hover:text-text hover:bg-surface-2" aria-label="Schließen"><X size={18} /></button>
@@ -140,24 +137,26 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
 
         <div className="px-6 py-4 space-y-5">
           {!isTransfer && <section>
-            <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-2">Kategorie</div>
+            <SectionLabel className="mb-2">Kategorie</SectionLabel>
             <div className="flex items-center gap-2">
               <CategoryTag transaction={tx} />
               <SourceIcon tx={tx} />
-              <span className="text-[12px] text-text-3">{tx.category_source ? SOURCE_LABEL[tx.category_source] : 'Herkunft unbekannt'}</span>
+              <span className="text-[12px] text-text-3">
+                {tx.category_source === 'ai' && locked ? 'Von der KI, von dir übernommen' : CATEGORY_SOURCE_LABELS[tx.category_source ?? 'none']}
+              </span>
             </div>
             <button
               onClick={() => save({ id: tx.id, category_locked: !locked }, locked ? 'Kategorie wieder freigegeben' : 'Kategorie festgeschrieben')}
               className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-text-3 hover:text-text-2"
             >
               {locked ? <Unlock size={12} /> : <Lock size={12} />}
-              {locked ? 'Freigeben (Regeln dürfen wieder ändern)' : 'Festschreiben (Regeln und KI ändern sie nicht mehr)'}
+              {locked ? 'Freigeben: Regeln und KI dürfen wieder ändern' : 'Festschreiben: Regeln und KI ändern nichts mehr'}
             </button>
           </section>}
 
           {(tx.description || tx.purpose) && (
             <section>
-              <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1">Verwendungszweck</div>
+              <SectionLabel className="mb-1">Verwendungszweck</SectionLabel>
               <div className="text-[13px] text-text-2 whitespace-pre-wrap break-words">{tx.purpose || tx.description}</div>
             </section>
           )}
@@ -187,13 +186,13 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
               />
             </label>
             <div className="mt-1">
-              <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1.5">{outgoing ? 'Geht an eigenes Konto' : 'Kommt von eigenem Konto'}</div>
+              <SectionLabel className="mb-1.5">{outgoing ? 'Geht an eigenes Konto' : 'Kommt von eigenem Konto'}</SectionLabel>
               <select
                 value={tx.transfer_account_id ?? ''}
                 onChange={(e) => e.target.value
                   ? save({ id: tx.id, transfer_account_id: Number(e.target.value) }, 'Gegenkonto gesetzt')
                   : save({ id: tx.id, transfer_account_id: null }, 'Gegenkonto entfernt')}
-                className="w-full px-3 py-2 rounded-xl bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent cursor-pointer"
+                className={`${inputCls} cursor-pointer`}
               >
                 <option value="">{isTransfer ? 'Gegenkonto unbekannt' : 'Kein eigenes Konto'}</option>
                 {accounts.filter(a => a.id !== tx.account_id).map(a => (
@@ -207,26 +206,26 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
               )}
             </div>
             <div className="text-[11px] text-text-3 mt-2">
-              {isTransfer ? meaning : 'Umbuchungen zählen in Auswertungen weder als Einnahme noch als Ausgabe.'}
+              {isTransfer ? meaning : 'Umbuchungen zählen weder als Einnahme noch als Ausgabe.'}
             </div>
           </section>
 
           <section>
-            <div className="text-[11px] uppercase tracking-wider text-text-3 font-semibold mb-1.5">Notiz</div>
+            <SectionLabel className="mb-1.5">Notiz</SectionLabel>
             <textarea
               value={note}
               onChange={(e) => { setNote(e.target.value); noteRef.current.value = e.target.value; }}
               onBlur={flushNote}
               rows={3}
               placeholder="z. B. „Geschenk für Oma“, „wird erstattet“…"
-              className="w-full bg-surface-2 border border-border rounded-xl px-3 py-2 text-[13px] text-text outline-hidden focus:border-accent"
+              className={inputCls}
             />
           </section>
 
           {tx.counterparty && onFilterCounterparty && (
             <button
               onClick={() => { onFilterCounterparty(tx.counterparty!); close(); }}
-              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border text-[13px] text-text-2 hover:bg-surface-2"
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-border-2 text-[13px] text-text-2 hover:bg-surface-2"
             >
               <Filter size={14} /> Alle Buchungen von „{tx.counterparty}“
             </button>

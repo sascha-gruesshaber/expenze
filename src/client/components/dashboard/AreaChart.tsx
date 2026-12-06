@@ -9,7 +9,7 @@ import {
   Tooltip,
   Legend,
 } from 'chart.js';
-import { fmt, formatEUR } from '../../lib/format';
+import { formatEUR } from '../../lib/format';
 import { ChartBox } from '../ChartBox';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip, Legend);
@@ -119,7 +119,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               boxPadding: 4,
               cornerRadius: 10,
               callbacks: {
-                label: (ctx) => `  ${ctx.dataset.label}: ${fmt(ctx.parsed.y)}`,
+                label: (ctx) => `  ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y)}`,
               },
             },
           },

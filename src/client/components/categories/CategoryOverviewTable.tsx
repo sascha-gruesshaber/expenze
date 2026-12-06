@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Pencil, Trash2, Check, X, Archive } from 'lucide-react';
 import { useCategoryOverview, useCategoryRules, useCreateCategoryRule, useUpdateCategoryMeta, type CategoryOverview } from '../../api/hooks';
-import { fmt } from '../../lib/format';
+import { formatEUR } from '../../lib/format';
 import { useToast } from '../layout/Toast';
 import { RuleList } from './RuleList';
 import { RuleForm } from './RuleForm';
@@ -87,10 +87,10 @@ export function CategoryOverviewTable({ filters }: Props) {
               />
               <div className="text-[13px] text-text-2 text-right">{cat.tx_count}</div>
               <div className="text-[13px] text-exp-red text-right font-medium">
-                {cat.total_debit > 0 ? fmt(cat.total_debit) : '—'}
+                {cat.total_debit > 0 ? formatEUR(cat.total_debit) : '—'}
               </div>
               <div className="text-[13px] text-accent text-right font-medium">
-                {cat.total_credit > 0 ? fmt(cat.total_credit) : '—'}
+                {cat.total_credit > 0 ? formatEUR(cat.total_credit) : '—'}
               </div>
               <div className="text-[13px] text-text-2 text-right">{cat.rule_count}</div>
               <ActionButtons
@@ -128,10 +128,10 @@ export function CategoryOverviewTable({ filters }: Props) {
               <div className="flex items-center gap-3 mt-2 text-[12px] flex-wrap">
                 <span className="text-text-2">{cat.tx_count} Buch.</span>
                 {cat.total_debit > 0 && (
-                  <span className="text-exp-red font-medium">&minus; {fmt(cat.total_debit)}</span>
+                  <span className="text-exp-red font-medium">&minus; {formatEUR(cat.total_debit)}</span>
                 )}
                 {cat.total_credit > 0 && (
-                  <span className="text-accent font-medium">+ {fmt(cat.total_credit)}</span>
+                  <span className="text-accent font-medium">+ {formatEUR(cat.total_credit)}</span>
                 )}
                 {cat.rule_count > 0 && (
                   <span className="text-text-3">{cat.rule_count} Regeln</span>

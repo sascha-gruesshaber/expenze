@@ -1,10 +1,9 @@
 import { ResponsiveCalendar } from '@nivo/calendar';
-import { nivoTheme, CALENDAR_COLORS, fmtEuro } from '../../lib/nivoTheme';
+import { nivoTheme, CALENDAR_COLORS, C } from '../../lib/colors';
+import { MONTHS_SHORT, eur0, fmtDate } from '../../lib/format';
 import { useDailySpending, useSummary } from '../../api/hooks';
 import { useFilters } from '../../lib/filterContext';
-
-const DAY_LABELS = ['', 'Mo', '', 'Mi', '', 'Fr', ''];
-const MONTH_LABELS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+import { EmptyState, Loading } from '../ui/States';
 
 export function SpendingCalendar() {
   const { filters } = useFilters();
@@ -13,44 +12,39 @@ export function SpendingCalendar() {
   const year = filters.year || summary?.stats?.latest?.slice(0, 4) || String(new Date().getFullYear());
   const { data = [], isLoading } = useDailySpending({ ...filters, year });
 
-  if (isLoading) {
-    return <div className="h-[200px] flex items-center justify-center"><span className="spinner" />Lade Kalender...</div>;
-  }
-
-  if (data.length === 0) {
-    return <div className="h-[200px] flex items-center justify-center text-text-3 text-sm">Keine Daten</div>;
-  }
+  if (isLoading) return <Loading className="h-[200px]" />;
+  if (data.length === 0) return <EmptyState title={`Keine Ausgaben in ${year}`} className="h-[200px]" />;
 
   const maxValue = Math.max(...data.map(d => d.value), 1);
 
   return (
     <div className="overflow-x-auto -mx-4 md:mx-0 px-4 md:px-0">
-    <div className="h-[200px] min-w-[700px]">
-      <ResponsiveCalendar
-        data={data}
-        theme={nivoTheme}
-        from={`${year}-01-01`}
-        to={`${year}-12-31`}
-        emptyColor="#F0EFEB"
-        colors={CALENDAR_COLORS}
-        minValue={0}
-        maxValue={maxValue}
-        margin={{ top: 20, right: 20, bottom: 10, left: 30 }}
-        yearSpacing={40}
-        monthBorderWidth={0}
-        monthSpacing={4}
-        dayBorderWidth={1}
-        dayBorderColor="#FFFFFF"
-        daySpacing={2}
-        monthLegend={(_year: number, _month: number, date: Date) => MONTH_LABELS[date.getMonth()]}
-        tooltip={({ day, value }: any) => (
-          <div className="bg-white border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
-            <div className="text-text-2">{new Date(day).toLocaleDateString('de-DE', { day: '2-digit', month: 'short', year: 'numeric' })}</div>
-            <strong>{value != null ? fmtEuro(value) : 'Keine Ausgaben'}</strong>
-          </div>
-        )}
-      />
-    </div>
+      <div className="h-[200px] min-w-[700px]">
+        <ResponsiveCalendar
+          data={data}
+          theme={nivoTheme}
+          from={`${year}-01-01`}
+          to={`${year}-12-31`}
+          emptyColor={C.surface2}
+          colors={CALENDAR_COLORS}
+          minValue={0}
+          maxValue={maxValue}
+          margin={{ top: 20, right: 20, bottom: 10, left: 30 }}
+          yearSpacing={40}
+          monthBorderWidth={0}
+          monthSpacing={4}
+          dayBorderWidth={1}
+          dayBorderColor={C.surface}
+          daySpacing={2}
+          monthLegend={(_year, _month, date) => MONTHS_SHORT[date.getMonth()]}
+          tooltip={({ day, value }) => (
+            <div className="bg-surface border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
+              <div className="text-text-2">{fmtDate(day)}</div>
+              <strong>{value != null ? eur0(Number(value)) : 'Keine Ausgaben'}</strong>
+            </div>
+          )}
+        />
+      </div>
     </div>
   );
 }

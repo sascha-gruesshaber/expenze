@@ -1,5 +1,5 @@
 import { ArrowUpRight, ArrowDownLeft } from 'lucide-react';
-import { fmt, fmtDate } from '../../lib/format';
+import { formatEUR, fmtDate } from '../../lib/format';
 import type { Transaction } from '../../api/hooks';
 
 interface RecentTransactionsProps {
@@ -46,7 +46,7 @@ export function RecentTransactions({ transactions }: RecentTransactionsProps) {
                 isCredit ? 'text-accent' : 'text-exp-red'
               }`}
             >
-              {isCredit ? '+' : '-'}{fmt(Math.abs(tx.amount || 0))}
+              {isCredit ? '+' : '-'}{formatEUR(Math.abs(tx.amount || 0))}
             </div>
           </div>
         );
