@@ -1365,16 +1365,32 @@ export function useFlowSummary(filters: { year?: string; month?: string; dateFro
   });
 }
 
+export interface CandidateBooking {
+  id: number; date: string | null; amount: number; direction: 'debit' | 'credit';
+  counterparty: string | null; purpose: string | null; category: string | null; account: string | null;
+}
+
 export interface AccountCandidate {
   key: string; name: string; iban: string | null; count: number; out: number; in: number;
   first_date: string | null; last_date: string | null; categories: string[];
+  /** Die letzten Buchungen an diesen Empfänger, neueste zuerst */
+  recent: CandidateBooking[];
 }
 
-/** Gegenkonten aus den Buchungen, die eigene Konten sein könnten. */
+/** Gegenkonten aus den Buchungen, die eigene Konten sein könnten; `ignored` sind die ausgeblendeten. */
 export function useAccountCandidates() {
-  return useQuery<{ items: AccountCandidate[] }>({
+  return useQuery<{ items: AccountCandidate[]; ignored: { key: string; name: string }[] }>({
     queryKey: ['flows', 'candidates'],
     queryFn: () => apiFetch('/flows/candidates'),
+  });
+}
+
+/** Vorschlag ausblenden („kein eigenes Konto“) oder wieder anzeigen. */
+export function useIgnoreCandidate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { key: string; name?: string; ignored: boolean }) => apiPost('/flows/candidates/ignore', v),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['flows', 'candidates'] }),
   });
 }
 
