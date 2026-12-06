@@ -92,7 +92,7 @@ function DashboardPage() {
     <div className="space-y-5">
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <TrendStatCard label={`Einnahmen ${periodLabel}`} value={income} previousValue={prevIncome || undefined} color="green" icon={<ArrowDownLeft size={20} />} />
-        <TrendStatCard label={`Ausgaben ${periodLabel}`} value={expenses} previousValue={prevExpenses || undefined} color="red" icon={<ArrowUpRight size={20} />} />
+        <TrendStatCard label={`Ausgaben ${periodLabel}`} value={expenses} previousValue={prevExpenses || undefined} risingIsBad color="red" icon={<ArrowUpRight size={20} />} />
         <TrendStatCard label={months > 1 ? `Überschuss (Ø ${Math.round(balance / months).toLocaleString('de-DE')} € / Monat)` : 'Überschuss'} value={balance} color={balance >= 0 ? 'green' : 'red'} icon={<Wallet size={20} />} />
         <TrendStatCard label="Fixkosten pro Monat" value={recurring?.monthly_total ?? 0} color="blue" icon={<Repeat size={20} />} />
       </div>

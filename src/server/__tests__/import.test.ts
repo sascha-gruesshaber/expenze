@@ -185,6 +185,19 @@ describe('Import: Konto, Abbruch, Sackgassen', () => {
     expect((await prisma.transaction.findFirstOrThrow({ where: { counterparty: 'ALDI' } })).amount).toBe(8.4);
   });
 
+  it('hält eine gleiche Buchung bei einer anderen Bank nicht für eine Dublette, wenn die Datei kein Konto nennt', async () => {
+    const { planDuplicates } = await import('../importManager.js');
+    const { prisma } = await import('../prisma.js');
+    const tx = (bank: string) => ({ account_number: 'unknown', iban: null, bank_name: bank, bu_date: '2025-01-15', amount: 12.5, direction: 'debit', hash: `h-${bank}` }) as any;
+    const a = await seedAccount({ name: 'A', bank: 'Bank A', iban: '' });
+    const first = await planDuplicates([tx('Bank A')], 'test-user-id');
+    await seedTransaction(a.id, { bu_date: '2025-01-15', amount: 12.5, dedup_key: first.dedupKeys[0] });
+    expect(await prisma.transaction.count()).toBe(1);
+
+    expect((await planDuplicates([tx('Bank A')], 'test-user-id')).isDuplicate).toEqual([true]);
+    expect((await planDuplicates([tx('Bank B')], 'test-user-id')).isDuplicate).toEqual([false]);
+  });
+
   it('überspringt Zeilen ohne lesbaren Betrag', async () => {
     await noAccountTemplate();
     const id = await upload([noAccountCsv('-12,50'), '16.01.2025;ALDI;Einkauf;'].join('\n'));

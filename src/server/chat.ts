@@ -4,7 +4,7 @@ import { accountStates, flowSummary, rangeFromQuery } from './flows.js';
 import { createOpenaiChat } from '@tanstack/ai-openai';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
-import { getModelForUser, getApiKeyForUser, isZdrSupported, OPENROUTER_BASE } from './ai.js';
+import { getModelForUser, getApiKeyForUser, assertZdrModel, ZDR_PROVIDER, OPENROUTER_BASE } from './ai.js';
 import { serialize, excludeTransfersSql } from './sqlHelpers.js';
 import { buildTransactionFilter } from './transactionRoutes.js';
 import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory, type Scope } from './insights.js';
@@ -381,7 +381,8 @@ export function buildTools(userId: string) {
       ids = await filteredIds(q, userId);
     }
     const txs = await prisma.transaction.findMany({
-      where: { id: { in: ids }, account: { userId } },
+      // Umbuchungen zählen in keiner Kategorie; eine Kategorie würde eine offene Umbuchung zur Ausgabe machen
+      where: { id: { in: ids }, account: { userId }, is_transfer: false },
       select: { id: true, bu_date: true, counterparty: true, amount: true, direction: true, category: true, category_locked: true },
       orderBy: { bu_date: 'desc' },
     });
@@ -448,11 +449,16 @@ export function buildTools(userId: string) {
       reason: z.string().optional(),
     }),
   }).server(safeU('proposeBudget', async (raw) => {
-    const amount = Number(String(raw.amount).replace(',', '.'));
-    if (!raw.category || !(amount > 0)) return { error: 'category und positiver amount nötig' };
+    // „1.200“ und „1.200,50“ sind deutsche Schreibweise, „12.50“ ein Dezimalpunkt
+    const text = String(raw.amount).replace(/[€\s]/g, '');
+    const german = text.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(text);
+    const amount = Number(german ? text.replace(/\./g, '').replace(',', '.') : text);
+    const category = str(raw.category)?.trim();
+    if (!category || !(amount > 0) || !Number.isFinite(amount)) return { error: 'category und positiver amount nötig' };
+    if (!(await prisma.category.findFirst({ where: { userId, name: category } }))) return { error: `Kategorie „${category}“ gibt es nicht` };
     const ov = await monthOverview(userId);
-    const c = ov.categories.find(x => x.category === raw.category);
-    return { proposal: 'budget', category: String(raw.category), amount: r2(amount), avg: c?.avg ?? 0, current_budget: c?.budget ?? null, reason: str(raw.reason) || null };
+    const c = ov.categories.find(x => x.category === category);
+    return { proposal: 'budget', category, amount: r2(amount), avg: c?.avg ?? 0, current_budget: c?.budget ?? null, reason: str(raw.reason) || null };
   }));
 
   const readTools = { queryTransactions, aggregate, comparePeriods, getRecurring, getAnomalies, getMonthOverview, getBalance, getAccounts, getSavingsFlows, getBudgets };
@@ -466,10 +472,12 @@ export function buildTools(userId: string) {
     const transfers = args.include_transfers ? '' : excludeTransfersSql();
     const rows: any[] = await prisma.$queryRawUnsafe(
       `SELECT t.bu_date as date, t.amount, t.direction, t.counterparty, COALESCE(t.category, 'Sonstiges') as category, t.account_id, a.name as account,
-         SUBSTR(COALESCE(t.purpose, t.description, ''), 1, 80) as purpose${FROM}${where}${transfers} ORDER BY t.bu_date ASC LIMIT 3000`,
+         SUBSTR(COALESCE(t.purpose, t.description, ''), 1, 80) as purpose, t.is_transfer${FROM}${where}${transfers} ORDER BY t.bu_date ASC LIMIT ${MAX_SCRIPT_ROWS + 1}`,
       ...params,
     );
-    return serialize(rows).map((r: any) => ({ ...r, amount: r2(r.amount) }));
+    // Nie still mit einem Teil rechnen: Das Skript soll den Filter eingrenzen
+    if (rows.length > MAX_SCRIPT_ROWS) throw new Error(`Mehr als ${MAX_SCRIPT_ROWS} Buchungen: bitte Zeitraum oder Filter eingrenzen (z. B. je Jahr abfragen).`);
+    return serialize(rows).map((r: any) => ({ ...r, amount: r2(r.amount), is_transfer: !!Number(r.is_transfer) }));
   };
   const call = (t: any) => (args: any) => t.execute(args);
   const fns: Record<string, (a: any) => Promise<unknown>> = {
@@ -559,6 +567,9 @@ Antwortstil:
 - Schließe bei Analysen mit höchstens einer konkreten, datenbasierten Beobachtung oder Folgefrage ab.`;
 }
 
+/** Obergrenze für `transactions()` im Analyse-Skript (Sandbox hat 64 MB). */
+const MAX_SCRIPT_ROWS = 20000;
+
 // ── POST /api/chat ──────────────────────────────────────────────────
 
 chatRouter.post('/chat', async (req: Request, res: Response) => {
@@ -587,9 +598,10 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
         ? { ...m, content: m.content.slice(0, 600) + ' … (gekürzt)' }
         : m);
     const model = await getModelForUser(userId);
-    // Wie bei den übrigen KI-Aufrufen: ZDR-fähige Modelle nur über Anbieter ohne Datenspeicherung routen
-    const zdr = await isZdrSupported(model);
-    console.log('[Chat] Request from user', userId, '| model:', model, '| zdr:', zdr, '| messages:', messages.length);
+    // Wie bei den übrigen KI-Aufrufen: Bankdaten gehen nur an Anbieter ohne Datenspeicherung. Die Vorgabe geht
+    // immer mit, auch wenn die ZDR-Liste gerade nicht abrufbar ist; ein Modell ohne ZDR wird abgelehnt.
+    try { await assertZdrModel(model); } catch (err: any) { res.status(400).json({ error: err.message }); return; }
+    console.log('[Chat] Request from user', userId, '| model:', model, '| messages:', messages.length);
 
     const adapter = createOpenaiChat(model as any, apiKey, { baseURL: OPENROUTER_BASE });
     const abortController = new AbortController();
@@ -603,7 +615,7 @@ chatRouter.post('/chat', async (req: Request, res: Response) => {
       systemPrompts: [await buildSystemPrompt(userId)],
       abortController,
       // OpenRouter-Routing; wird unverändert in den Request übernommen
-      ...(zdr ? { modelOptions: { provider: { zdr: true } } as any } : {}),
+      modelOptions: { provider: ZDR_PROVIDER } as any,
     });
 
     const sseResponse = toServerSentEventsResponse(stream, { abortController });

@@ -19,10 +19,14 @@ export function serialize<T>(data: T): T {
 // Auto-create category in table if it doesn't exist (user-scoped)
 export async function ensureCategoryExists(name: string, userId: string) {
   const existing = await prisma.category.findFirst({ where: { name, userId } });
-  if (!existing) {
+  if (existing) return;
+  try {
     await prisma.category.create({
       data: { name, is_default: false, userId, created_at: new Date().toISOString() },
     });
+  } catch (e: any) {
+    // Zwei gleichzeitige Anfragen (z. B. „Alle annehmen“): Die andere war schneller, die Kategorie gibt es
+    if (e?.code !== 'P2002') throw e;
   }
 }
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, seedCategory } from './helpers.js';
+import { prisma } from '../prisma.js';
 
 // setup.ts ersetzt chat.js durch einen leeren Router – hier das echte Modul
 const real = await vi.importActual<typeof import('../chat.js')>('../chat.js');
@@ -79,6 +80,21 @@ describe('Chat-Tools', () => {
     const page = await api().get('/api/transactions/page?category=Versicherungen');
     expect(page.body.total).toBe(0);
     expect((await api().get('/api/category-rules')).body.filter((r: any) => r.pattern === 'HUK')).toHaveLength(0);
+  });
+
+  it('schlägt für Umbuchungen keine Kategorie vor und liest Beträge in deutscher Schreibweise', async () => {
+    await seedCategory('Versicherungen');
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { counterparty: 'HUK Coburg' });
+    const transfer = await seedTransaction(acc.id, { counterparty: 'HUK Depot' });
+    await prisma.transaction.update({ where: { id: transfer.id }, data: { is_transfer: true } });
+    const t = tools();
+    expect(await t.proposeCategoryChange({ search: 'HUK', new_category: 'Versicherungen' })).toMatchObject({ count: 1 });
+
+    expect(await t.proposeBudget({ category: 'Versicherungen', amount: '1.200' })).toMatchObject({ proposal: 'budget', amount: 1200 });
+    expect(await t.proposeBudget({ category: ' Versicherungen ', amount: '1.200,50' })).toMatchObject({ category: 'Versicherungen', amount: 1200.5 });
+    expect(await t.proposeBudget({ category: 'Versicherungen', amount: '12.50' })).toMatchObject({ amount: 12.5 });
+    expect(await t.proposeBudget({ category: 'Gibtsnicht', amount: 50 })).toHaveProperty('error');
   });
 
   it('System-Prompt nennt Konten, Kategorien und Datenbereich', async () => {

@@ -154,7 +154,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
           <div className="flex items-start gap-3 mb-3">
             <Brain size={18} className="text-exp-amber shrink-0 mt-0.5" />
             <div className="text-[12px] text-text-2 leading-relaxed">
-              {job.consent_reason === 'pdf' ? (
+              {job.consent_reason?.startsWith('pdf') ? (
                 <>Für den Import dieser PDF-Datei wird der <span className="font-medium text-text">gesamte Inhalt</span> an einen KI-Dienst (OpenRouter) gesendet, um die Buchungen auszulesen.</>
               ) : (
                 <>Für diese CSV-Datei gibt es noch keine Vorlage. Zur Erkennung werden die <span className="font-medium text-text">ersten Zeilen</span> an einen KI-Dienst (OpenRouter) gesendet.</>

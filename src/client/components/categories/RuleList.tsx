@@ -51,7 +51,7 @@ export function RuleList({ rules, category }: RuleListProps) {
                 <code className="text-[12px] text-text font-mono break-all">{rule.pattern}</code>
                 <div className="flex gap-2 mt-0.5">
                   <span className="text-[10px] text-text-3">
-                    {rule.match_type === 'regex' ? 'Regex' : 'Stichwort'}
+                    {rule.match_type === 'regex' ? 'Regex' : rule.match_type === 'exact' ? 'Exakt' : 'Stichwort'}
                   </span>
                   <span className="text-[10px] text-text-3">
                     {({ description: 'Beschreibung', counterparty: 'Empfänger', counterparty_iban: 'IBAN', creditor_id: 'Gläubiger-ID' } as Record<string, string>)[rule.match_field] ?? 'Beides'}

@@ -8,6 +8,8 @@ interface TrendStatCardProps {
   color: 'green' | 'red' | 'blue' | 'amber' | 'purple';
   icon: React.ReactNode;
   isCurrency?: boolean;
+  /** Bei Ausgaben ist ein Anstieg schlecht: Farben der Veränderung umdrehen */
+  risingIsBad?: boolean;
 }
 
 const colorMap = {
@@ -45,6 +47,7 @@ export function TrendStatCard({
   color,
   icon,
   isCurrency = true,
+  risingIsBad = false,
 }: TrendStatCardProps) {
   const c = colorMap[color];
 
@@ -65,11 +68,11 @@ export function TrendStatCard({
         {previousValue !== undefined && previousValue !== 0 && (
           <div
             className={`flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg ${
-              trend === 'up'
-                ? 'text-accent bg-accent/8'
-                : trend === 'down'
-                  ? 'text-exp-red bg-exp-red/8'
-                  : 'text-text-3 bg-surface-2'
+              trend === 'flat'
+                ? 'text-text-3 bg-surface-2'
+                : (trend === 'up') !== risingIsBad
+                  ? 'text-accent bg-accent/8'
+                  : 'text-exp-red bg-exp-red/8'
             }`}
           >
             {trend === 'up' ? (
@@ -79,7 +82,7 @@ export function TrendStatCard({
             ) : (
               <Minus size={12} />
             )}
-            {Math.abs(pct).toFixed(1)}%
+            {Math.abs(pct).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %
           </div>
         )}
       </div>

@@ -141,6 +141,7 @@ function AccountTab({ toast }: { toast: (msg: string, type?: 'error') => void })
   }
 
   async function handleDeletePasskey(id: string) {
+    if (!confirm('Passkey löschen? Mit diesem Gerät kannst du dich danach nicht mehr anmelden.')) return;
     setError(''); setSuccess(''); setDeleting(id);
     try { await authClient.passkey.deletePasskey({ id }); setSuccess('Passkey gelöscht'); await loadPasskeys(); }
     catch { setError('Passkey konnte nicht gelöscht werden'); }
@@ -242,6 +243,7 @@ function AiTab({ toast }: { toast: (msg: string, type?: 'error') => void }) {
   }
 
   function handleDeleteApiKey() {
+    if (!confirm('API-Key entfernen? KI-Funktionen (Import von PDFs, Vorschläge, Chat) laufen dann nicht mehr.')) return;
     deleteApiKey.mutate(undefined, {
       onSuccess: () => toast('API-Key entfernt'),
       onError: (err) => toast('Fehler: ' + err.message, 'error'),

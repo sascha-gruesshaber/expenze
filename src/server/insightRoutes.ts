@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { zoneFlowsByMonth } from './flows.js';
 import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { upsertSetting } from './sqlHelpers.js';
@@ -117,6 +118,8 @@ router.post('/insights/review', handle(async (req, res) => {
   // Hochrechnen erst ab der Monatsmitte; nach wenigen Tagen ist sie bedeutungslos (2 Tage × 15 ≠ Monat)
   const canProject = running && ov.progress >= 0.5;
   const saldo = ov.income - ov.expenses;
+  // Was aufs Mietkonto fließt, ist weder Konsum noch gespart (wie in der Geldfluss-Auswertung)
+  const rental = (await zoneFlowsByMonth(userId)).get(ov.month)?.rental ?? 0;
   const avgExpenses = ov.categories.reduce((s, c) => s + c.avg, 0);
   const projectedExpenses = ov.categories.reduce((s, c) => s + c.projected, 0);
   const significant = ov.categories.filter(c => c.spent > 0 || c.budget)
@@ -130,7 +133,8 @@ router.post('/insights/review', handle(async (req, res) => {
     einnahmen: r0(ov.income),
     ausgaben: r0(ov.expenses),
     saldo: r0(saldo),
-    sparquote_prozent: ov.income > 0 ? r0((saldo / ov.income) * 100) : null,
+    zuschuss_vermietung: r0(rental),
+    sparquote_prozent: ov.income > 0 ? r0(((saldo - rental) / ov.income) * 100) : null,
     ausgaben_hochrechnung_monatsende: canProject ? r0(projectedExpenses) : null,
     ausgaben_schnitt_6_monate: r0(avgExpenses),
     vormonat: { einnahmen: r0(prev.income), ausgaben: r0(prev.expenses), saldo: r0(prev.income - prev.expenses) },

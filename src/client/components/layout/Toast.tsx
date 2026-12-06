@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 export interface ToastAction {
@@ -42,6 +42,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ id: s.id + 1, message, type, actions, visible: true }));
     timer.current = setTimeout(hide, opts.duration ?? (actions.length ? 8000 : 3000));
   }, [hide]);
+
+  // Fehler aus Änderungen ohne eigene Meldung (siehe main.tsx)
+  useEffect(() => {
+    const onError = (e: Event) => toast(String((e as CustomEvent).detail), 'error');
+    window.addEventListener('app:error', onError);
+    return () => window.removeEventListener('app:error', onError);
+  }, [toast]);
 
   const interactive = state.visible && state.actions.length > 0;
 

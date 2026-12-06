@@ -34,7 +34,7 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
 
     const attempt = async (hint?: string) => {
       const conv = await convertPdfToCsv(pdfText, filename, callAi, hint);
-      const parser = await getParserByTemplateId(conv.csv, 'pdf-generic');
+      const parser = await getParserByTemplateId(conv.csv, 'pdf-generic', userId);
       if (!parser) {
         throw new Error('KI konnte keine Transaktionen aus der PDF extrahieren. Bitte manuell als CSV importieren.');
       }
@@ -90,8 +90,8 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   // Non-PDF path (CSV, MT940, CAMT.052)
   const rawText = decodeBuffer(buffer);
   const parser = templateId
-    ? await getParserByTemplateId(rawText, templateId)
-    : await detectParser(rawText);
+    ? await getParserByTemplateId(rawText, templateId, userId)
+    : await detectParser(rawText, userId);
 
   if (parser) {
     const transactions = parser.parse(rawText, filename);
@@ -124,13 +124,13 @@ export async function parseFile(buffer: Buffer, filename: string, templateId?: s
   throw new Error('Unbekanntes Dateiformat – Datei konnte keinem Parser zugeordnet werden.');
 }
 
-export async function detectTemplates(buffer: Buffer, filename: string): Promise<{ id: string; name: string }[]> {
+export async function detectTemplates(buffer: Buffer, filename: string, userId?: string): Promise<{ id: string; name: string }[]> {
   const ext = filename.toLowerCase().split('.').pop() || '';
   if (ext === 'pdf') {
     return [{ id: 'pdf-generic', name: 'PDF Import (KI)' }];
   }
   if (!SUPPORTED_EXTENSIONS.has(ext)) return [];
   const rawText = decodeBuffer(buffer);
-  const matches = await detectAllParsers(rawText);
+  const matches = await detectAllParsers(rawText, userId);
   return matches.map(m => ({ id: m.id, name: m.name }));
 }
