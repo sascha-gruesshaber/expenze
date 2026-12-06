@@ -23,11 +23,12 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
   const [showIgnored, setShowIgnored] = useState(false);
   const ignore = useIgnoreCandidate();
   const { toast } = useToast();
+  // Alle Hooks vor dem frühen return: sonst bricht React ab, sobald die Liste leer wird oder sich füllt
+  const release = useReleaseCandidate();
+  const assign = useAssignCandidate();
 
   if (items.length === 0 && ignored.length === 0) return null;
 
-  const release = useReleaseCandidate();
-  const assign = useAssignCandidate();
   const busy = ignore.isPending || release.isPending || assign.isPending;
   const onError = (e: unknown) => toast((e as Error).message, 'error');
   const n = (count: number) => `${count} ${count === 1 ? 'Buchung' : 'Buchungen'}`;
