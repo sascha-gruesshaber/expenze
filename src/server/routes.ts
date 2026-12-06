@@ -597,6 +597,8 @@ router.get('/categories/overview', async (req: Request, res: Response) => {
       INNER JOIN bank_accounts a ON t.account_id = a.id
       WHERE 1=1
     `;
+    // Umbuchungen gehören zu keiner Kategorie (technisch stehen sie unter „Sonstiges“)
+    sql += excludeTransfersSql();
     const params: any[] = [];
     sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
     if (year) { sql += ` AND strftime('%Y', t.bu_date) = ?`; params.push(year); }

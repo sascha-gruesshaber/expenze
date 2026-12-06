@@ -97,7 +97,7 @@ export function CandidateList({ items, ignored, onCreate }: {
                             <div className="sm:hidden text-[11px] text-text-3 tabular-nums">{t.date ? fmtDate(t.date) : '–'}</div>
                             <div className="text-text break-words">{t.purpose || t.counterparty || '–'}</div>
                             <div className="text-[11px] text-text-3 break-words">
-                              {[t.account, t.category].filter(Boolean).join(' · ')}
+                              {t.account}
                             </div>
                           </div>
                           <div className={`shrink-0 tabular-nums font-medium ${t.direction === 'credit' ? 'text-accent' : 'text-text'}`}>

@@ -29,7 +29,8 @@ export async function buildTransactionFilter(q: Record<string, string | undefine
   if (q.dateFrom) { where += ' AND t.bu_date >= ?'; params.push(q.dateFrom); }
   if (q.dateTo) { where += ' AND t.bu_date <= ?'; params.push(q.dateTo); }
   if (q.direction) { where += ' AND t.direction = ?'; params.push(q.direction); }
-  if (q.category) { where += ' AND t.category = ?'; params.push(q.category); }
+  // Umbuchungen gehören zu keiner Kategorie (technisch stehen sie unter „Sonstiges“)
+  if (q.category) { where += ' AND t.category = ? AND t.is_transfer = 0'; params.push(q.category); }
   if (q.counterparty) { where += ' AND t.counterparty = ?'; params.push(q.counterparty); }
   if (q.search) {
     const like = `%${q.search}%`;
