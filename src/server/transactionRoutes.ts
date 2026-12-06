@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { prisma } from './prisma.js';
 import { serialize, ensureCategoryExists, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
+import { isTransferCategory, releaseRecategorizedTransfers } from './flows.js';
 
 const router = Router();
 const getUserId = (req: Request) => (req as any).userId as string;
@@ -150,6 +151,11 @@ router.patch('/transactions/:id', async (req: Request, res: Response) => {
       if (!is_transfer) data.transfer_account_id = null;
     }
     if (typeof category_locked === 'boolean') data.category_locked = category_locked;
+    // Eine andere Kategorie als „Umbuchung“ hebt die Markierung auf, solange kein Gegenkonto dranhängt
+    if (data.category && data.is_transfer === undefined && tx.is_transfer && tx.transfer_account_id == null
+      && data.transfer_account_id == null && !(await isTransferCategory(userId, data.category))) {
+      Object.assign(data, { is_transfer: false, transfer_locked: true });
+    }
     const updated = await prisma.transaction.update({ where: { id }, data });
     res.json(updated);
   } catch (err: any) {
@@ -190,6 +196,8 @@ router.post('/transactions/bulk', async (req: Request, res: Response) => {
     }
     if (Object.keys(data).length === 0) { res.status(400).json({ error: 'Keine Änderung angegeben' }); return; }
     const result = await prisma.transaction.updateMany({ where: { id: { in: ownIds } }, data });
+    // Eine andere Kategorie als „Umbuchung“ hebt die Markierung auf, solange kein Gegenkonto dranhängt
+    if (category && typeof is_transfer !== 'boolean') await releaseRecategorizedTransfers(userId, ownIds);
     res.json({ success: true, updated: result.count, previous: own });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

@@ -10,7 +10,7 @@ import { prisma } from './prisma.js';
 import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
 import { resetBusyParsers } from './pdfLearning.js';
-import { detectTransfers } from './flows.js';
+import { detectTransfers, releaseRecategorizedTransfers } from './flows.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -76,6 +76,7 @@ async function migrateOrphanedData() {
     // Seed/backfill default categories + rules for all users
     for (const user of users) {
       await seedDefaultCategoriesForUser(user.id, user.email);
+      await releaseRecategorizedTransfers(user.id).catch(e => console.error('Umbuchungen freigeben:', e));
       await detectTransfers(user.id).catch(e => console.error('Transfer-Erkennung:', e));
     }
   } catch (e) {

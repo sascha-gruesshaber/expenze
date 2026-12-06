@@ -204,6 +204,32 @@ export async function detectTransfers(userId: string): Promise<number> {
   return link.size;
 }
 
+/** Ist die Kategorie eine Umbuchungskategorie des Nutzers? */
+export async function isTransferCategory(userId: string, category: string): Promise<boolean> {
+  return !!(await prisma.category.findFirst({ where: { userId, name: category, category_type: 'transfer' }, select: { id: true } }));
+}
+
+/**
+ * Buchungen, die als Umbuchung markiert sind, aber kein Gegenkonto haben, und denen der Nutzer eine
+ * andere Kategorie als eine Umbuchungskategorie gegeben hat: Die Kategorie gilt, die Markierung fällt
+ * weg und bleibt weg (transfer_locked). Ohne `ids` für alle Buchungen des Nutzers (Bestand).
+ */
+export async function releaseRecategorizedTransfers(userId: string, ids?: number[]): Promise<number> {
+  const transferCats = (await prisma.category.findMany({ where: { userId, category_type: 'transfer' }, select: { name: true } })).map(c => c.name);
+  const r = await prisma.transaction.updateMany({
+    where: {
+      account: { userId },
+      ...(ids ? { id: { in: ids } } : { transfer_locked: false }),
+      is_transfer: true,
+      transfer_account_id: null,
+      category_source: 'user',
+      category: { not: null, notIn: transferCats },
+    },
+    data: { is_transfer: false, transfer_locked: true },
+  });
+  return r.count;
+}
+
 /**
  * Löst die Verknüpfungen zu einem Konto. Ohne includeLocked bleiben vom Nutzer gesetzte bestehen
  * (für geänderte Erkennungsregeln), mit includeLocked alle (Konto wird gelöscht).
