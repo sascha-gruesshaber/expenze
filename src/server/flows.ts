@@ -535,9 +535,39 @@ export async function flowSummary(userId: string, range: FlowRange = {}) {
 
 // ── Vorschläge: Gegenkonten, die eigene Konten sein könnten ─────────
 
+const IGNORED_KEY = 'flow_ignored_candidates';
+const RECENT_PER_CANDIDATE = 8;
+
+export interface IgnoredCandidate { key: string; name: string }
+
+/** Vorschläge, die der Nutzer ausgeblendet hat („kein eigenes Konto“). */
+export async function ignoredCandidates(userId: string): Promise<IgnoredCandidate[]> {
+  const row = await prisma.setting.findFirst({ where: { key: IGNORED_KEY, userId } });
+  if (!row) return [];
+  try {
+    const v = JSON.parse(row.value);
+    return Array.isArray(v) ? v.filter(x => x && typeof x.key === 'string').map(x => ({ key: x.key, name: String(x.name || x.key) })) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Blendet einen Vorschlag aus (ignored = true) oder holt ihn zurück. */
+export async function setCandidateIgnored(userId: string, key: string, name: string, ignored: boolean) {
+  const list = (await ignoredCandidates(userId)).filter(c => c.key !== key);
+  if (ignored) list.push({ key, name: name || key });
+  const value = JSON.stringify(list);
+  const existing = await prisma.setting.findFirst({ where: { key: IGNORED_KEY, userId } });
+  if (existing) await prisma.setting.update({ where: { id: existing.id }, data: { value } });
+  else await prisma.setting.create({ data: { key: IGNORED_KEY, value, userId } });
+  return list;
+}
+
 /**
  * Empfänger von Buchungen, die wie Bewegungen zu eigenen Konten aussehen (Sparkategorie,
  * Umbuchungskategorie oder als Umbuchung markiert), aber noch keinem Konto zugeordnet sind.
+ * Jeder Vorschlag bringt seine letzten Buchungen mit, damit erkennbar ist, was dahintersteckt.
+ * Ausgeblendete Vorschläge fehlen in `items` und stehen in `ignored`.
  */
 export async function accountCandidates(userId: string) {
   const cats = await prisma.category.findMany({ where: { userId, category_type: { in: ['transfer', 'savings'] } }, select: { name: true } });
@@ -547,9 +577,13 @@ export async function accountCandidates(userId: string) {
       transfer_account_id: null,
       OR: [{ is_transfer: true }, { category: { in: cats.map(c => c.name) } }],
     },
-    select: { counterparty: true, counterparty_iban: true, amount: true, direction: true, bu_date: true, category: true },
+    select: {
+      id: true, counterparty: true, counterparty_iban: true, amount: true, direction: true, bu_date: true, category: true,
+      purpose: true, description: true, account: { select: { name: true } },
+    },
+    orderBy: [{ bu_date: 'desc' }, { id: 'desc' }],
   });
-  interface Group { iban: string | null; names: Map<string, number>; count: number; out: number; in: number; first: string; last: string; categories: Set<string> }
+  interface Group { iban: string | null; names: Map<string, number>; count: number; out: number; in: number; first: string; last: string; categories: Set<string>; recent: typeof txs }
   const groups = new Map<string, Group>();
   for (const t of txs) {
     const iban = t.counterparty_iban ? normIban(t.counterparty_iban) : null;
@@ -557,7 +591,7 @@ export async function accountCandidates(userId: string) {
     const key = iban ? `iban:${iban}` : name ? `name:${normName(name)}` : null;
     if (!key) continue;
     let g = groups.get(key);
-    if (!g) groups.set(key, g = { iban, names: new Map(), count: 0, out: 0, in: 0, first: t.bu_date || '', last: t.bu_date || '', categories: new Set() });
+    if (!g) groups.set(key, g = { iban, names: new Map(), count: 0, out: 0, in: 0, first: t.bu_date || '', last: t.bu_date || '', categories: new Set(), recent: [] });
     if (name) g.names.set(name, (g.names.get(name) || 0) + 1);
     g.count++;
     if (t.direction === 'credit') g.in += t.amount || 0; else g.out += t.amount || 0;
@@ -566,8 +600,9 @@ export async function accountCandidates(userId: string) {
       if (t.bu_date > g.last) g.last = t.bu_date;
     }
     if (t.category) g.categories.add(t.category);
+    if (g.recent.length < RECENT_PER_CANDIDATE) g.recent.push(t); // txs kommen neueste zuerst
   }
-  return [...groups.entries()]
+  const all = [...groups.entries()]
     .map(([key, g]) => ({
       key,
       name: [...g.names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || g.iban || '—',
@@ -578,7 +613,19 @@ export async function accountCandidates(userId: string) {
       first_date: g.first || null,
       last_date: g.last || null,
       categories: [...g.categories],
+      recent: g.recent.map(t => ({
+        id: t.id,
+        date: t.bu_date,
+        amount: round2(t.amount || 0),
+        direction: t.direction,
+        counterparty: t.counterparty,
+        purpose: t.purpose || t.description || null,
+        category: t.category,
+        account: t.account?.name ?? null,
+      })),
     }))
-    .sort((a, b) => (b.out + b.in) - (a.out + a.in))
-    .slice(0, 30);
+    .sort((a, b) => (b.out + b.in) - (a.out + a.in));
+  const ignored = await ignoredCandidates(userId);
+  const hidden = new Set(ignored.map(c => c.key));
+  return { items: all.filter(c => !hidden.has(c.key)).slice(0, 30), ignored };
 }

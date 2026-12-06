@@ -196,4 +196,25 @@ describe('Vorschläge für eigene Konten', () => {
     await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
     expect((await api().get('/api/flows/candidates')).body.items).toHaveLength(0);
   });
+
+  it('liefert die letzten Buchungen mit und lässt Vorschläge ausblenden und zurückholen', async () => {
+    await seedCategory('Sparen', { category_type: 'savings' });
+    await seedGiro();
+    const first = (await api().get('/api/flows/candidates')).body;
+    expect(first.items[0].recent).toHaveLength(4);
+    expect(first.items[0].recent[0]).toMatchObject({ date: '2025-03-20', amount: 300, direction: 'credit', account: 'Giro', category: 'Sparen' });
+    const key = first.items[0].key;
+
+    expect((await api().post('/api/flows/candidates/ignore').send({ key: 'quatsch' })).status).toBe(400);
+    await api().post('/api/flows/candidates/ignore').send({ key, name: 'Max Muster' });
+    await api().post('/api/flows/candidates/ignore').send({ key, name: 'Max Muster' });
+    const hidden = (await api().get('/api/flows/candidates')).body;
+    expect(hidden.items).toHaveLength(0);
+    expect(hidden.ignored).toEqual([{ key, name: 'Max Muster' }]);
+
+    await api().post('/api/flows/candidates/ignore').send({ key, ignored: false });
+    const back = (await api().get('/api/flows/candidates')).body;
+    expect(back.items).toHaveLength(1);
+    expect(back.ignored).toEqual([]);
+  });
 });

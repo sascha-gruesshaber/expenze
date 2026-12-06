@@ -10,6 +10,7 @@ import type { Account, AccountGroup, AccountGroupMember, AccountInput } from '..
 import { Landmark, Trash2, EyeOff, Eye, Plus, X, FolderPlus, Pencil } from 'lucide-react';
 import { BankLogo } from '../components/BankLogo';
 import { DialogBackdrop, FieldLabel, FieldInput, FieldSelect, FieldHint, splitList } from '../components/accounts/dialogParts';
+import { CandidateList } from '../components/accounts/CandidateList';
 import { NewAccountDialog, type NewAccountPreset } from '../components/accounts/NewAccountDialog';
 import { TYPE_LABELS, TYPE_OPTIONS, ZONE_LABELS, ZONE_MEANING, zoneOf, parseAmount } from '../lib/zones';
 import { fmt, fmtDate, formatEUR } from '../lib/format';
@@ -711,39 +712,7 @@ function AccountsPage() {
           )}
 
           {/* Vorschläge: Gegenkonten, die eigene Konten sein könnten */}
-          {(candidates?.items.length ?? 0) > 0 && (
-            <div className="bg-surface rounded-2xl shadow-card border border-border p-5">
-              <div className="font-heading font-semibold text-[15px] text-text">Sind das eigene Konten?</div>
-              <div className="text-[12px] text-text-3 mt-0.5 mb-3">
-                An diese Empfänger gehen Buchungen, die als Sparen oder Umbuchung eingeordnet sind. Als eigenes Konto angelegt,
-                zählen sie als Geldfluss dorthin: Du siehst, wie viel hinein- und wieder herausgeflossen ist.
-              </div>
-              <div className="divide-y divide-border">
-                {candidates!.items.slice(0, 8).map(c => (
-                  <div key={c.key} className="py-2.5 flex items-center gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-semibold text-text truncate">{c.name}</div>
-                      <div className="text-[11px] text-text-3 truncate">
-                        {c.iban && <span className="font-mono">{c.iban} · </span>}
-                        {c.count} {c.count === 1 ? 'Buchung' : 'Buchungen'}
-                        {c.first_date && ` · ${fmtDate(c.first_date)} bis ${fmtDate(c.last_date)}`}
-                      </div>
-                    </div>
-                    <div className="text-right text-[12px] tabular-nums shrink-0">
-                      <div className="text-text-2">{formatEUR(c.out, { decimals: 0 })} hin</div>
-                      {c.in > 0 && <div className="text-text-3">{formatEUR(c.in, { decimals: 0 })} zurück</div>}
-                    </div>
-                    <button
-                      onClick={() => setNewAccount({ name: c.name, iban: c.iban, matchName: c.iban ? '' : c.name })}
-                      className="shrink-0 px-3 py-1.5 rounded-lg text-[12px] font-medium border border-border text-text-2 hover:border-accent hover:text-accent transition-colors"
-                    >
-                      Als Konto anlegen
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+          <CandidateList items={candidates?.items ?? []} ignored={candidates?.ignored ?? []} onCreate={setNewAccount} />
 
           {/* New account / new group */}
           <div className="flex flex-wrap items-center gap-2">
