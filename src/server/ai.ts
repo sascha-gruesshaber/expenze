@@ -104,6 +104,17 @@ export async function isZdrSupported(model: string): Promise<boolean> {
   return ids.has(model);
 }
 
+/** Bankdaten gehen nur an Anbieter ohne Datenspeicherung, auch wenn die ZDR-Liste gerade nicht abrufbar ist. */
+export const ZDR_PROVIDER = { zdr: true, data_collection: 'deny' } as const;
+
+/** Lehnt ein Modell ab, das laut OpenRouter keine Zero Data Retention anbietet. */
+export async function assertZdrModel(model: string): Promise<void> {
+  const ids = await fetchZdrModelIds();
+  if (ids.size > 0 && !ids.has(model)) {
+    throw new Error(`Das Modell „${model}“ bietet keine Zero Data Retention. Bitte in den Einstellungen ein ZDR-Modell wählen.`);
+  }
+}
+
 export async function fetchAvailableModelIds(apiKey: string | null): Promise<Set<string>> {
   try {
     const models = await fetchRawModels(apiKey);
@@ -175,7 +186,7 @@ interface SuggestResult {
   explanation: string;
 }
 
-async function callWithRetry(apiKey: string, model: string, prompt: string, zdr: boolean, retries = 3): Promise<any> {
+async function callWithRetry(apiKey: string, model: string, prompt: string, retries = 3): Promise<any> {
   for (let attempt = 0; attempt < retries; attempt++) {
     const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
       method: 'POST',
@@ -189,7 +200,7 @@ async function callWithRetry(apiKey: string, model: string, prompt: string, zdr:
         temperature: 0.3,
         // Von den meisten Modellen unterstützt; OpenRouter ignoriert es sonst
         response_format: { type: 'json_object' },
-        ...(zdr ? { provider: { zdr: true } } : {}),
+        provider: ZDR_PROVIDER,
       }),
     });
 
@@ -234,7 +245,7 @@ export async function callAiForText(prompt: string, userId: string): Promise<str
   }
 
   const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
+  await assertZdrModel(model);
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const res = await fetch(`${OPENROUTER_BASE}/chat/completions`, {
@@ -247,7 +258,7 @@ export async function callAiForText(prompt: string, userId: string): Promise<str
         model,
         messages: [{ role: 'user', content: prompt }],
         temperature: 0.1,
-        ...(zdr ? { provider: { zdr: true } } : {}),
+        provider: ZDR_PROVIDER,
       }),
     });
 
@@ -279,8 +290,8 @@ export async function callAiJson(prompt: string, userId: string): Promise<any> {
     throw new Error('Kein OpenRouter API-Key konfiguriert. Bitte in den Einstellungen hinterlegen.');
   }
   const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
-  return callWithRetry(apiKey, model, prompt, zdr);
+  await assertZdrModel(model);
+  return callWithRetry(apiKey, model, prompt);
 }
 
 // ── AI Template Generation ──────────────────────────────────────────
@@ -361,9 +372,9 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
   }
 
   const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
+  await assertZdrModel(model);
   const prompt = buildTemplatePrompt(csvSample);
-  const parsed = await callWithRetry(apiKey, model, prompt, zdr);
+  const parsed = await callWithRetry(apiKey, model, prompt);
 
   // Validate required fields
   if (!parsed.detection?.headerStartsWith) {
@@ -400,7 +411,7 @@ export async function suggestCategoryPattern(context: SuggestContext, userId: st
   }
 
   const model = await getModelForUser(userId);
-  const zdr = await isZdrSupported(model);
+  await assertZdrModel(model);
 
   const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
 
@@ -421,7 +432,7 @@ Antworte NUR mit einem JSON-Objekt (keine Markdown-Formatierung):
 
 Bevorzuge einfache, robuste Muster. Verwende "keyword" wenn ein einfaches Stichwort ausreicht. Verwende "regex" nur wenn mehrere Varianten abgedeckt werden müssen.`;
 
-  const parsed = await callWithRetry(apiKey, model, prompt, zdr);
+  const parsed = await callWithRetry(apiKey, model, prompt);
   return {
     pattern: parsed.pattern || context.counterparty,
     match_type: parsed.match_type === 'keyword' ? 'keyword' : 'regex',

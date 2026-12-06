@@ -83,20 +83,44 @@ export function parseCSVRows(text: string, delimiter: string): string[][] {
 
 /** Parse DD.MM.YYYY → YYYY-MM-DD */
 export function parseCsvDate(dateStr: string): string | null {
-  const m = dateStr.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
-  if (!m) return null;
-  return `${m[3]}-${m[2]}-${m[1]}`;
+  const s = dateStr.trim();
+  // TT.MM.JJJJ, T.M.JJJJ, TT.MM.JJ
+  const de = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})$/);
+  if (de) {
+    const year = de[3].length === 4 ? de[3] : String((parseInt(de[3]) >= 70 ? 1900 : 2000) + parseInt(de[3]));
+    return `${year}-${de[2].padStart(2, '0')}-${de[1].padStart(2, '0')}`;
+  }
+  // ISO: JJJJ-MM-TT, auch mit Uhrzeit
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/);
+  return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : null;
 }
 
 /**
- * Parse German-format amount string → { amount, direction }.
- * Handles: "-77,76 €", "77,76 €", "-14,16", "1.234,56", etc.
+ * Betrag aus einer CSV-Zelle → { amount, direction }. amount ist NaN, wenn nichts Lesbares drinsteht.
+ * Versteht: "-77,76 €", "1.234,56", "1.200" (Tausenderpunkt), "-14.99" und "1,234.56" (Dezimalpunkt),
+ * nachgestelltes Minus "77,76-", Unicode-Minus und Soll/Haben-Kennzeichen "16,70 S".
  */
 export function parseCsvAmount(amountStr: string): { amount: number; direction: 'credit' | 'debit' } {
-  const cleaned = amountStr.replace(/€/g, '').replace(/\s/g, '').trim();
-  const negative = cleaned.startsWith('-');
-  const abs = cleaned.replace(/^[+-]/, '').replace(/\./g, '').replace(',', '.');
-  const amount = parseFloat(abs);
+  let s = amountStr.replace(/[€\s\u00a0]/g, '').replace(/EUR/i, '').replace(/[−–]/g, '-');
+  let negative = false;
+  const sh = s.match(/^(.*\d)([SH])$/i);
+  if (sh) { s = sh[1]; negative = sh[2].toUpperCase() === 'S'; }
+  if (/[-+]$/.test(s)) { negative = negative || s.endsWith('-'); s = s.slice(0, -1); }
+  if (/^[-+]/.test(s)) { negative = negative || s.startsWith('-'); s = s.slice(1); }
+  const comma = s.lastIndexOf(',');
+  const dot = s.lastIndexOf('.');
+  let abs: string;
+  if (comma >= 0 && dot >= 0) {
+    // Beide Zeichen: das letzte ist der Dezimaltrenner
+    abs = comma > dot ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  } else if (comma >= 0) {
+    abs = s.replace(',', '.');
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    abs = s.replace(/\./g, ''); // 1.200 = Tausenderpunkt
+  } else {
+    abs = s; // 12.50 = Dezimalpunkt
+  }
+  const amount = /^\d*\.?\d+$/.test(abs) ? parseFloat(abs) : NaN;
   return { amount, direction: negative ? 'debit' : 'credit' };
 }
 

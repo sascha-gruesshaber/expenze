@@ -162,6 +162,7 @@ router.post('/imports/:id/template', async (req: Request, res: Response) => {
   if (!job) { res.status(404).json({ error: 'Import nicht gefunden' }); return; }
   const templateId = req.body?.templateId as string | undefined;
   if (!templateId) { res.status(400).json({ error: 'Keine Vorlage angegeben' }); return; }
+  if (job.status !== 'conflict' || !job.file_data) { res.status(409).json({ error: 'Dieser Import wartet nicht auf eine Vorlagen-Auswahl' }); return; }
   await prisma.importLog.update({ where: { id: job.id }, data: { status: 'queued', template_id: templateId, updated_at: now() } });
   kickWorker();
   res.json({ success: true });
@@ -267,7 +268,8 @@ async function importScope(job: { id: number; filename: string | null }, userId:
     const sameName = await prisma.importLog.count({ where: { userId, filename: job.filename, status: 'done' } });
     if (sameName === 1) return { import_id: null, source_file: job.filename, account: { userId } };
   }
-  return { import_id: job.id, account: { userId } };
+  // Der Job gehört dem Nutzer; ohne Kontofilter, damit auch alte Buchungen ohne Konto verschwinden
+  return { import_id: job.id };
 }
 
 // Import verwerfen bzw. rückgängig machen
@@ -280,7 +282,9 @@ router.delete('/imports/:id', async (req: Request, res: Response) => {
     if (job.status !== 'done') {
       if (job.status === 'importing') { res.status(409).json({ error: 'Import läuft gerade' }); return; }
       await prisma.importLog.update({ where: { id: job.id }, data: { status: 'discarded', file_data: null, preview_json: null, updated_at: now() } });
-      res.json({ success: true, deleted_transactions: 0, filename: job.filename });
+      // Ein abgebrochener Import kann schon Buchungen geschrieben haben: mit verwerfen
+      const partial = await prisma.transaction.deleteMany({ where: { import_id: job.id } });
+      res.json({ success: true, deleted_transactions: partial.count, filename: job.filename });
       return;
     }
 

@@ -8,10 +8,23 @@ import { categorize, computeHash } from './types.js';
 
 // ── Simple XML helper (no dependency needed) ──────────────────────
 
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** XML-Entities in Textwerten auflösen („H&amp;M“ → „H&M“). */
+function decodeEntities(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (_m, e: string) => {
+    if (e[0] !== '#') return ENTITIES[e.toLowerCase()];
+    const code = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+  });
+}
+
 function getTag(xml: string, tag: string): string {
   const re = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i');
   const m = xml.match(re);
-  return m ? m[1].trim() : '';
+  if (!m) return '';
+  const inner = m[1].trim();
+  // Nur Blattwerte dekodieren; Blöcke mit Kind-Elementen werden weiter zerlegt
+  return inner.includes('<') ? inner : decodeEntities(inner);
 }
 
 function getAllTags(xml: string, tag: string): string[] {
@@ -87,13 +100,16 @@ function parseAccount(rptXml: string): CamtAccount {
 function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | null {
   const amount = parseFloat(getTag(ntryXml, 'Amt').replace(',', '.'));
   if (isNaN(amount)) return null;
+  // Vorgemerkte Umsätze sind noch nicht gebucht: Sie kämen später ein zweites Mal
+  if (/\bPDNG\b/.test(getTag(ntryXml, 'Sts'))) return null;
 
   const currency = getAttr(ntryXml, 'Amt', 'Ccy') || account.currency || 'EUR';
   const cdtDbt = getTag(ntryXml, 'CdtDbtInd');
   const direction: 'credit' | 'debit' = cdtDbt === 'CRDT' ? 'credit' : 'debit';
 
-  const bookDate = getTag(getTag(ntryXml, 'BookgDt'), 'Dt');
-  const valDate = getTag(getTag(ntryXml, 'ValDt'), 'Dt');
+  const dateOf = (block: string) => getTag(block, 'Dt') || getTag(block, 'DtTm').slice(0, 10);
+  const bookDate = dateOf(getTag(ntryXml, 'BookgDt'));
+  const valDate = dateOf(getTag(ntryXml, 'ValDt'));
   const addtlInfo = getTag(ntryXml, 'AddtlNtryInf');
 
   // Transaction details

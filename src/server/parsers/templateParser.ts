@@ -100,6 +100,7 @@ export function parseWithTemplate(
     const purpose = resolveColumn(cols.purpose, headerIndex, row);
     const amountStr = resolveColumn(cols.amount, headerIndex, row);
     const { amount, direction } = parseCsvAmount(amountStr);
+    if (!Number.isFinite(amount)) continue; // kein lesbarer Betrag: keine Buchung
     const currency = resolveColumn(cols.currency, headerIndex, row) || null;
     const creditorId = resolveColumn(cols.creditor_id, headerIndex, row) || null;
     const mandateReference = resolveColumn(cols.mandate_reference, headerIndex, row) || null;
@@ -128,7 +129,7 @@ export function parseWithTemplate(
     const balanceStr = resolveColumn(cols.balance_after, headerIndex, row);
     if (balanceStr) {
       const parsed = parseCsvAmount(balanceStr);
-      balanceAfter = parsed.direction === 'debit' ? -parsed.amount : parsed.amount;
+      if (Number.isFinite(parsed.amount)) balanceAfter = parsed.direction === 'debit' ? -parsed.amount : parsed.amount;
     }
 
     // Interpolate descriptionTemplate
