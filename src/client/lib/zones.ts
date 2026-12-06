@@ -41,9 +41,13 @@ export const ZONE_COLORS: Record<Zone, string> = {
   rental: '#D4930D',
 };
 
-/** Betrag aus deutscher oder englischer Schreibweise („10.000,50“, „10000.5“); NaN bei Unsinn. */
+/**
+ * Betrag aus deutscher oder englischer Schreibweise („10.000,50“, „10000.5“); NaN bei Unsinn.
+ * „1.200“ und „1.000.000“ sind Tausenderpunkte, „12.50“ ein Dezimalpunkt.
+ */
 export function parseAmount(input: string): number {
   const s = input.replace(/[€\s]/g, '').replace(/−/g, '-');
   if (!s) return NaN;
-  return Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s);
+  const german = s.includes(',') || /^-?\d{1,3}(\.\d{3})+$/.test(s);
+  return Number(german ? s.replace(/\./g, '').replace(',', '.') : s);
 }
