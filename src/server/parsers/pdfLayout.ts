@@ -121,10 +121,3 @@ export function layoutToText(layout: PdfLayout): string {
   }
   return out.join('\n');
 }
-
-/** Klassischer Fließtext (alle Stücke einer Seite mit Leerzeichen), wie bisher. */
-export function layoutToPlainText(layout: PdfLayout): string {
-  const pages: string[][] = [];
-  for (const l of layout.lines) (pages[l.page - 1] ||= []).push(l.items.map(i => i.text).join(' '));
-  return pages.map(p => p.join(' ')).join('\n--- Seitenumbruch ---\n');
-}

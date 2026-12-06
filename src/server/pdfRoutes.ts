@@ -158,26 +158,6 @@ router.post('/pdf-parsers/:id/rollback', async (req: Request, res: Response) => 
   res.json({ ok: true });
 });
 
-// Name, Erkennungsbegriffe oder (für Fortgeschrittene) das Skript selbst ändern
-router.patch('/pdf-parsers/:id', async (req: Request, res: Response) => {
-  const p = await own(req);
-  if (!p) { res.status(404).json({ error: 'Skript nicht gefunden' }); return; }
-  const { name, keywords, script } = req.body || {};
-  const data: any = { updated_at: now() };
-  if (typeof name === 'string' && name.trim()) data.name = name.trim().slice(0, 80);
-  if (Array.isArray(keywords)) data.keywords = JSON.stringify(keywords.map(String).map(k => k.trim()).filter(Boolean).slice(0, 6));
-  if (typeof script === 'string' && script.trim() && script !== p.script) {
-    if (!/function\s+parse\s*\(/.test(script)) { res.status(400).json({ error: 'Das Skript braucht eine Funktion parse(doc)' }); return; }
-    if (p.busy) { res.status(409).json({ error: 'Es läuft gerade eine Prüfung – bitte danach noch einmal' }); return; }
-    const history = parseJson<any[]>(p.history, []);
-    history.push({ version: p.version, script: p.script, model: p.model, created_at: now(), reason: 'von Hand geändert' });
-    Object.assign(data, { script, version: p.version + 1, model: 'von Hand', history: JSON.stringify(history.slice(-10)), status: uncheckedStatus(p.status) });
-  }
-  await prisma.pdfParser.update({ where: { id: p.id }, data });
-  if (data.script) startRecheck(p.id);
-  res.json({ ok: true });
-});
-
 router.delete('/pdf-parsers/:id', async (req: Request, res: Response) => {
   const p = await own(req);
   if (!p) { res.status(404).json({ error: 'Skript nicht gefunden' }); return; }

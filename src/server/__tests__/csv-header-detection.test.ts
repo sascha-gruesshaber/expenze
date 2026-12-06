@@ -200,7 +200,7 @@ describe('KI-Vorlage aus CSV mit Vorspann (parser.ts)', () => {
   });
 
   it('gibt der KI die Probe ab der Kopfzeile und erkennt über die ganze Kopfzeile', async () => {
-    const { parseFile } = await import('../parser.js');
+    const { parseFile } = await import('../parsers/parseFile.js');
     const result = await parseFile(Buffer.from(GIRO_WITH_PREAMBLE, 'utf-8'), 'export.csv', undefined, USER);
     expect(aiMock.lastSample.split('\n')[0]).toBe(GIRO_HEADER);
     expect(aiMock.lastSample).not.toContain('Kontostand');
@@ -209,7 +209,7 @@ describe('KI-Vorlage aus CSV mit Vorspann (parser.ts)', () => {
   });
 
   it('ohne Vorspann bleibt die Probe wie bisher', async () => {
-    const { parseFile } = await import('../parser.js');
+    const { parseFile } = await import('../parsers/parseFile.js');
     await parseFile(Buffer.from(GIRO_PLAIN, 'utf-8'), 'export.csv', undefined, USER);
     expect(aiMock.lastSample).toBe(GIRO_PLAIN);
   });

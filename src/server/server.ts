@@ -47,45 +47,18 @@ if (!isDev) {
 
 /** Namen der abgeschafften Umbuchungs- und Sparkategorien (Standard und übliche eigene). */
 const RETIRED_CATEGORIES = ['Sparen & Anlage', 'Umbuchung & Übertrag', 'Umbuchung', 'Sparen'];
+const PAGE_BREAKS_CLEANED = 'page_breaks_cleaned';
 
-// ── Data migration: assign orphaned records + seed new users ────────
-async function migrateOrphanedData() {
+/** Datenumstellungen beim Start; was nur einmal laufen muss, merkt sich eine Einstellung. */
+async function migrateData() {
   try {
-    // Standardregel „ETF“ traf auch NETFLIX: Wortgrenzen ergänzen (nur unveränderte Standardregeln)
-    await prisma.categoryRule.updateMany({
-      where: { is_default: true, pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|Depot|ETF' },
-      data: { pattern: 'Aufrundkonto|Aufrundung|Sparrate|Sparen\\s|\\bDepot\\b|\\bETF\\b' },
-    });
-
-    // Gemini 3.1 Flash Lite: Preview-ID gibt es ohne ZDR-Anbieter, die stabile ID mit – gleiches Modell
-    await prisma.setting.updateMany({
-      where: { key: 'ai_model', value: 'google/gemini-3.1-flash-lite-preview' },
-      data: { value: 'google/gemini-3.1-flash-lite' },
-    });
-
-    const cleaned = await cleanPageBreakTexts();
-    if (cleaned) console.log(`  Seitenwechsel-Text aus ${cleaned} Buchungen entfernt`);
-
-    const users = await prisma.user.findMany();
-    if (users.length === 0) return;
-
-    // If exactly one user exists and orphaned records found, assign to that user
-    if (users.length === 1) {
-      const userId = users[0].id;
-      const orphanedAccounts = await prisma.bankAccount.count({ where: { userId: null } });
-      if (orphanedAccounts > 0) {
-        console.log(`  Migrating orphaned data to user ${users[0].email}...`);
-        await prisma.bankAccount.updateMany({ where: { userId: null }, data: { userId } });
-        await prisma.category.updateMany({ where: { userId: null }, data: { userId } });
-        await prisma.categoryRule.updateMany({ where: { userId: null }, data: { userId } });
-        await prisma.bankTemplate.updateMany({ where: { userId: null, is_builtin: false }, data: { userId } });
-        await prisma.setting.updateMany({ where: { userId: null }, data: { userId } });
-        await prisma.importLog.updateMany({ where: { userId: null }, data: { userId } });
-        console.log(`  Migration complete.`);
-      }
+    if (!(await prisma.setting.findFirst({ where: { userId: null, key: PAGE_BREAKS_CLEANED } }))) {
+      const cleaned = await cleanPageBreakTexts();
+      if (cleaned) console.log(`  Seitenwechsel-Text aus ${cleaned} Buchungen entfernt`);
+      await prisma.setting.create({ data: { userId: null, key: PAGE_BREAKS_CLEANED, value: new Date().toISOString() } });
     }
 
-    // Seed/backfill default categories + rules for all users
+    const users = await prisma.user.findMany();
     for (const user of users) {
       await seedDefaultCategoriesForUser(user.id, user.email);
       const furniture = await cleanFurnitureTexts(user.id).catch(e => { console.error('Seitenköpfe bereinigen:', e); return 0; });
@@ -115,5 +88,5 @@ app.listen(PORT, () => {
   console.log(`\n  expenze running at http://localhost:${PORT}\n`);
   resetBusyParsers().catch(e => console.error('PDF-Skripte:', e));
   // Erst die Datenumstellungen, dann der Import: Ein fortgesetzter Import soll die neuen Regeln sehen
-  migrateOrphanedData().finally(() => startImportWorker().catch(e => console.error('Import-Worker:', e)));
+  migrateData().finally(() => startImportWorker().catch(e => console.error('Import-Worker:', e)));
 });

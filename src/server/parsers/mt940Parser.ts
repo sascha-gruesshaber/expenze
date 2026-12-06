@@ -1,5 +1,5 @@
 import type { ParsedTransaction } from './types.js';
-import { categorize, computeHash, parseWarnings } from './types.js';
+import { computeHash, parseWarnings } from './types.js';
 
 /**
  * MT940 / SWIFT parser — generic for all banks.
@@ -74,15 +74,6 @@ function extractPurpose(subfields: Map<string, string>): string {
   if (svwzMatch) return svwzMatch[1].trim();
 
   return raw.trim();
-}
-
-function extractFromPurpose(text: string, key: string): string | null {
-  const pattern = new RegExp(`${key}[+:]\\s*([^\\s]+(?:\\s+[^\\s]+)*)`, 'i');
-  const m = text.match(pattern);
-  if (!m) return null;
-  // Clean up — stop at next known key
-  const val = m[1].split(/\s+(?:EREF|KREF|MREF|CRED|SVWZ|PURP|IBAN|BIC|ABWA)[+:]/)[0];
-  return val.trim() || null;
 }
 
 // ── :61: transaction line parser ──────────────────────────────────
@@ -306,8 +297,6 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         .substring(0, 400)
         .trim();
 
-      const category = categorize(description + ' ' + entry.counterparty);
-
       const hash = computeHash([
         accountNumber,
         entry.bookDateRaw,
@@ -334,7 +323,6 @@ export function parseMT940(text: string, filename: string): ParsedTransaction[] 
         original_category: null,
         amount: entry.amount,
         direction: entry.direction,
-        category,
         source_file: filename,
         hash,
         iban,

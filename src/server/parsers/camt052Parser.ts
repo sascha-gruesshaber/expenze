@@ -1,5 +1,5 @@
 import type { ParsedTransaction } from './types.js';
-import { categorize, computeHash, parseWarnings } from './types.js';
+import { computeHash, parseWarnings } from './types.js';
 
 /**
  * CAMT.052 (ISO 20022) parser — generic for all banks.
@@ -184,8 +184,6 @@ function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | 
     if (nameMatch) counterparty = nameMatch[1].trim();
   }
 
-  const category = categorize(description + ' ' + counterparty);
-
   const accountNumber = account.iban.replace(/^[A-Z]{2}\d{2}/, '').replace(/^0+/, '');
 
   const hash = computeHash([
@@ -214,7 +212,6 @@ function parseEntry(ntryXml: string, account: CamtAccount): ParsedTransaction | 
     original_category: null,
     amount,
     direction,
-    category,
     source_file: '',
     hash,
     iban: account.iban,

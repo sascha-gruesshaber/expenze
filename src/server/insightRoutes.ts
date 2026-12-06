@@ -65,10 +65,6 @@ router.get('/insights/balance', handle(async (req, res) => {
 
 // ── Budgets ─────────────────────────────────────────────────────────
 
-router.get('/budgets', handle(async (req, res) => {
-  res.json(await prisma.budget.findMany({ where: { userId: getUserId(req) }, orderBy: { category: 'asc' } }));
-}));
-
 const BudgetInput = z.object({ category: z.string().min(1), amount: z.coerce.number().positive() });
 
 router.put('/budgets', handle(async (req, res) => {

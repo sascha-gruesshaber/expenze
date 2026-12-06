@@ -123,7 +123,8 @@ describe('Sammelaktionen mit Rückgängig', () => {
     const free = await seedTransaction(acc.id, { counterparty: 'Cafe' });
     const clicked = await seedTransaction(acc.id, { counterparty: 'Cafe' });
     await api().post('/api/transactions/bulk').send({ ids: [locked.id], category: 'Haushalt' });
-    await api().post('/api/transactions/recategorize').send({ transaction_id: clicked.id, category: 'Restaurant', mode: 'counterparty' });
+    await api().post('/api/transactions/bulk').send({ ids: [clicked.id], category: 'Restaurant' });
+    await api().post('/api/transactions/bulk').send({ filter: { counterparty: 'Cafe', locked: '0', not_category: 'Restaurant', transfer: 'exclude' }, category: 'Restaurant' });
     const items = (await api().get('/api/transactions/page?counterparty=Cafe')).body.items;
     const byId = Object.fromEntries(items.map((t: any) => [t.id, t.category]));
     expect(byId[locked.id]).toBe('Haushalt');

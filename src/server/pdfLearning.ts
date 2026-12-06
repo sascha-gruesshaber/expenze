@@ -25,7 +25,7 @@ import {
   extractWithModel, getPdfAiSettings, hardcodingProblem, repairScript, writeScript,
   type CoderSample, type RepairCase,
 } from './pdfAi.js';
-import { computeHash, categorize, type ParsedTransaction } from './parsers/types.js';
+import { computeHash, type ParsedTransaction } from './parsers/types.js';
 
 const now = () => new Date().toISOString();
 const MAX_REPAIR_ROUNDS = 4;
@@ -160,7 +160,6 @@ export function toParsedTransactions(r: ScriptResult, filename: string, bankFall
       counterparty,
       amount,
       direction,
-      category: categorize(description + ' ' + counterparty),
       source_file: filename,
       counterparty_iban: t.iban || null,
       counterparty_bic: null,

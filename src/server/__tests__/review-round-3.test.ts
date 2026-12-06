@@ -117,21 +117,6 @@ describe('Kategorien', () => {
     expect(await prisma.categoryRule.count({ where: { category: { in: ['Hobby', 'Sonstiges'] } } })).toBe(0);
   });
 
-  it('„alle von diesem Empfänger“ lässt Umbuchungen und Buchungen ohne Empfänger in Ruhe', async () => {
-    const acc = await seedAccount();
-    const a = await seedTransaction(acc.id, { counterparty: 'REWE', category: 'Sonstiges' });
-    const transfer = await seedTransaction(acc.id, { counterparty: 'REWE', category: 'Sonstiges' });
-    await prisma.transaction.update({ where: { id: transfer.id }, data: { is_transfer: true } });
-    const res = await api().post('/api/transactions/recategorize').send({ transaction_id: a.id, category: ' Lebensmittel ', mode: 'counterparty' });
-    expect(res.status).toBe(200);
-    expect(res.body.updated).toBe(1);
-    expect((await prisma.transaction.findUnique({ where: { id: a.id } }))!.category).toBe('Lebensmittel');
-    expect((await prisma.transaction.findUnique({ where: { id: transfer.id } }))!.category).toBe('Sonstiges');
-
-    const none = await seedTransaction(acc.id, { counterparty: '' });
-    const bad = await api().post('/api/transactions/recategorize').send({ transaction_id: none.id, category: 'X', mode: 'counterparty' });
-    expect(bad.status).toBe(400);
-  });
 });
 
 describe('Monatsübersicht', () => {

@@ -5,6 +5,8 @@ import { rmSync } from 'fs';
 import { prisma } from '../prisma.js';
 import type { Express } from 'express';
 
+export const USER = 'test-user-id';
+
 let app: Express | null = null;
 
 export async function createTestApp(): Promise<Express> {

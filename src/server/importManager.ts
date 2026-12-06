@@ -1,6 +1,6 @@
 import { prisma } from './prisma.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { parseFile, detectTemplates } from './parser.js';
+import { parseFile, detectTemplates } from './parsers/parseFile.js';
 import { invalidateTemplateCache } from './parsers/registry.js';
 import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
 import { detectTransfers, promoteImportedVirtualAccounts } from './flows.js';

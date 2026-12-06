@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { prisma } from './prisma.js';
 import {
-  enqueueImport, kickWorker, getProgress, resumeTemplateJobs, templateReason, AI_ONCE_REASON,
+  enqueueImport, kickWorker, getProgress, resumeTemplateJobs, AI_ONCE_REASON,
   ATTENTION_STATUSES, ACTIVE_STATUSES, type StoredPreview,
 } from './importManager.js';
 import { activateParser, countProofs, todayLocal } from './pdfLearning.js';

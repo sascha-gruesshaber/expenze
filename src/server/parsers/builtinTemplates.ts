@@ -3,8 +3,8 @@ import type { BankTemplateConfig } from './types.js';
 export interface BuiltinTemplate {
   id: string;
   name: string;
-  /** 'csv' (default) | 'mt940' | 'camt052' | 'pdf' — determines the parser used */
-  format?: 'csv' | 'mt940' | 'camt052' | 'pdf';
+  /** Ohne Angabe: CSV */
+  format?: 'mt940' | 'camt052';
   config: BankTemplateConfig;
 }
 
@@ -51,28 +51,6 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
         bu_date: { column: '' },
         counterparty: { column: '' },
         amount: { column: '' },
-      },
-      descriptionTemplate: '{type} {purpose}',
-      hashFields: ['bu_date', 'amount', 'direction', 'counterparty', 'description'],
-    },
-  },
-  {
-    id: 'pdf-generic',
-    name: 'PDF Import (KI)',
-    format: 'pdf',
-    config: {
-      detection: { headerStartsWith: 'Datum;Empfaenger;Betrag' },
-      csv: { delimiter: ';', minColumnsPerRow: 5 },
-      columns: {
-        bu_date: { column: 'Datum' },
-        counterparty: { column: 'Empfaenger' },
-        amount: { column: 'Betrag' },
-        purpose: { column: 'Beschreibung' },
-        counterparty_iban: { column: 'IBAN' },
-        currency: { column: 'Waehrung', defaultValue: 'EUR' },
-        type: { column: 'Buchungstext' },
-        value_date: { column: 'Wertstellungsdatum' },
-        balance_after: { column: 'Saldo' },
       },
       descriptionTemplate: '{type} {purpose}',
       hashFields: ['bu_date', 'amount', 'direction', 'counterparty', 'description'],

@@ -1,4 +1,3 @@
-import { prisma } from './prisma.js';
 import { BUILTIN_TEMPLATES } from './parsers/builtinTemplates.js';
 import type { BankTemplateConfig } from './parsers/types.js';
 import { PROVIDERS, PROVIDER_DEFAULTS, resolveAiConfig, requireAiConfig, isConfigured, aiComplete, extractJson } from './aiProvider.js';
@@ -162,20 +161,6 @@ export async function getModelForUser(userId: string): Promise<string> {
   return (await requireAiConfig(userId)).model;
 }
 
-interface SuggestContext {
-  counterparty: string;
-  description: string;
-  category: string;
-  sampleDescriptions: string[];
-}
-
-interface SuggestResult {
-  pattern: string;
-  match_type: 'regex' | 'keyword';
-  match_field: string;
-  explanation: string;
-}
-
 /** KI-Aufruf mit JSON-Antwort für den Nutzer (sein Anbieter und Modell). */
 export async function callAiJson(prompt: string, userId: string): Promise<any> {
   const cfg = await requireAiConfig(userId);
@@ -186,12 +171,6 @@ export async function callAiJson(prompt: string, userId: string): Promise<any> {
     console.error('[AI] Keine gültige JSON-Antwort:', reply.content.substring(0, 500));
     throw err;
   }
-}
-
-/** Freitext-KI-Aufruf für den Nutzer (z. B. PDF-Umwandlung). */
-export async function callAiForText(prompt: string, userId: string): Promise<string> {
-  const cfg = await requireAiConfig(userId);
-  return (await aiComplete(cfg, cfg.model, prompt, { temperature: 0.1 })).content;
 }
 
 // ── AI Template Generation ──────────────────────────────────────────
@@ -294,33 +273,4 @@ export async function generateTemplateConfig(csvSample: string, userId: string):
   }
 
   return parsed as BankTemplateConfig;
-}
-
-export async function suggestCategoryPattern(context: SuggestContext, userId: string): Promise<SuggestResult> {
-  const prompt = `Du bist ein Experte für Banktransaktions-Kategorisierung. Analysiere diese Transaktion und schlage ein Muster vor, das ähnliche Transaktionen automatisch der Kategorie "${context.category}" zuordnet.
-
-Transaktion:
-- Empfänger: ${context.counterparty}
-- Beschreibung: ${context.description}
-
-Ähnliche Transaktionen:
-${context.sampleDescriptions.map(s => `- ${s}`).join('\n')}
-
-Antworte NUR mit einem JSON-Objekt (keine Markdown-Formatierung):
-{
-  "pattern": "das regex-muster oder stichwort",
-  "match_type": "regex" oder "keyword",
-  "match_field": "description" oder "counterparty" oder "both",
-  "explanation": "kurze deutsche Erklärung warum dieses Muster gewählt wurde"
-}
-
-Bevorzuge einfache, robuste Muster. Verwende "keyword" wenn ein einfaches Stichwort ausreicht. Verwende "regex" nur wenn mehrere Varianten abgedeckt werden müssen.`;
-
-  const parsed = await callAiJson(prompt, userId);
-  return {
-    pattern: parsed.pattern || context.counterparty,
-    match_type: parsed.match_type === 'keyword' ? 'keyword' : 'regex',
-    match_field: ['description', 'counterparty', 'both'].includes(parsed.match_field) ? parsed.match_field : 'description',
-    explanation: parsed.explanation || '',
-  };
 }

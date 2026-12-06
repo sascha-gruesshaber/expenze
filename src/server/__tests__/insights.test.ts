@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction } from './helpers.js';
+import { createTestApp, api, cleanDatabase, seedAccount, seedTransaction, USER } from './helpers.js';
+import { prisma } from '../prisma.js';
 
 beforeAll(async () => {
   await createTestApp();
@@ -67,9 +68,9 @@ describe('Monatsübersicht und Budgets', () => {
     const essen = (await api().post('/api/categories').send({ name: 'Essen' })).body;
     await api().put('/api/budgets').send({ category: 'Essen', amount: 100 });
     await api().patch(`/api/categories/${essen.id}`).send({ name: 'Restaurant' });
-    expect((await api().get('/api/budgets')).body.map((b: any) => b.category)).toEqual(['Restaurant']);
+    expect((await prisma.budget.findMany({ where: { userId: USER } })).map(b => b.category)).toEqual(['Restaurant']);
     await api().delete('/api/budgets/Restaurant');
-    expect((await api().get('/api/budgets')).body).toHaveLength(0);
+    expect(await prisma.budget.count({ where: { userId: USER } })).toBe(0);
   });
 });
 

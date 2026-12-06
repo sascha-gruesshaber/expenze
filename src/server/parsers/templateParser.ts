@@ -1,5 +1,5 @@
 import type { BankTemplateConfig, ColumnMapping, ParsedTransaction } from './types.js';
-import { categorize, computeHash } from './types.js';
+import { computeHash } from './types.js';
 import {
   detectDelimiter, parseCSVRows, parseCsvDate, parseCsvAmount,
   findHeaderLineIndex, headerCandidateLines, normalizeHeaderLine, sliceFromLine,
@@ -214,8 +214,6 @@ export function parseWithTemplate(
       .substring(0, 400)
       .trim();
 
-    const category = categorize(description + ' ' + counterparty);
-
     // Hash computation from hashFields
     const hashParts = config.hashFields.map(f => {
       if (f === 'description') return description;
@@ -240,7 +238,6 @@ export function parseWithTemplate(
       original_category: originalCategory,
       amount,
       direction,
-      category,
       source_file: filename,
       hash,
       iban,

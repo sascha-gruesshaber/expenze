@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseMT940 } from '../parsers/mt940Parser.js';
-import { categorize, parseWarnings } from '../parsers/types.js';
+import { parseWarnings } from '../parsers/types.js';
 import { parseCAMT052 } from '../parsers/camt052Parser.js';
 import { decodeBuffer, parseCsvAmount, parseCsvDate, stripCsvPreamble } from '../parsers/csvUtils.js';
 
@@ -151,11 +151,5 @@ describe('Standardregeln', () => {
     const csv = ['Umsatzanzeige;Datei erstellt am: 01.02.2025', 'IBAN;DE89', '', 'Buchung;Valuta;Auftraggeber;Betrag', '01.01.2025;01.01.2025;REWE;-1,00'].join('\n');
     expect(stripCsvPreamble(csv).split('\n')[0]).toBe('Buchung;Valuta;Auftraggeber;Betrag');
     expect(stripCsvPreamble('a;b;c;d\n1;2;3;4')).toBe('a;b;c;d\n1;2;3;4');
-  });
-
-  it('kennt keine Kategorien für Sparen und Umbuchung mehr', () => {
-    expect(categorize('Lastschrift NETFLIX INTERNATIONAL')).toBe('Abonnements & Streaming');
-    expect(categorize('Sparplan ETF World')).toBe('Sonstiges');
-    expect(categorize('Umbuchung Tagesgeld')).toBe('Sonstiges');
   });
 });
