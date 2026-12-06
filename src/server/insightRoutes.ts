@@ -14,11 +14,16 @@ const MONTH = /^\d{4}-\d{2}$/;
 async function scopeOf(req: Request): Promise<Scope> {
   const q = req.query as Record<string, string>;
   const userId = getUserId(req);
+  // Unlesbare IDs treffen nichts, statt mit NaN in die Abfrage zu gehen
   if (q.group_id) {
-    const accounts = await prisma.bankAccount.findMany({ where: { userId, group_id: parseInt(q.group_id) }, select: { id: true } });
+    const gid = parseInt(q.group_id);
+    const accounts = Number.isInteger(gid) ? await prisma.bankAccount.findMany({ where: { userId, group_id: gid }, select: { id: true } }) : [];
     return { accountIds: accounts.length ? accounts.map(a => a.id) : [-1] };
   }
-  if (q.account_id) return { accountIds: [parseInt(q.account_id)] };
+  if (q.account_id) {
+    const id = parseInt(q.account_id);
+    return { accountIds: [Number.isInteger(id) ? id : -1] };
+  }
   return { includeSavings: q.include_savings === 'true' };
 }
 

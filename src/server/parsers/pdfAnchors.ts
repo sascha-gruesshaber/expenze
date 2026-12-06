@@ -32,10 +32,8 @@ export function sanitizeAnchors(raw: unknown): LayoutAnchor[] {
     if (pattern.length < 2 || pattern.length > 120) continue;
     // Keine Zahlen aus dem Auszug (Jahre, Kontonummern, IBANs) als Merkmal
     if (/[0-9]{4,}/.test(pattern) || /DE ?[0-9]{2}/.test(pattern)) continue;
-    // Verschachtelte Wiederholungen können sehr langsam werden
-    if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) continue;
-    let re: RegExp;
-    try { re = new RegExp(pattern, 'i'); } catch { continue; }
+    const re = safeRegex(pattern);
+    if (!re) continue;
     if (re.test('') || re.test('x')) continue; // passt auf alles
     const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 2000 ? Math.round(v) : null);
     let x_min = num((a as any).x_min);
@@ -47,14 +45,28 @@ export function sanitizeAnchors(raw: unknown): LayoutAnchor[] {
   return out;
 }
 
+/**
+ * Die Muster laufen im Server-Prozess, nicht in der Sandbox: Ein Muster wie „(.|\\s)*Saldo“ braucht auf
+ * einer Zeile mit vielen Leerzeichen Minuten und blockiert in der Zeit alles. Wiederholte Gruppen und
+ * Rückbezüge sind deshalb nicht erlaubt; für Spaltenüberschriften und Zeilenformate braucht sie niemand.
+ */
+export function safeRegex(pattern: string): RegExp | null {
+  if (pattern.length > 120) return null;
+  if (/\)\s*(?:[+*]|\{\d)/.test(pattern) || /\\[1-9]/.test(pattern)) return null;
+  // Mehrere offene Wiederholungen hintereinander („.*.*.*x“) werden auf langen Zeilen ebenfalls teuer
+  if ((pattern.match(/[+*]|\{\d+,\}/g) || []).length > 4) return null;
+  try { return new RegExp(pattern, 'i'); } catch { return null; }
+}
+
 function anchorMatches(a: LayoutAnchor, re: RegExp, layout: PdfLayout): boolean {
   const hasX = a.x_min != null || a.x_max != null;
   const lo = (a.x_min ?? -Infinity) - X_TOLERANCE;
   const hi = (a.x_max ?? Infinity) + X_TOLERANCE;
   for (const line of layout.lines) {
-    if (!hasX && re.test(line.text.slice(0, 400))) return true;
+    // Ausrichtungs-Leerzeichen zusammenziehen: Sie tragen nichts bei und machen Muster langsam
+    if (!hasX && re.test(line.text.replace(/\s{2,}/g, ' ').slice(0, 300))) return true;
     for (const it of line.items) {
-      if (it.x >= lo && it.x <= hi && re.test(it.text.slice(0, 400))) return true;
+      if (it.x >= lo && it.x <= hi && re.test(it.text.slice(0, 300))) return true;
     }
   }
   return false;
@@ -63,9 +75,9 @@ function anchorMatches(a: LayoutAnchor, re: RegExp, layout: PdfLayout): boolean 
 /** Welche Merkmale fehlen in diesem Auszug? */
 export function missingAnchors(anchors: LayoutAnchor[], layout: PdfLayout): LayoutAnchor[] {
   return anchors.filter(a => {
-    let re: RegExp;
-    try { re = new RegExp(a.pattern, 'i'); } catch { return false; }
-    return !anchorMatches(a, re, layout);
+    // Früher gespeicherte, unsichere Muster gelten als nicht vorhanden statt den Server zu blockieren
+    const re = safeRegex(a.pattern);
+    return re ? !anchorMatches(a, re, layout) : false;
   });
 }
 

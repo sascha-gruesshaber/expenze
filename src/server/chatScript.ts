@@ -27,7 +27,7 @@ function __call(fn, args) {
 const round = (n, d = 2) => Math.round(Number(n) * 10 ** d) / 10 ** d;
 const sum = (arr, f = (x) => x) => round(arr.reduce((s, x) => s + Number(f(x) || 0), 0));
 const avg = (arr, f = (x) => x) => (arr.length ? round(sum(arr, f) / arr.length) : 0);
-const groupBy = (arr, f) => arr.reduce((m, x) => { const k = f(x); (m[k] = m[k] || []).push(x); return m; }, {});
+const groupBy = (arr, f) => arr.reduce((m, x) => { const k = f(x); (m[k] = m[k] || []).push(x); return m; }, Object.create(null));
 const console = { log: (...a) => __log(a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ')) };
 `;
 
@@ -45,6 +45,14 @@ export function runAnalysisScript(
   return run;
 }
 
+/** Entfernt „await“ und „async“ außerhalb von Zeichenketten, Vorlagen-Texten und Kommentaren. */
+export function stripAsync(script: string): string {
+  return script.replace(
+    /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/)|\bawait\s+|\basync\s+(?=function\b|\(|[A-Za-z_$][\w$]*\s*=>)/g,
+    (m, keep) => keep ?? '',
+  );
+}
+
 async function runNow(script: string, fns: Record<string, HostFn>, opts: { timeMs?: number; maxCalls?: number; maxResultChars?: number }): Promise<ScriptRunResult> {
   const timeMs = opts.timeMs ?? 15_000;
   const maxCalls = opts.maxCalls ?? 40;
@@ -53,7 +61,14 @@ async function runNow(script: string, fns: Record<string, HostFn>, opts: { timeM
   const logs: string[] = [];
   let calls = 0;
 
-  const mod = await (modPromise ??= newQuickJSAsyncWASMModule());
+  let mod: Awaited<ReturnType<typeof newQuickJSAsyncWASMModule>>;
+  try {
+    mod = await (modPromise ??= newQuickJSAsyncWASMModule());
+  } catch (err: any) {
+    // Ein fehlgeschlagenes Laden nicht für immer behalten: nächster Lauf versucht es neu
+    modPromise = null;
+    return { error: 'Analyse-Umgebung konnte nicht gestartet werden: ' + (err?.message || String(err)), logs, calls, ms: Date.now() - t0 };
+  }
   const rt = mod.newRuntime();
   rt.setMemoryLimit(64 * 1024 * 1024);
   rt.setMaxStackSize(1024 * 1024);
@@ -88,9 +103,10 @@ async function runNow(script: string, fns: Record<string, HostFn>, opts: { timeM
       wrappers.push(`const ${name} = (args) => __call(__${name}, args);`);
     }
 
-    // Die Funktionen sind synchron; „await“/„async“ aus Gewohnheit entfernen statt scheitern
-    const body = script.replace(/\bawait\s+/g, '').replace(/\basync\s+(?=function\b|\()/g, '');
-    const code = `${PRELUDE}\n${wrappers.join('\n')}\nconst __result = (function () {\n${body}\n})();\nJSON.stringify(__result === undefined ? null : __result);`;
+    // Die Funktionen sind synchron; „await“/„async“ aus Gewohnheit entfernen statt scheitern.
+    // Nur außerhalb von Zeichenketten, sonst ändert sich ein Text wie 'await payment'.
+    const body = stripAsync(script);
+    const code = `${PRELUDE}\n${wrappers.join('\n')}\nconst __result = (function () {\n${body}\n})();\nconst __json = JSON.stringify(__result === undefined ? null : __result);\n__json === undefined ? 'null' : __json;`;
     const res = await ctx.evalCodeAsync(code, 'analyse.js');
     if (res.error) {
       const e: any = ctx.dump(res.error);
@@ -98,9 +114,14 @@ async function runNow(script: string, fns: Record<string, HostFn>, opts: { timeM
       const msg = typeof e === 'object' && e ? `${e.name || 'Error'}: ${e.message}` : String(e);
       return { error: /interrupted/i.test(msg) ? `Zeitlimit (${timeMs / 1000} s) überschritten` : msg, logs, calls, ms: Date.now() - t0 };
     }
+    // Das Ergebnis darf noch gelesen werden, auch wenn das Skript den Speicher ausgereizt hat
+    rt.setMemoryLimit(-1);
     const raw = ctx.dump(res.value);
     res.value.dispose();
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+    if (typeof text !== 'string') {
+      return { error: 'Das Skript hat nichts Verwertbares zurückgegeben (z. B. eine Funktion). Gib Zahlen, Texte, Listen oder Objekte zurück.', logs, calls, ms: Date.now() - t0 };
+    }
     if (text.length > maxChars) {
       return { error: `Ergebnis zu groß (${text.length} Zeichen). Gib nur die benötigten, verdichteten Werte zurück (max. ${maxChars}).`, logs, calls, ms: Date.now() - t0 };
     }

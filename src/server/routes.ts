@@ -16,7 +16,7 @@ import { chatThreadRouter } from './chatThreads.js';
 import { pdfRouter } from './pdfRoutes.js';
 import { flowRouter } from './flowRoutes.js';
 import { ZONES, accountStates, detectTransfers, parseMatchRules, serializeMatchRules, unlinkAccount } from './flows.js';
-import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql } from './sqlHelpers.js';
+import { serialize, ensureCategoryExists, upsertSetting, excludeTransfersSql, resolveAccountIds, accountFilterSql, likePattern } from './sqlHelpers.js';
 
 const router = Router();
 
@@ -74,10 +74,10 @@ router.get('/transactions', async (req: Request, res: Response) => {
     if (dateTo) { sql += ` AND t.bu_date <= ?`; params.push(dateTo); }
     if (direction) { sql += ' AND t.direction = ?'; params.push(direction); }
     if (category) { sql += ' AND t.category = ?'; params.push(category); }
-    if (search) { sql += ' AND (t.description LIKE ? OR t.counterparty LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
+    if (search) { sql += ` AND (t.description LIKE ? ESCAPE '\\' OR t.counterparty LIKE ? ESCAPE '\\')`; params.push(likePattern(search), likePattern(search)); }
 
     sql += ' ORDER BY t.bu_date DESC LIMIT ?';
-    params.push(parseInt(limit));
+    params.push(Math.min(Math.max(parseInt(limit) || 500, 1), 5000));
 
     const rows = await prisma.$queryRawUnsafe(sql, ...params);
     res.json(serialize(rows));
@@ -90,7 +90,7 @@ router.get('/transactions', async (req: Request, res: Response) => {
 router.get('/analysis/monthly', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { account_id, include_savings, group_id } = req.query as Record<string, string>;
+    const { account_id, include_savings, group_id, dateFrom, dateTo } = req.query as Record<string, string>;
     const account_ids = await resolveAccountIds({ group_id }, userId);
     let sql = `
       SELECT
@@ -105,6 +105,10 @@ router.get('/analysis/monthly', async (req: Request, res: Response) => {
     const params: any[] = [];
     sql += accountFilterSql(params, { account_id, account_ids, include_savings }, userId);
     sql += excludeTransfersSql();
+    sql += ' AND t.bu_date IS NOT NULL';
+    // Ein Zeitraum mitten im Monat zählt nur seine Tage, nicht die ganzen Randmonate
+    if (dateFrom) { sql += ' AND t.bu_date >= ?'; params.push(dateFrom); }
+    if (dateTo) { sql += ' AND t.bu_date <= ?'; params.push(dateTo); }
     sql += ' GROUP BY month ORDER BY month ASC';
 
     const rows = await prisma.$queryRawUnsafe(sql, ...params);
@@ -184,12 +188,21 @@ router.get('/analysis/summary', async (req: Request, res: Response) => {
 router.patch('/transactions/:id/category', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { category } = req.body;
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 100) : '';
+    if (!category) return res.status(400).json({ error: 'Kategorie fehlt' });
     const txId = parseInt(req.params.id as string);
     // Verify ownership
     const tx = await prisma.transaction.findFirst({ where: { id: txId, account: { userId } } });
     if (!tx) return res.status(404).json({ error: 'Transaktion nicht gefunden' });
-    await prisma.transaction.update({ where: { id: txId }, data: { category, category_source: 'user', category_locked: true } });
+    await ensureCategoryExists(category, userId);
+    await prisma.transaction.update({
+      where: { id: txId },
+      data: {
+        category, category_source: 'user', category_locked: true,
+        // Eine offene Umbuchung, der der Nutzer eine Kategorie gibt, ist keine Umbuchung mehr (wie in der Liste)
+        ...(tx.is_transfer && tx.transfer_account_id == null ? { is_transfer: false, transfer_locked: true } : {}),
+      },
+    });
     res.json({ success: true });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -287,12 +300,25 @@ router.patch('/accounts/:id', async (req: Request, res: Response) => {
 
     const { name, account_type, bank, is_active, iban, account_number, bic, holder, currency, notes, match_rules } = req.body;
     const data: any = {};
-    if (name !== undefined) data.name = name;
+    if (name !== undefined) {
+      if (!String(name ?? '').trim()) return res.status(400).json({ error: 'Name erforderlich' });
+      data.name = String(name).trim();
+    }
     if (account_type !== undefined && !ZONES.includes(account_type)) return res.status(400).json({ error: 'Unbekannter Kontotyp' });
     if (account_type !== undefined) data.account_type = account_type;
     if (bank !== undefined) data.bank = bank;
     if (is_active !== undefined) data.is_active = is_active;
-    if (iban !== undefined) data.iban = iban || null;
+    if (iban !== undefined) {
+      // Wie beim Anlegen: ohne Leerzeichen, groß, und nicht doppelt – zwei Konten mit derselben IBAN
+      // machen die Zuordnung von Umbuchungen und Importen zufällig
+      const cleanIban = String(iban || '').replace(/\s/g, '').toUpperCase() || null;
+      if (cleanIban) {
+        const taken = (await prisma.bankAccount.findMany({ where: { userId, id: { not: id }, iban: { not: null } }, select: { name: true, iban: true } }))
+          .find(a => a.iban!.replace(/\s/g, '').toUpperCase() === cleanIban);
+        if (taken) return res.status(409).json({ error: `Diese IBAN gehört schon zum Konto „${taken.name}“` });
+      }
+      data.iban = cleanIban;
+    }
     if (account_number !== undefined) data.account_number = account_number || null;
     if (bic !== undefined) data.bic = bic || null;
     if (holder !== undefined) data.holder = holder || null;
@@ -325,8 +351,10 @@ router.delete('/accounts/:id', async (req: Request, res: Response) => {
 
     // Buchungen anderer Konten, die hierher zeigten, bleiben Umbuchungen, aber ohne Gegenkonto
     await unlinkAccount(id, true);
-    await prisma.transaction.deleteMany({ where: { account_id: id } });
-    await prisma.bankAccount.delete({ where: { id } });
+    await prisma.$transaction([
+      prisma.transaction.deleteMany({ where: { account_id: id } }),
+      prisma.bankAccount.delete({ where: { id } }),
+    ]);
     await detectTransfers(userId);
     res.json({ success: true });
   } catch (err: any) {
@@ -711,28 +739,29 @@ router.patch('/categories/:id', async (req: Request, res: Response) => {
 
     if (Object.keys(data).length === 0) return res.json(cat);
 
-    const updated = await prisma.category.update({ where: { id }, data });
-
-    // If renamed, cascade to transactions and rules (scoped to user)
-    if (data.name && data.name !== cat.name) {
-      await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ? WHERE category = ? AND account_id IN (SELECT id FROM bank_accounts WHERE userId = ?)`,
-        data.name, cat.name, userId
-      );
-      await prisma.$executeRawUnsafe(
-        `UPDATE category_rules SET category = ? WHERE category = ? AND userId = ?`,
-        data.name, cat.name, userId
-      );
-      // KI-Vorschläge auf den alten Namen würden ihn beim Annehmen wieder anlegen
-      await prisma.categorySuggestion.updateMany({ where: { userId, suggested_category: cat.name }, data: { suggested_category: data.name } });
-      // Budget mitnehmen, sofern unter dem neuen Namen noch keins existiert
-      const clash = await prisma.budget.findFirst({ where: { userId, category: data.name } });
-      if (clash) await prisma.budget.deleteMany({ where: { userId, category: cat.name } });
-      else await prisma.budget.updateMany({ where: { userId, category: cat.name }, data: { category: data.name } });
-    }
+    // Umbenennen wirkt auf Buchungen, Regeln, Vorschläge und Budget: alles oder nichts
+    const renamed = data.name && data.name !== cat.name;
+    const clash = renamed ? await prisma.budget.findFirst({ where: { userId, category: data.name } }) : null;
+    const [updated] = await prisma.$transaction([
+      prisma.category.update({ where: { id }, data }),
+      ...(renamed ? [
+        prisma.$executeRawUnsafe(
+          `UPDATE transactions SET category = ? WHERE category = ? AND account_id IN (SELECT id FROM bank_accounts WHERE userId = ?)`,
+          data.name, cat.name, userId
+        ),
+        prisma.$executeRawUnsafe(`UPDATE category_rules SET category = ? WHERE category = ? AND userId = ?`, data.name, cat.name, userId),
+        // KI-Vorschläge auf den alten Namen würden ihn beim Annehmen wieder anlegen
+        prisma.categorySuggestion.updateMany({ where: { userId, suggested_category: cat.name }, data: { suggested_category: data.name } }),
+        // Budget mitnehmen, sofern unter dem neuen Namen noch keins existiert
+        clash
+          ? prisma.budget.deleteMany({ where: { userId, category: cat.name } })
+          : prisma.budget.updateMany({ where: { userId, category: cat.name }, data: { category: data.name } }),
+      ] : []),
+    ]);
 
     res.json(updated);
   } catch (err: any) {
+    if (err?.code === 'P2002') return res.status(409).json({ error: 'Kategorie existiert bereits' });
     res.status(500).json({ error: err.message });
   }
 });
@@ -747,22 +776,27 @@ router.post('/categories/:id/delete', async (req: Request, res: Response) => {
     if (!cat) return res.status(404).json({ error: 'Kategorie nicht gefunden' });
     if (cat.name === 'Sonstiges') return res.status(400).json({ error: '"Sonstiges" kann nicht gelöscht werden' });
 
-    const replacement = String(replacement_category || 'Sonstiges').trim();
+    const replacement = String(replacement_category ?? '').trim() || 'Sonstiges';
     if (replacement === cat.name) return res.status(400).json({ error: 'Ersatzkategorie muss eine andere sein' });
     await ensureCategoryExists(replacement, userId);
 
-    const txUpdated = await prisma.$executeRawUnsafe(
-      `UPDATE transactions SET category = ? WHERE category = ? AND account_id IN (SELECT id FROM bank_accounts WHERE userId = ?)`,
-      replacement, cat.name, userId
-    );
-    await prisma.$executeRawUnsafe(
-      `UPDATE category_rules SET category = ? WHERE category = ? AND userId = ?`,
-      replacement, cat.name, userId
-    );
-    await prisma.category.delete({ where: { id } });
-    await prisma.budget.deleteMany({ where: { userId, category: cat.name } });
-    // Offene KI-Vorschläge auf die gelöschte Kategorie würden sie beim Annehmen wieder anlegen
-    await prisma.categorySuggestion.deleteMany({ where: { userId, suggested_category: cat.name, status: 'pending' } });
+    // Nach „Sonstiges“ verschoben heißt: wieder offen. Die Festlegung fällt weg, damit Regeln und
+    // KI-Vorschläge die Buchungen wieder einordnen können.
+    const toFallback = replacement === 'Sonstiges';
+    const [txUpdated] = await prisma.$transaction([
+      prisma.$executeRawUnsafe(
+        `UPDATE transactions SET category = ?${toFallback ? ', category_locked = 0, category_source = NULL' : ''} WHERE category = ? AND account_id IN (SELECT id FROM bank_accounts WHERE userId = ?)`,
+        replacement, cat.name, userId
+      ),
+      // Regeln auf „Sonstiges“ wären wirkungslos: dann entfallen sie
+      toFallback
+        ? prisma.categoryRule.deleteMany({ where: { userId, category: cat.name } })
+        : prisma.categoryRule.updateMany({ where: { userId, category: cat.name }, data: { category: replacement } }),
+      prisma.category.delete({ where: { id } }),
+      prisma.budget.deleteMany({ where: { userId, category: cat.name } }),
+      // Offene KI-Vorschläge auf die gelöschte Kategorie würden sie beim Annehmen wieder anlegen
+      prisma.categorySuggestion.deleteMany({ where: { userId, suggested_category: cat.name, status: 'pending' } }),
+    ]);
 
     res.json({ success: true, reassigned_transactions: txUpdated });
   } catch (err: any) {
@@ -774,9 +808,12 @@ router.post('/categories/:id/delete', async (req: Request, res: Response) => {
 router.post('/transactions/recategorize/preview', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { transaction_id, category, mode } = req.body;
+    const { mode } = req.body || {};
+    const transaction_id = Number(req.body?.transaction_id);
+    if (!Number.isInteger(transaction_id)) return res.status(400).json({ error: 'transaction_id fehlt' });
     const tx = await prisma.transaction.findFirst({ where: { id: transaction_id, account: { userId } } });
     if (!tx) return res.status(404).json({ error: 'Transaktion nicht gefunden' });
+    if (mode !== 'single' && !(tx.counterparty || '').trim()) return res.status(400).json({ error: 'Buchung ohne Empfänger: nur einzeln änderbar' });
 
     let where = '';
     const params: any[] = [];
@@ -785,10 +822,10 @@ router.post('/transactions/recategorize/preview', async (req: Request, res: Resp
       where = 't.id = ?';
       params.push(transaction_id);
     } else if (mode === 'counterparty') {
-      where = 't.counterparty = ?';
-      params.push(tx.counterparty || '');
+      where = 't.counterparty = ? AND t.is_transfer = 0 AND (t.category_locked = 0 OR t.id = ?)';
+      params.push(tx.counterparty || '', tx.id);
     } else if (mode === 'pattern') {
-      where = 't.counterparty = ? AND t.amount BETWEEN ? AND ?';
+      where = 't.is_transfer = 0 AND t.counterparty = ? AND t.amount BETWEEN ? AND ?';
       params.push(tx.counterparty || '');
       const amt = Math.abs(tx.amount || 0);
       params.push(amt * 0.8);
@@ -817,9 +854,20 @@ router.post('/transactions/recategorize/preview', async (req: Request, res: Resp
 router.post('/transactions/recategorize', async (req: Request, res: Response) => {
   try {
     const userId = getUserId(req);
-    const { transaction_id, category, mode, create_rule, rule } = req.body;
+    const { mode, create_rule, rule } = req.body || {};
+    const transaction_id = Number(req.body?.transaction_id);
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim().slice(0, 100) : '';
+    if (!Number.isInteger(transaction_id) || !category) return res.status(400).json({ error: 'transaction_id und category sind nötig' });
+    if (!['single', 'counterparty', 'pattern'].includes(mode)) return res.status(400).json({ error: 'Ungültiger Modus' });
     const tx = await prisma.transaction.findFirst({ where: { id: transaction_id, account: { userId } } });
     if (!tx) return res.status(404).json({ error: 'Transaktion nicht gefunden' });
+    // Ohne Empfänger träfe „alle von diesem Empfänger“ jede Buchung ohne Empfänger
+    if (mode !== 'single' && !(tx.counterparty || '').trim()) return res.status(400).json({ error: 'Buchung ohne Empfänger: nur einzeln änderbar' });
+    let ruleData: ReturnType<typeof checkRule> | null = null;
+    if (create_rule && rule) {
+      ruleData = checkRule({ ...rule, category, priority: rule.priority ?? 100, match_field: rule.match_field || 'description', match_type: rule.match_type || 'keyword' });
+      if ('error' in ruleData) return res.status(400).json({ error: ruleData.error });
+    }
 
     await ensureCategoryExists(category, userId);
 
@@ -831,30 +879,23 @@ router.post('/transactions/recategorize', async (req: Request, res: Response) =>
       updated = 1;
     } else if (mode === 'counterparty') {
       const result = await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND (category_locked = 0 OR id = ?) ${userAccountFilter}`,
-        category, tx.counterparty || '', tx.id, userId
+        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND (is_transfer = 0 OR id = ?) AND (category_locked = 0 OR id = ?) ${userAccountFilter}`,
+        category, tx.counterparty || '', tx.id, tx.id, userId
       );
       updated = result;
     } else if (mode === 'pattern') {
       const amt = Math.abs(tx.amount || 0);
       const result = await prisma.$executeRawUnsafe(
-        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND amount BETWEEN ? AND ? AND (category_locked = 0 OR id = ?) ${userAccountFilter}`,
-        category, tx.counterparty || '', amt * 0.8, amt * 1.2, tx.id, userId
+        `UPDATE transactions SET category = ?, category_source = 'user', category_locked = 1 WHERE counterparty = ? AND amount BETWEEN ? AND ? AND (is_transfer = 0 OR id = ?) AND (category_locked = 0 OR id = ?) ${userAccountFilter}`,
+        category, tx.counterparty || '', amt * 0.8, amt * 1.2, tx.id, tx.id, userId
       );
       updated = result;
     }
 
-    if (create_rule && rule) {
-      if (rule.match_type === 'regex') {
-        try { new RegExp(rule.pattern); } catch { return res.status(400).json({ error: 'Ungültiger regulärer Ausdruck' }); }
-      }
+    if (ruleData && 'data' in ruleData) {
       await prisma.categoryRule.create({
         data: {
-          category,
-          pattern: rule.pattern,
-          match_field: rule.match_field || 'description',
-          match_type: rule.match_type || 'keyword',
-          priority: rule.priority ?? 100,
+          ...ruleData.data,
           is_default: false,
           created_at: new Date().toISOString(),
           userId,
@@ -1085,13 +1126,13 @@ router.get('/analysis/flow', async (req: Request, res: Response) => {
 
     const incomeByIban: any[] = await prisma.$queryRawUnsafe(
       `SELECT t.counterparty_iban as group_key, MIN(t.counterparty) as label, CAST(SUM(t.amount) AS REAL) as total
-       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql} AND t.direction = 'credit' AND t.counterparty_iban IS NOT NULL
+       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql} AND t.direction = 'credit' AND COALESCE(t.counterparty_iban, '') <> ''
        GROUP BY t.counterparty_iban ORDER BY total DESC LIMIT 10`,
       ...params,
     );
     const incomeByText: any[] = await prisma.$queryRawUnsafe(
       `SELECT t.counterparty as group_key, t.counterparty as label, CAST(SUM(t.amount) AS REAL) as total
-       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql} AND t.direction = 'credit' AND t.counterparty_iban IS NULL
+       FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql} AND t.direction = 'credit' AND COALESCE(t.counterparty_iban, '') = ''
        GROUP BY t.counterparty ORDER BY total DESC LIMIT 10`,
       ...params,
     );
@@ -1110,9 +1151,9 @@ router.get('/analysis/flow', async (req: Request, res: Response) => {
     const otherIncome = allIncomeTotal - topIncomeTotal;
 
     const expenseRows: any[] = await prisma.$queryRawUnsafe(
-      `SELECT t.category, CAST(SUM(t.amount) AS REAL) as total
+      `SELECT COALESCE(NULLIF(t.category, ''), 'Sonstiges') as category, CAST(SUM(t.amount) AS REAL) as total
        FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id ${baseSql} AND t.direction = 'debit'
-       GROUP BY t.category ORDER BY total DESC`,
+       GROUP BY 1 ORDER BY total DESC`,
       ...params,
     );
 
@@ -1129,7 +1170,7 @@ router.get('/analysis/flow', async (req: Request, res: Response) => {
       nodes.push({ id, label: name, color: incomeColors[i % incomeColors.length] });
       links.push({ source: id, target: 'konto', value: Number(r.total) || 0 });
     }
-    if (otherIncome > 0) {
+    if (otherIncome >= 0.005) {
       nodes.push({ id: 'in_other', label: 'Sonstige Einnahmen', color: '#A8A29E' });
       links.push({ source: 'in_other', target: 'konto', value: otherIncome });
     }
@@ -1143,7 +1184,18 @@ router.get('/analysis/flow', async (req: Request, res: Response) => {
       links.push({ source: 'konto', target: id, value: Number(r.total) || 0 });
     }
 
-    const validLinks = links.filter(l => l.value > 0);
+    // Beide Seiten ausgleichen: Was übrig bleibt bzw. fehlt, ist ein eigener Fluss, sonst stimmen die Höhen nicht
+    const expenseTotal = expenseRows.reduce((s: number, r: any) => s + (Number(r.total) || 0), 0);
+    const diff = allIncomeTotal - expenseTotal;
+    if (diff >= 0.005) {
+      nodes.push({ id: 'surplus', label: 'Überschuss', color: '#0D9373' });
+      links.push({ source: 'konto', target: 'surplus', value: diff });
+    } else if (diff <= -0.005) {
+      nodes.unshift({ id: 'deficit', label: 'Aus dem Bestand', color: '#A8A29E' });
+      links.push({ source: 'deficit', target: 'konto', value: -diff });
+    }
+
+    const validLinks = links.filter(l => l.value >= 0.005).map(l => ({ ...l, value: Math.round(l.value * 100) / 100 }));
     const usedNodeIds = new Set(validLinks.flatMap(l => [l.source, l.target]));
     const validNodes = nodes.filter(n => usedNodeIds.has(n.id));
 
@@ -1240,24 +1292,16 @@ router.post('/backfill/counterparty-iban', async (req: Request, res: Response) =
   try {
     const userId = getUserId(req);
     const transactions: any[] = await prisma.$queryRawUnsafe(
-      `SELECT t.id, t.description FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE a.userId = ? AND t.description IS NOT NULL`,
+      // Nur wo noch keine steht: Die IBAN aus der Bankdatei ist verlässlicher als eine aus dem Text gelesene
+      `SELECT t.id, t.description FROM transactions t INNER JOIN bank_accounts a ON t.account_id = a.id WHERE a.userId = ? AND t.description IS NOT NULL AND (t.counterparty_iban IS NULL OR t.counterparty_iban = '')`,
       userId
     );
     let updated = 0;
     for (const tx of transactions) {
       const iban = extractCounterpartyIban(tx.description);
-      if (iban) {
-        await prisma.$executeRawUnsafe(
-          `UPDATE transactions SET counterparty_iban = ? WHERE id = ?`,
-          iban, tx.id
-        );
-        updated++;
-      } else {
-        await prisma.$executeRawUnsafe(
-          `UPDATE transactions SET counterparty_iban = NULL WHERE id = ?`,
-          tx.id
-        );
-      }
+      if (!iban) continue;
+      await prisma.$executeRawUnsafe(`UPDATE transactions SET counterparty_iban = ? WHERE id = ?`, iban, tx.id);
+      updated++;
     }
     res.json({ success: true, scanned: transactions.length, updated });
   } catch (err: any) {
@@ -1301,12 +1345,16 @@ router.get('/bank-templates/:id', async (req: Request, res: Response) => {
 
 router.post('/bank-templates', async (req: Request, res: Response) => {
   const userId = getUserId(req);
-  const { id, name, config, is_ai_generated } = req.body;
-  if (!id || !name || !config) { res.status(400).json({ error: 'id, name, config required' }); return; }
+  const { name, config, is_ai_generated } = req.body || {};
+  let id = String(req.body?.id || '').trim();
+  if (!id || !String(name || '').trim() || !config || typeof config !== 'object') { res.status(400).json({ error: 'id, name, config required' }); return; }
+  if (!/^[\w.-]{1,80}$/.test(id) || String(name).length > 120) { res.status(400).json({ error: 'Ungültige Kennung oder zu langer Name' }); return; }
+  // Kennungen gelten über alle Nutzer: Eine vergebene bekommt einen eigenen Zusatz, statt zu scheitern
+  if (await prisma.bankTemplate.findUnique({ where: { id }, select: { id: true } })) id = `${id.slice(0, 70)}-${Date.now().toString(36)}`;
   const template = await prisma.bankTemplate.create({
     data: {
       id,
-      name,
+      name: String(name).trim(),
       config: JSON.stringify(config),
       is_builtin: false,
       is_ai_generated: is_ai_generated || false,
@@ -1323,13 +1371,20 @@ router.post('/bank-templates', async (req: Request, res: Response) => {
 router.patch('/bank-templates/:id', async (req: Request, res: Response) => {
   const userId = getUserId(req);
   const id = req.params.id as string;
-  const existing = await prisma.bankTemplate.findFirst({ where: { id, OR: [{ userId }, { is_builtin: true }] } });
+  // Eingebaute Vorlagen gelten für alle Nutzer und sind nicht änderbar
+  const existing = await prisma.bankTemplate.findFirst({ where: { id, userId, is_builtin: false } });
   if (!existing) { res.status(404).json({ error: 'Template not found' }); return; }
 
-  const { name, config } = req.body;
+  const { name, config } = req.body || {};
   const data: any = { updated_at: new Date().toISOString() };
-  if (name !== undefined) data.name = name;
-  if (config !== undefined) data.config = JSON.stringify(config);
+  if (name !== undefined) {
+    if (!String(name).trim() || String(name).length > 120) { res.status(400).json({ error: 'Name fehlt oder ist zu lang' }); return; }
+    data.name = String(name).trim();
+  }
+  if (config !== undefined) {
+    if (!config || typeof config !== 'object') { res.status(400).json({ error: 'Ungültige Konfiguration' }); return; }
+    data.config = JSON.stringify(config);
+  }
   const template = await prisma.bankTemplate.update({ where: { id }, data });
   invalidateTemplateCache();
   res.json({ ...template, config: JSON.parse(template.config) });
@@ -1360,26 +1415,46 @@ router.post('/bank-templates/test', async (req: Request, res: Response) => {
 
 // ── Reset helpers ────────────────────────────────────────────────────
 
+/**
+ * Alles, was an den Buchungen hängt, geht in einem Schritt mit: Importe zuerst (ein laufender Import findet
+ * seinen Job nicht mehr und verwirft sich selbst), dann Buchungen, KI-Vorschläge und gespeicherte Rückblicke,
+ * die sich auf diese Buchungen beziehen.
+ */
+function transactionResetOps(userId: string) {
+  return [
+    prisma.importLog.deleteMany({ where: { userId } }),
+    prisma.transaction.deleteMany({ where: { account: { userId } } }),
+    prisma.categorySuggestion.deleteMany({ where: { userId } }),
+    prisma.setting.deleteMany({ where: { userId, key: { startsWith: 'monthly_review_' } } }),
+    prisma.pdfSample.updateMany({ where: { userId, import_id: { not: null } }, data: { import_id: null } }),
+  ];
+}
+
+function accountResetOps(userId: string) {
+  return [
+    ...transactionResetOps(userId),
+    prisma.bankAccount.deleteMany({ where: { userId } }),
+    prisma.accountGroup.deleteMany({ where: { userId } }),
+  ];
+}
+
 async function deleteAllUserTransactions(userId: string) {
-  const userAccountIds = (await prisma.bankAccount.findMany({ where: { userId }, select: { id: true } })).map(a => a.id);
-  if (userAccountIds.length > 0) {
-    await prisma.transaction.deleteMany({ where: { account_id: { in: userAccountIds } } });
-  }
-  await prisma.importLog.deleteMany({ where: { userId } });
+  await prisma.$transaction(transactionResetOps(userId));
 }
 
 async function deleteAllUserAccounts(userId: string) {
-  await deleteAllUserTransactions(userId);
-  await prisma.bankAccount.deleteMany({ where: { userId } });
-  await prisma.accountGroup.deleteMany({ where: { userId } });
+  await prisma.$transaction(accountResetOps(userId));
 }
 
 async function deleteAllUserData(userId: string) {
-  await deleteAllUserAccounts(userId);
-  await prisma.categoryRule.deleteMany({ where: { userId } });
-  await prisma.category.deleteMany({ where: { userId } });
-  await prisma.bankTemplate.deleteMany({ where: { userId, is_builtin: false } });
-  await prisma.setting.deleteMany({ where: { userId } });
+  await prisma.$transaction([
+    ...accountResetOps(userId),
+    prisma.categoryRule.deleteMany({ where: { userId } }),
+    prisma.category.deleteMany({ where: { userId } }),
+    prisma.bankTemplate.deleteMany({ where: { userId, is_builtin: false } }),
+    prisma.setting.deleteMany({ where: { userId } }),
+  ]);
+  invalidateTemplateCache();
 }
 
 // ── Reset: Transactions ──────────────────────────────────────────────

@@ -18,16 +18,21 @@ const app = express();
 const isDev = process.env.NODE_ENV !== 'production';
 const PORT = isDev ? 3001 : (process.env.PORT || 3000);
 
-// CORS with credentials for auth cookies
+// CORS mit Cookies: in Produktion liefert derselbe Server Oberfläche und API, fremde Seiten brauchen keinen
+// Zugriff. Erlaubt sind nur die eigene Adresse und ausdrücklich eingetragene Ursprünge.
+const allowedOrigins = [process.env.BETTER_AUTH_URL, ...(process.env.BETTER_AUTH_TRUSTED_ORIGINS || '').split(',')]
+  .map(s => (s || '').trim().replace(/\/+$/, ''))
+  .filter(Boolean);
 app.use(cors({
-  origin: isDev ? 'http://localhost:5173' : true,
+  origin: isDev ? 'http://localhost:5173' : allowedOrigins,
   credentials: true,
 }));
 
 // Better Auth handler — must come BEFORE express.json()
 app.all('/api/auth/{*splat}', toNodeHandler(auth));
 
-app.use(express.json({ limit: '20mb' }));
+// Dateien kommen als multipart; JSON braucht nur Platz für Chat-Verläufe und CSV-Proben der Vorlagen
+app.use(express.json({ limit: '5mb' }));
 app.use('/api', routes);
 
 if (!isDev) {

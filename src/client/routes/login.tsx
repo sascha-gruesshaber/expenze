@@ -16,11 +16,9 @@ function LoginPage() {
   const { data: session } = useSession();
   const navigate = useNavigate();
 
-  // Redirect if already authenticated
-  if (session) {
-    navigate({ to: '/dashboard' });
-    return null;
-  }
+  // Schon angemeldet: weiterleiten (nicht während des Renderns)
+  useEffect(() => { if (session) navigate({ to: '/dashboard' }); }, [session, navigate]);
+  if (session) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

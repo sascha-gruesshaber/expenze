@@ -304,14 +304,25 @@ ${CODER_RULES}`;
  */
 export function hardcodingProblem(script: string, refs: ScriptResult[]): string | null {
   const hits = new Set<string>();
-  for (const r of refs) {
-    for (const t of r.transactions) {
-      const abs = Math.abs(t.amount);
-      if (abs < 10) continue;
-      const de = abs.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const en = abs.toFixed(2);
-      if (script.includes(de) || new RegExp(`(?<![\\d.])${en.replace('.', '\\.')}(?!\\d)`).test(script)) hits.add(de);
+  const esc = (s: string) => s.replace(/[.]/g, '\\.');
+  // Alle Schreibweisen, in denen ein Skript einen Betrag fest einbauen könnte: 1.234,50 / 1234,50 / 1234.50 / 1234.5 / 123450 (Cent)
+  const check = (value: number | null | undefined) => {
+    if (value == null) return;
+    const abs = Math.abs(value);
+    if (abs < 10) return;
+    const de = abs.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const forms = new Set([de, de.replace(/\./g, ''), abs.toFixed(2), String(abs)]);
+    if (abs >= 100) forms.add(String(Math.round(abs * 100)));
+    // Glatte Beträge („100“) stehen auch sonst im Code: nur mit Nachkommastellen oder ab vier Stellen werten
+    if (Number.isInteger(abs) && abs < 1000) forms.delete(String(abs));
+    for (const f of forms) {
+      if (new RegExp(`(?<![\\d.,])${esc(f)}(?![\\d])`).test(script)) { hits.add(de); return; }
     }
+  };
+  for (const r of refs) {
+    for (const t of r.transactions) check(t.amount);
+    check(r.opening_balance);
+    check(r.closing_balance);
   }
   if (hits.size >= 3) return `Das Skript enthält Beträge aus dem Auszug als feste Werte (${[...hits].slice(0, 5).join(', ')}). Es muss die Werte aus doc lesen, nicht fest einbauen.`;
   return null;

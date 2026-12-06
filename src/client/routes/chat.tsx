@@ -139,9 +139,45 @@ function ThreadList({ threads, activeId, onOpen, onNew, className = '' }: {
 }
 
 function ThreadLoader({ threadId }: { threadId: string }) {
-  const { data, isLoading } = useChatThread(threadId);
+  const { data, isLoading, isError, refetch, isFetching } = useChatThread(threadId);
   if (isLoading) return <div className="flex-1 flex items-center justify-center text-text-3"><Loader2 className="animate-spin" size={18} /></div>;
-  return <ChatView threadId={threadId} initialMessages={data?.messages ?? []} />;
+  // Ohne geladenen Verlauf nicht weiterschreiben: Die nächste Antwort würde ihn überschreiben
+  if (isError || !data) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 text-text-3 text-[13px]">
+        Die Unterhaltung konnte nicht geladen werden.
+        <button onClick={() => refetch()} disabled={isFetching} className="px-3 py-1.5 rounded-lg border border-border text-text-2 hover:bg-surface-2 disabled:opacity-50">
+          Erneut versuchen
+        </button>
+      </div>
+    );
+  }
+  return <ChatView threadId={threadId} initialMessages={data.messages ?? []} />;
+}
+
+/** Wie apiFetch: Sitzung mitsenden, abgelaufene Sitzung führt zur Anmeldung statt zu „API-Key abgelehnt“. */
+const chatFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, { ...init, credentials: 'include' });
+  if (res.status === 401) {
+    window.location.href = '/login';
+    throw new Error('Nicht angemeldet');
+  }
+  return res;
+};
+
+/**
+ * Was gespeichert wird: keine Tool-Aufrufe ohne Ergebnis (abgebrochene oder gescheiterte Antwort) und keine
+ * leeren Antworten. Sonst hängt der Verlauf beim nächsten Senden an einem offenen Tool-Aufruf.
+ */
+function messagesToSave(messages: any[]): any[] {
+  return messages
+    .map(m => m.role !== 'assistant' || !Array.isArray(m.parts) ? m : {
+      ...m,
+      parts: m.parts.filter((p: any) => p.type !== 'tool-call'
+        || p.output !== undefined
+        || m.parts.some((r: any) => r.type === 'tool-result' && r.toolCallId === p.id)),
+    })
+    .filter(m => m.role !== 'assistant' || !Array.isArray(m.parts) || m.parts.some((p: any) => p.type !== 'text' || String(p.content || '').trim()));
 }
 
 function ChatView({ threadId, initialMessages }: { threadId: string; initialMessages: any[] }) {
@@ -152,7 +188,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
   const { data: apiKey } = useApiKey();
 
   const { messages, sendMessage, isLoading, stop, error, setMessages } = useChat({
-    connection: fetchServerSentEvents('/api/chat'),
+    connection: fetchServerSentEvents('/api/chat', { fetchClient: chatFetch }),
     threadId,
     initialMessages,
   });
@@ -162,7 +198,8 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
   const wasLoading = useRef(false);
   useEffect(() => {
     if (wasLoading.current && !isLoading && messages.length > 0) {
-      save.mutate({ id: threadId, messages: messages as any[] });
+      const clean = messagesToSave(messages as any[]);
+      if (clean.length > 0) save.mutate({ id: threadId, messages: clean });
       savedCount.current = messages.length;
     }
     wasLoading.current = isLoading;
@@ -174,14 +211,18 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
   useEffect(() => { inputRef.current?.focus(); }, []);
 
   /** Ergebnis einer Vorschlagskarte im Verlauf vermerken (übersteht Reload). */
+  // Über eine Ref: Zwei Karten kurz nacheinander sehen sonst beide den alten Stand, die zweite überschreibt die erste
+  const messagesRef = useRef<any[]>(messages as any[]);
+  messagesRef.current = messages as any[];
   const markProposal = useCallback((toolCallId: string, state: 'applied' | 'dismissed') => {
-    const next = messages.map((m: any) => ({
+    const next = messagesRef.current.map((m: any) => ({
       ...m,
       parts: m.parts.map((p: any) => (p.type === 'tool-call' && p.id === toolCallId ? { ...p, proposal_state: state } : p)),
     }));
+    messagesRef.current = next;
     setMessages(next as any);
-    save.mutate({ id: threadId, messages: next });
-  }, [messages, setMessages, save, threadId]);
+    save.mutate({ id: threadId, messages: messagesToSave(next) });
+  }, [setMessages, save, threadId]);
 
   function submit(text: string) {
     if (!text.trim() || isLoading) return;
@@ -282,10 +323,12 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
 /** Interne Links (/transactions?...) im Router öffnen statt Seite neu zu laden. */
 function MdLink({ href, children }: { href?: string; children?: React.ReactNode }) {
   const router = useRouter();
-  if (href?.startsWith('/')) {
+  // „//fremde.seite“ und „/\\…“ sind keine internen Pfade
+  if (href && /^\/(?!\/|\\)/.test(href)) {
     return <a href={href} onClick={(e) => { e.preventDefault(); router.history.push(href); }} className="text-accent underline underline-offset-2">{children}</a>;
   }
-  return <a href={href} target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">{children}</a>;
+  if (!href || !/^https:\/\//i.test(href)) return <span>{children}</span>;
+  return <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a>;
 }
 
 function toolOutput(message: any, part: any): any {
@@ -415,7 +458,8 @@ function ProposalCard({ data, state, onDone }: { data: any; state?: 'applied' | 
     body = (
       <>
         <div className="text-[12px] text-text-3">
-          Trifft {data.matches} bestehende Buchungen{data.differing ? `, davon ${data.differing} mit anderer Kategorie` : ''}. Gilt für alle künftigen Importe.
+          Trifft {data.matches} bestehende Buchungen{data.differing ? `, davon ${data.differing} mit anderer Kategorie` : ''}{data.locked ? ` (${data.locked} von Hand festgelegte bleiben)` : ''}. Gilt für alle künftigen Importe.
+          {data.category_exists === false ? ` Die Kategorie „${data.rule?.category}“ wird neu angelegt.` : ''}
         </div>
         {data.already_exists && <div className="text-[12px] text-exp-amber">Eine gleiche Regel gibt es schon.</div>}
         <SampleList samples={data.samples} more={data.matches - data.samples.length} />
@@ -440,7 +484,7 @@ function ProposalCard({ data, state, onDone }: { data: any; state?: 'applied' | 
       },
     };
   } else if (data.proposal === 'budget') {
-    title = <>Budget für <b>{data.category}</b>: {formatEUR(data.amount, { decimals: 0 })} im Monat</>;
+    title = <>Budget für <b>{data.category}</b>: {formatEUR(data.amount, { decimals: Number.isInteger(data.amount) ? 0 : 2 })} im Monat</>;
     body = (
       <div className="text-[12px] text-text-3">
         Schnitt der letzten 6 Monate: {formatEUR(data.avg, { decimals: 0 })}

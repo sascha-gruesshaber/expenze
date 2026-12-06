@@ -211,6 +211,9 @@ export async function refreshSuggestions(userId: string): Promise<void> {
           decided_tx_count: null,
           decided_at: null,
         };
+        // Was der Nutzer während dieses Laufs entschieden hat, bleibt entschieden
+        const cur = await prisma.categorySuggestion.findFirst({ where: { userId, group_key: g.key }, select: { status: true, decided_at: true } });
+        if (cur && cur.status !== 'pending' && cur.decided_at && cur.decided_at >= state.startedAt) continue;
         await prisma.categorySuggestion.upsert({
           where: { userId_group_key: { userId, group_key: g.key } },
           create: { userId, group_key: g.key, created_at: now(), ...data },
@@ -295,6 +298,22 @@ const Decision = z.object({
 export async function decideSuggestion(userId: string, id: number, input: z.infer<typeof Decision>) {
   const s = await prisma.categorySuggestion.findFirst({ where: { id, userId } });
   if (!s) throw Object.assign(new Error('Vorschlag nicht gefunden'), { status: 404 });
+  if (input.action === 'accept') {
+    const wanted = (input.category || s.suggested_category).trim();
+    if (!wanted || wanted === FALLBACK) throw Object.assign(new Error('Bitte eine Kategorie wählen'), { status: 400 });
+  }
+  // Nur ein Aufruf entscheidet: Ein Doppelklick legte sonst zwei Regeln an
+  const claimed = await prisma.categorySuggestion.updateMany({ where: { id, userId, status: 'pending' }, data: { status: 'deciding' } });
+  if (claimed.count === 0) return { updated: 0, rule_created: false };
+  try {
+    return await applyDecision(userId, id, s, input);
+  } catch (err) {
+    await prisma.categorySuggestion.updateMany({ where: { id, status: 'deciding' }, data: { status: 'pending' } });
+    throw err;
+  }
+}
+
+async function applyDecision(userId: string, id: number, s: { group_key: string; suggested_category: string; counterparty: string }, input: z.infer<typeof Decision>) {
   const txs = (await loadOpenTransactions(userId)).filter(t => groupKeyOf(t) === s.group_key);
   const ids = txs.map(t => t.id);
   let updated = 0;
