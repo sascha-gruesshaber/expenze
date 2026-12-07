@@ -17,7 +17,7 @@ import { Loading } from '../ui/States';
 const STATUS: Record<PdfParserStatus, { label: string; cls: string; hint?: string }> = {
   learning: { label: 'Lernt', cls: 'bg-exp-amber/10 text-exp-amber', hint: 'Sammelt Beweise. Freischalten geht ab einem Beweis.' },
   ready: { label: 'Bereit zur Freischaltung', cls: 'bg-exp-blue/10 text-exp-blue', hint: 'Genug Beweise. Beim nächsten Import fragen wir, ob die Vorlage übernehmen soll.' },
-  active: { label: 'Aktiv · liest ohne KI', cls: 'bg-accent/10 text-accent', hint: 'Liest ohne KI, nichts verlässt den Server. Stichproben prüfen weiter.' },
+  active: { label: 'Aktiv · liest ohne KI', cls: 'bg-good/10 text-good', hint: 'Liest ohne KI, nichts verlässt den Server. Stichproben prüfen weiter.' },
   attention: { label: 'Prüfung nötig', cls: 'bg-exp-red/10 text-exp-red', hint: 'Passt bei einem Auszug nicht mehr (neues Layout?). Diese Auszüge liest wieder die KI.' },
   disabled: { label: 'Aus', cls: 'bg-surface-2 text-text-3' },
 };

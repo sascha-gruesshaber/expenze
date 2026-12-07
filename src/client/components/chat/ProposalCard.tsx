@@ -119,7 +119,7 @@ export function ProposalCard({ data, state, onDone }: { data: Proposal; state?: 
       {data.reason && <div className="text-[12px] text-text-2 italic">{data.reason}</div>}
       {body}
       {err && <div className="text-[12px] text-exp-red">{err}</div>}
-      {result && <div className="text-[12px] text-accent">{result}</div>}
+      {result && <div className="text-[12px] text-good">{result}</div>}
       {!done && !dismissed && (
         <div className="flex gap-2 pt-1">
           <Button size="sm" busy={busy} disabled={action.disabled} icon={<Check size={12} />} onClick={() => run(action.fn)}>{action.label}</Button>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { MessageCircle, Search } from 'lucide-react';
 import { useFilters } from '../../lib/filterContext';
-import { txSearch } from '../../lib/urlState';
+import { keepGlobalSearch, txSearch } from '../../lib/urlState';
 import { useClickOutside } from '../../lib/useClickOutside';
 import { offerChatDraft } from '../../lib/chatDraft';
 
@@ -10,7 +10,8 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /**
  * „Suchen oder fragen“ in der Kopfzeile: Enter sucht in den Buchungen, die zweite Zeile übergibt den Text
- * als Frage an den KI-Assistenten. Dort steht er nur im Eingabefeld; abgeschickt wird er erst von dir.
+ * als Frage an eine neue Unterhaltung mit dem KI-Assistenten. Dort steht er nur im Eingabefeld; abgeschickt
+ * wird er erst von dir.
  */
 export function QuickSearch() {
   const navigate = useNavigate();
@@ -24,7 +25,8 @@ export function QuickSearch() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      // Unter lg ist das Feld ausgeblendet: Dann gehört das Kürzel dem Browser
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && input.current?.offsetParent) {
         e.preventDefault();
         input.current?.focus();
         input.current?.select();
@@ -45,7 +47,8 @@ export function QuickSearch() {
     {
       icon: MessageCircle,
       label: 'Den KI-Assistenten fragen',
-      run: () => { offerChatDraft(query); navigate({ to: '/chat' }); },
+      // Eine neue Unterhaltung: Die Frage soll nicht an einem alten Verlauf hängen
+      run: () => { offerChatDraft(query); navigate({ to: '/chat', search: (prev) => ({ ...keepGlobalSearch(prev), thread: crypto.randomUUID() }) }); },
     },
   ];
 
@@ -77,6 +80,7 @@ export function QuickSearch() {
           role="combobox"
           aria-expanded={open && !!query}
           aria-controls="quick-search-actions"
+          aria-activedescendant={open && query ? `quick-search-action-${pick}` : undefined}
           className="flex-1 min-w-0 bg-transparent outline-hidden text-[13px] text-text placeholder:text-text-3"
         />
         {!text && <kbd className="shrink-0 font-body text-[11px] text-text-3 border border-border-2 rounded-md px-1.5 leading-[18px]">{isMac ? '⌘K' : 'Strg K'}</kbd>}
@@ -86,6 +90,7 @@ export function QuickSearch() {
           {actions.map((a, i) => (
             <button
               key={a.label}
+              id={`quick-search-action-${i}`}
               role="option"
               aria-selected={pick === i}
               onMouseEnter={() => setPick(i)}

@@ -10,6 +10,7 @@ import {
 } from 'chart.js';
 import { formatEUR, monthShort } from '../../lib/format';
 import { C, tooltip, alpha } from '../../lib/colors';
+import { useChartTheme } from '../../lib/theme';
 import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
@@ -21,6 +22,7 @@ interface CashFlowChartProps {
 
 
 export function CashFlowChart({ data }: CashFlowChartProps) {
+  useChartTheme();
   if (!data.length) return <EmptyState title="Keine Buchungen im Zeitraum" className="py-10" />;
 
   const netFlow = data.map((r) => Number(r.income) - Number(r.expenses));
@@ -87,7 +89,7 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
             tooltip: {
               ...tooltip(),
               padding: 12,
-              titleFont: { family: 'Bricolage Grotesque', size: 12, weight: 'bold' as const },
+              titleFont: { size: 12, weight: 'bold' as const },
               bodyFont: { size: 11 },
               callbacks: {
                 label: (ctx) => `  ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y)}`,

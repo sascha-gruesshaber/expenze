@@ -8,7 +8,8 @@ import { useFlowSummary, useAccountCandidates, type FlowSummary } from '../api/h
 import { useFilters } from '../lib/filterContext';
 import { keepGlobalSearch } from '../lib/urlState';
 import { formatEUR, fmtDate, eur0, monthShort, formatPct } from '../lib/format';
-import { nivoTheme, C, alpha, accountShades } from '../lib/colors';
+import { nivoTheme, C, alpha, accountShades, tooltip } from '../lib/colors';
+import { useChartTheme } from '../lib/theme';
 import { TYPE_LABELS, zoneColor, ZONE_LABELS } from '../lib/zones';
 import { Card, SectionLabel } from '../components/ui/Card';
 import { Kpi } from '../components/ui/Kpi';
@@ -65,7 +66,9 @@ function buildSankey(d: FlowSummary) {
 }
 
 function FlowSankey({ data }: { data: FlowSummary }) {
-  const sankey = useMemo(() => buildSankey(data), [data]);
+  const theme = useChartTheme();
+  // Die Knotenfarben hängen am Theme
+  const sankey = useMemo(() => buildSankey(data), [data, theme]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!sankey) return <EmptyState title="Keine Buchungen im Zeitraum" className="h-[200px]" />;
   const colors = Object.fromEntries(sankey.nodes.map(n => [n.id, n.color]));
   const labels = Object.fromEntries(sankey.nodes.map(n => [n.id, n.label]));
@@ -116,6 +119,7 @@ function FlowSankey({ data }: { data: FlowSummary }) {
 
 /** Je Monat: wohin das Übriggebliebene ging (je Sparkonto, Girokonto), dazu die Sparquote. */
 function SavingsByMonth({ data }: { data: FlowSummary }) {
+  useChartTheme();
   const months = data.months;
   const saving = data.accounts.filter(a => a.zone !== 'rental' && months.some(m => m.by_account[a.id]));
   const hasRental = months.some(m => m.rental);
@@ -153,8 +157,9 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
             maintainAspectRatio: false,
             interaction: { mode: 'index', intersect: false },
             plugins: {
-              legend: { labels: { boxWidth: 10, font: { size: 11 } } },
+              legend: { labels: { boxWidth: 10, font: { size: 11 }, color: C.text2 } },
               tooltip: {
+                ...tooltip(),
                 callbacks: {
                   label: (ctx) => ctx.dataset.yAxisID === 'rate' ? ` Sparquote: ${ctx.parsed.y == null ? '–' : formatPct(ctx.parsed.y)}` : ` ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y, { sign: true })}`,
                   afterBody: (items) => { const m = months[items[0].dataIndex]; return [`Gespart gesamt: ${formatEUR(m.saved, { sign: true })}`, `Einnahmen: ${formatEUR(m.income)}`, `Ausgaben: ${formatEUR(m.expenses)}`]; },
@@ -162,8 +167,8 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
               },
             },
             scales: {
-              x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11 }, color: C.grey } },
-              y: { stacked: true, min: -ratio * yMax, max: yMax, grid: { color: (c) => c.tick.value === 0 ? C.zero : C.grid }, ticks: { includeBounds: false, font: { size: 11 }, color: C.grey, callback: (v) => eur0(Number(v)) } },
+              x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11 }, color: C.text3 } },
+              y: { stacked: true, min: -ratio * yMax, max: yMax, grid: { color: (c) => c.tick.value === 0 ? C.zero : C.grid }, ticks: { includeBounds: false, font: { size: 11 }, color: C.text3, callback: (v) => eur0(Number(v)) } },
               rate: { position: 'right', min: -ratio * rMax, max: rMax, grid: { display: false }, ticks: { includeBounds: false, font: { size: 11 }, color: C.good, callback: (v) => formatPct(Number(v)) } },
             },
           }}

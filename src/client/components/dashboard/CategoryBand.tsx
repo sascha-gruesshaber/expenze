@@ -51,25 +51,24 @@ export function CategoryBand({ overview, colorOf, account }: {
 
   return (
     <div>
-      <div ref={band} className="band-unroll flex h-7" style={{ gap: GAP }} role="list" aria-label={`Ausgaben im ${monthLong(overview.month)} nach Kategorie`}>
+      {/* Für Maus und Finger; Tastatur und Screenreader nehmen die Legende darunter, die dasselbe als Liste von Links zeigt */}
+      <div ref={band} className="band-unroll flex h-7" style={{ gap: GAP }} aria-hidden="true">
         {parts.map((p) => {
           const share = p.amount / total;
           const label = formatPct(share * 100);
           const props = {
-            role: 'listitem',
             title: `${p.name}: ${eur0(p.amount)} (${label})`,
-            'aria-label': `${p.name}: ${eur0(p.amount)}, ${label}`,
             className: `min-w-[3px] rounded-[4px] flex items-center pl-[7px] text-[12px] font-semibold overflow-hidden ${p.category ? 'hover:brightness-110 transition-[filter]' : ''}`,
             style: { flex: `${p.amount} 1 0`, background: p.color.fill, color: p.color.on },
           };
-          const text = share * usable >= LABEL_MIN && <span aria-hidden="true">{label}</span>;
+          const text = share * usable >= LABEL_MIN && label;
           // „Weitere“ ist keine einzelne Kategorie und führt deshalb nirgends hin
           return p.category
-            ? <Link key={p.name} to="/transactions" search={search(p.category)} {...props}>{text}</Link>
+            ? <Link key={p.name} to="/transactions" search={search(p.category)} tabIndex={-1} {...props}>{text}</Link>
             : <div key={p.name} {...props}>{text}</div>;
         })}
       </div>
-      <ul className="flex flex-wrap gap-x-5 gap-y-1.5 mt-3 text-[13px]">
+      <ul className="flex flex-wrap gap-x-5 gap-y-1.5 mt-3 text-[13px]" aria-label={`Ausgaben im ${monthLong(overview.month)} nach Kategorie`}>
         {parts.map((p) => {
           const entry = (
             <>

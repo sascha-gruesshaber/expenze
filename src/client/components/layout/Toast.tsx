@@ -67,7 +67,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         aria-live="polite"
         onMouseEnter={() => interactive && clearTimeout(timer.current)}
         onMouseLeave={() => interactive && (timer.current = setTimeout(hide, 3000))}
-        className={`fixed bottom-6 right-6 left-6 sm:left-auto sm:max-w-lg px-4 py-3 bg-surface border border-border shadow-card-hover rounded-xl text-[13px] font-medium z-100 transition-all flex flex-wrap items-center gap-x-3 gap-y-1.5 ${
+        className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-6 left-6 sm:left-auto sm:max-w-lg px-4 py-3 bg-surface border border-border shadow-card-hover rounded-xl text-[13px] font-medium z-100 transition-all flex flex-wrap items-center gap-x-3 gap-y-1.5 ${
           state.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
         } ${interactive ? '' : 'pointer-events-none'} ${state.type === 'success' ? 'border-l-[3px] border-l-good' : 'border-l-[3px] border-l-exp-red text-exp-red'}`}
       >

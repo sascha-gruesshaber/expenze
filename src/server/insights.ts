@@ -382,7 +382,9 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
     .sort((a, b) => b.spent - a.spent);
 
   // Verlauf: Ausgaben aufgelaufen je Tag. Der laufende Monat endet am letzten Buchungstag; „üblich“ ist der
-  // Schnitt der Vormonate mit Ausgaben am selben Tag. Ein kürzerer Vormonat bleibt ab seinem Ende auf dem Endstand.
+  // Schnitt der Vormonate mit Ausgaben am selben Tag. Ein kürzerer Vormonat bleibt ab seinem Ende auf dem Endstand;
+  // am letzten Tag eines kürzeren Monats (Februar) zählt der Endstand der Vormonate, sonst fehlte dort, was
+  // bei ihnen am 29. bis 31. abging.
   const cumulate = (days: number[], until: number) => {
     let sum = 0;
     return Array.from({ length: until }, (_, i) => round2(sum += days[i] || 0));
@@ -393,7 +395,10 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
     elapsed,
     current: cumulate(dailyCur, elapsed),
     typical: prevCurves.length
-      ? Array.from({ length: daysInMonth }, (_, i) => round2(prevCurves.reduce((s, c) => s + c[i], 0) / prevCurves.length))
+      ? Array.from({ length: daysInMonth }, (_, i) => {
+        const day = i === daysInMonth - 1 ? 30 : i;
+        return round2(prevCurves.reduce((s, c) => s + c[day], 0) / prevCurves.length);
+      })
       : null,
     months: prevCurves.length,
     // Summe der Hochrechnungen je Kategorie; nur im laufenden Monat

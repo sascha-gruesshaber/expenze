@@ -64,3 +64,12 @@ function subscribe(l: () => void) {
 export function useTheme() {
   return useSyncExternalStore(subscribe, () => snapshot);
 }
+
+/**
+ * Für Komponenten, die Farben aus `C` (lib/colors.ts) lesen: Diagramme zeichnen auf Canvas und folgen den
+ * CSS-Variablen nicht von selbst. Der Aufruf lässt die Komponente beim Theme-Wechsel neu zeichnen; das Theme
+ * gehört außerdem in die Abhängigkeiten von `useMemo`, wenn darin Farben stehen.
+ */
+export function useChartTheme(): Theme {
+  return useTheme().theme;
+}

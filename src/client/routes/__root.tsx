@@ -6,7 +6,8 @@ import { TabBar } from '../components/layout/TabBar';
 import { Topbar } from '../components/layout/Topbar';
 import { FilterContext, type FilterState } from '../lib/filterContext';
 import { useSession } from '../lib/auth';
-import { useTheme } from '../lib/theme';
+// Setzt das Theme und hält es aktuell (Wechsel am Gerät, anderer Tab)
+import '../lib/theme';
 import { Loading } from '../components/ui/States';
 
 export const Route = createRootRoute({
@@ -23,8 +24,6 @@ function RootLayout() {
   }, [setUrlFilters]);
   const { data: session, isPending } = useSession();
   const location = useLocation();
-  // Diagramme zeichnen auf Canvas mit festen Farben: Beim Theme-Wechsel baut sich die Seite neu auf
-  const { theme } = useTheme();
   const navigate = useNavigate();
 
   const isLoginPage = location.pathname === '/login';
@@ -46,7 +45,8 @@ function RootLayout() {
         <Rail />
         <main className="flex-1 overflow-y-auto flex flex-col min-w-0 min-h-0">
           <Topbar filters={filters} setFilters={setFilters} />
-          <div key={theme} className="p-4 md:px-8 md:py-6 flex-1">
+          {/* Der Chat füllt den Platz bis zum Rand und scrollt selbst */}
+          <div className={location.pathname === '/chat' ? 'flex-1 min-h-0 flex' : 'p-4 md:px-8 md:py-6 flex-1'}>
             <Outlet />
           </div>
         </main>

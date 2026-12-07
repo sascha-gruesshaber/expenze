@@ -48,7 +48,8 @@ export function PaceChart({ pace, income, month, className = '' }: { pace: Month
     });
   }, [projected, elapsed, days, typical, spent]);
 
-  const peak = Math.max(spent, projected ?? 0, typical?.[days - 1] ?? 0, 1);
+  // Höchster Punkt aller Kurven, nicht nur ihr Ende: Eine Erstattung lässt den Stand im Monat wieder fallen
+  const peak = Math.max(...current, ...(typical ?? []), projected ?? 0, 1);
   // Die Einnahmen nur zeigen, wenn die Kurven darunter noch lesbar bleiben
   const showIncome = income > 0 && income <= peak * 2.5;
   const { top, ticks } = axis(Math.max(peak, showIncome ? income : 0) * 1.04);
@@ -57,7 +58,8 @@ export function PaceChart({ pace, income, month, className = '' }: { pace: Month
   const plotW = Math.max(1, w - MARGIN.left - MARGIN.right);
   const plotH = Math.max(1, h - MARGIN.top - MARGIN.bottom);
   const x = (day: number) => MARGIN.left + (days > 1 ? ((day - 1) / (days - 1)) * plotW : 0);
-  const y = (v: number) => MARGIN.top + plotH - (v / top) * plotH;
+  // Unter null (Erstattung vor der ersten Ausgabe) bleibt die Kurve auf der Grundlinie
+  const y = (v: number) => MARGIN.top + plotH - (Math.min(Math.max(v, 0), top) / top) * plotH;
   const path = (values: (number | null)[]) => {
     let d = '';
     let pen = false;
@@ -73,6 +75,8 @@ export function PaceChart({ pace, income, month, className = '' }: { pace: Month
   const endX = x(elapsed);
   const endY = y(spent);
   const labelLeft = endX > w - 84;
+  // Nah an der Grundlinie steht der Betrag über dem Punkt, sonst läge er auf den Tagen
+  const labelY = endY > h - MARGIN.bottom - 20 ? endY - 11 : endY + 17;
 
   function dayAt(clientX: number): number {
     const rect = box.current!.getBoundingClientRect();
@@ -88,7 +92,7 @@ export function PaceChart({ pace, income, month, className = '' }: { pace: Month
 
   const hoverValue = hover === null ? null : hover <= elapsed ? current[hover - 1] : projection?.[hover - 1] ?? null;
   const tipWidth = tip.current?.offsetWidth ?? 150;
-  const tipLeft = hover === null ? 0 : x(hover) > w / 2 ? x(hover) - tipWidth - 10 : x(hover) + 10;
+  const tipLeft = hover === null ? 0 : Math.max(0, Math.min(w - tipWidth, x(hover) > w / 2 ? x(hover) - tipWidth - 10 : x(hover) + 10));
 
   const summary = `Ausgaben im ${monthName}, aufgelaufen je Tag: bis zum ${elapsed}. sind es ${eur0(spent)}`
     + (typical ? `, üblich wären ${eur0(typical[elapsed - 1])}` : '')
@@ -140,7 +144,7 @@ export function PaceChart({ pace, income, month, className = '' }: { pace: Month
             {current.length > 0 && (
               <g className="pace-late">
                 <circle cx={endX} cy={endY} r="5" fill="var(--color-text)" stroke="var(--color-bg)" strokeWidth="2" />
-                <text x={labelLeft ? endX - 10 : endX + 10} y={endY + 17} textAnchor={labelLeft ? 'end' : 'start'} className="num fill-text text-[12px] font-semibold">{eur0(spent)}</text>
+                <text x={labelLeft ? endX - 10 : endX + 10} y={labelY} textAnchor={labelLeft ? 'end' : 'start'} className="num fill-text text-[12px] font-semibold">{eur0(spent)}</text>
               </g>
             )}
           </svg>

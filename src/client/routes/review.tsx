@@ -18,7 +18,7 @@ export const Route = createFileRoute('/review')({
 });
 
 const CONFIDENCE: Record<string, { label: string; cls: string }> = {
-  high: { label: 'sicher', cls: 'bg-accent/10 text-accent' },
+  high: { label: 'sicher', cls: 'bg-good/10 text-good' },
   medium: { label: 'wahrscheinlich', cls: 'bg-exp-amber/10 text-exp-amber' },
   low: { label: 'unsicher', cls: 'bg-exp-red/10 text-exp-red' },
 };

@@ -251,8 +251,8 @@ function PreviewPanel({ job }: { job: ImportJob }) {
             )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[12px]">
               <Stat label="Zeitraum" value={dateRange} />
-              <Stat label="Eingänge (neu)" value={formatEUR(totalCredit, { sign: true })} className="text-accent" />
-              <Stat label="Ausgänge (neu)" value={formatEUR(-totalDebit, { sign: true })} className="text-exp-red" />
+              <Stat label="Eingänge (neu)" value={formatEUR(totalCredit, { sign: true })} className="text-good" />
+              <Stat label="Ausgänge (neu)" value={formatEUR(-totalDebit, { sign: true })} className="text-text" />
               <Stat label="Saldo (neu)" value={formatEUR(totalCredit - totalDebit, { sign: true })} className={totalCredit - totalDebit >= 0 ? 'text-good' : 'text-exp-red'} />
             </div>
             {txs.length !== fresh.length && (

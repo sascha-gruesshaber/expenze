@@ -24,7 +24,7 @@ export function ThreadList({ threads, activeId, onOpen, onNew, newId, className 
   });
 
   return (
-    <aside className={`${className} absolute md:static z-20 inset-x-0 top-[105px] md:top-auto bottom-0 md:w-64 shrink-0 flex-col border-r border-border bg-surface`}>
+    <aside className={`${className} absolute md:static z-20 inset-x-0 top-9 md:top-auto bottom-0 md:w-64 shrink-0 flex-col border-r border-border bg-surface`}>
       <div className="p-3">
         <button onClick={onNew} className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-border text-[13px] text-text-2 hover:bg-surface-2 hover:text-text transition-colors">
           <Plus size={14} /> Neue Unterhaltung

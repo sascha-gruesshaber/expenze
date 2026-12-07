@@ -1,5 +1,6 @@
 import { ResponsiveTreeMap } from '@nivo/treemap';
 import { nivoTheme, chartColors, C } from '../../lib/colors';
+import { useChartTheme } from '../../lib/theme';
 import { eur0 } from '../../lib/format';
 import { useCategories } from '../../api/hooks';
 import { useFilters } from '../../lib/filterContext';
@@ -8,6 +9,7 @@ import { EmptyState, Loading } from '../ui/States';
 interface Leaf { name: string; value: number; color: string }
 
 export function SpendingTreemap() {
+  useChartTheme();
   const { filters } = useFilters();
   const { data: categories = [], isLoading } = useCategories({ ...filters, direction: 'debit' });
 

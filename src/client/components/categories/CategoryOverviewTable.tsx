@@ -85,7 +85,7 @@ export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
               <div className="text-[13px] text-text text-right font-medium">
                 {cat.total_debit > 0 ? formatEUR(cat.total_debit) : '–'}
               </div>
-              <div className="text-[13px] text-accent text-right font-medium">
+              <div className="text-[13px] text-good text-right font-medium">
                 {cat.total_credit > 0 ? formatEUR(cat.total_credit) : '–'}
               </div>
               <div className="text-[13px] text-text-2 text-right">{cat.rule_count}</div>

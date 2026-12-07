@@ -11,6 +11,7 @@ import {
 } from 'chart.js';
 import { formatEUR, monthShort } from '../../lib/format';
 import { C, tooltip, alpha } from '../../lib/colors';
+import { useChartTheme } from '../../lib/theme';
 import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
@@ -24,6 +25,7 @@ interface AreaChartProps {
 
 
 export function AreaChart({ data, onMonthClick }: AreaChartProps) {
+  useChartTheme();
   if (!data.length) return <EmptyState title="Keine Buchungen im Zeitraum" className="py-16" />;
   const multiYear = new Set(data.map(d => d.month.slice(0, 4))).size > 1;
 
@@ -102,7 +104,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
             tooltip: {
               ...tooltip(),
               padding: 14,
-              titleFont: { family: 'Bricolage Grotesque', size: 13, weight: 'bold' as const },
+              titleFont: { size: 13, weight: 'bold' as const },
               bodyFont: { size: 12 },
               displayColors: true,
               boxWidth: 8,

@@ -11,7 +11,8 @@ import {
 import { MONTHS_SHORT, fmtDate, fmtDateTime, formatEUR, formatPct, monthLong, monthShort } from '../../lib/format';
 import { parseAmount } from '../../lib/zones';
 import { monthSearch, txSearch, type TxSearch } from '../../lib/urlState';
-import { C, alpha } from '../../lib/colors';
+import { C, alpha, tooltip } from '../../lib/colors';
+import { useChartTheme } from '../../lib/theme';
 import { useToast } from '../layout/Toast';
 import { ChartBox } from '../ChartBox';
 import { Card } from '../ui/Card';
@@ -295,6 +296,7 @@ export function RecurringCard({ account }: { account?: string }) {
 }
 
 export function BalanceCard({ account }: { account?: string }) {
+  useChartTheme();
   const { data } = useBalanceHistory(account);
   const navigate = useNavigate();
   const series = data?.series ?? [];
@@ -331,6 +333,7 @@ export function BalanceCard({ account }: { account?: string }) {
             plugins: {
               legend: { display: false },
               tooltip: {
+                ...tooltip(),
                 callbacks: {
                   label: (ctx) => {
                     const s = series[ctx.dataIndex];

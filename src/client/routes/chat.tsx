@@ -13,7 +13,7 @@ import { Notice } from '../components/ui/Notice';
 import { Loading } from '../components/ui/States';
 import { Button } from '../components/ui/Button';
 import { chatErrorText } from '../lib/chatErrors';
-import { clearChatDraft, onChatDraft, peekChatDraft } from '../lib/chatDraft';
+import { clearChatDraft, peekChatDraft } from '../lib/chatDraft';
 
 export const Route = createFileRoute('/chat')({
   validateSearch: (s: Record<string, unknown>): { thread?: string } => (typeof s.thread === 'string' ? { thread: s.thread } : {}),
@@ -46,7 +46,8 @@ function ChatPage() {
   const open = (id: string) => { setShowHistory(false); navigate({ to: '/chat', search: { thread: id } }); };
 
   return (
-    <div className="flex h-[calc(100dvh-65px)] -m-4 md:-m-6">
+    // Füllt den Platz unter der Kopfzeile (der Rahmen in __root gibt dieser Seite keinen Rand)
+    <div className="relative flex flex-1 min-w-0 min-h-0">
       <ThreadList
         threads={threads ?? []}
         activeId={thread}
@@ -55,7 +56,7 @@ function ChatPage() {
         newId={newId}
         className={`${showHistory ? 'flex' : 'hidden'} md:flex`}
       />
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         <div className="md:hidden flex items-center gap-2 px-4 py-2 border-b border-border">
           <button onClick={() => setShowHistory(v => !v)} className="flex items-center gap-1.5 text-[12px] text-text-2">
             <History size={14} /> Verlauf <ChevronDown size={12} className={showHistory ? 'rotate-180' : ''} />
@@ -136,14 +137,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
   }, [messages]);
   useEffect(() => { inputRef.current?.focus(); }, []);
   // Frage aus der Suche in der Kopfzeile: steht im Eingabefeld, abgeschickt wird sie erst von dir
-  useEffect(() => {
-    clearChatDraft();
-    return onChatDraft(() => {
-      setInput(peekChatDraft());
-      clearChatDraft();
-      inputRef.current?.focus();
-    });
-  }, []);
+  useEffect(() => { clearChatDraft(); }, []);
 
   // Ergebnis einer Vorschlagskarte im Verlauf vermerken (übersteht Reload). Über eine Ref, sonst sehen
   // zwei Karten kurz nacheinander beide den alten Stand und die zweite überschreibt die erste.
@@ -212,7 +206,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
         </div>
       )}
 
-      <div className="border-t border-border bg-surface px-4 md:px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="border-t border-border bg-surface px-4 md:px-6 pt-4 pb-4 md:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <form onSubmit={(e) => { e.preventDefault(); submit(input); }} className="max-w-3xl mx-auto flex gap-2">
           <textarea
             ref={inputRef}

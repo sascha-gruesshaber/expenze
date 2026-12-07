@@ -26,6 +26,7 @@ export function PeriodPicker({ filters, setFilters }: { filters: FilterState; se
   const [rangeFrom, setRangeFrom] = useState('');
   const [rangeTo, setRangeTo] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  const [menuTop, setMenuTop] = useState(56);
   useClickOutside(ref, () => setOpen(false), open);
 
   // Jahre und Monate, für die es Buchungen gibt
@@ -54,6 +55,8 @@ export function PeriodPicker({ filters, setFilters }: { filters: FilterState; se
       setRangeFrom(filters.dateFrom || '');
       setRangeTo(filters.dateTo || '');
       setBrowseYear(filters.year || years[years.length - 1] || '');
+      // Am Handy liegt das Menü über die ganze Breite unter dem Knopf, wo immer der gerade steht
+      setMenuTop((ref.current?.getBoundingClientRect().bottom ?? 50) + 6);
     }
     setOpen(!open);
   }
@@ -80,7 +83,7 @@ export function PeriodPicker({ filters, setFilters }: { filters: FilterState; se
       )}
       <button onClick={toggle} className={pickerButtonCls(hasFilter)}>
         <Calendar size={13} className={'text-text-3 group-hover:text-text-2'} />
-        <span className="max-w-[140px] truncate">{label}</span>
+        <span className="max-w-[112px] sm:max-w-[140px] truncate">{label}</span>
         {hasFilter ? (
           <span
             role="button"
@@ -101,7 +104,7 @@ export function PeriodPicker({ filters, setFilters }: { filters: FilterState; se
       )}
 
       {open && (
-        <div className={`${pickerMenuCls} w-[320px] max-sm:fixed max-sm:inset-x-3 max-sm:top-14 max-sm:w-auto`}>
+        <div className={`${pickerMenuCls} w-[320px] max-sm:fixed max-sm:inset-x-3 max-sm:top-(--menu-top) max-sm:w-auto`} style={{ '--menu-top': `${menuTop}px` } as React.CSSProperties}>
           <div className="flex border-b border-border">
             {(['quick', 'range'] as const).map(m => (
               <button

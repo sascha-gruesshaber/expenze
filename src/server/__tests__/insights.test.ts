@@ -96,6 +96,18 @@ describe('Monatsübersicht und Budgets', () => {
     expect([mar.typical[8], mar.typical[9], mar.typical[30]]).toEqual([0, 40, 40]);
   });
 
+  it('rechnet im kürzeren Monat den Endstand der Vormonate ein', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: '2025-01-10', amount: 40 });
+    // Abbuchung am 31.: Der Februar hat diesen Tag nicht
+    await seedTransaction(acc.id, { category: 'Reisen', counterparty: 'Kreditkarte', bu_date: '2025-01-31', amount: 500 });
+    await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: '2025-02-10', amount: 40 });
+
+    const feb = (await api().get('/api/insights/overview')).body.pace;
+    expect(feb).toMatchObject({ days: 28, elapsed: 10, months: 1 });
+    expect([feb.typical[9], feb.typical[26], feb.typical[27]]).toEqual([40, 40, 540]);
+  });
+
   it('löscht und benennt Budgets mit der Kategorie', async () => {
     const essen = (await api().post('/api/categories').send({ name: 'Essen' })).body;
     await api().put('/api/budgets').send({ category: 'Essen', amount: 100 });
