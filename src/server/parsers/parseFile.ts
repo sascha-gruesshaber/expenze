@@ -11,7 +11,7 @@ export interface ParseResult {
   rawText: string;
   detectedBank: string;
   saldoWarning?: string;
-  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
+  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string; holder?: string };
   generatedConfig?: { config: BankTemplateConfig; bankName: string };
 }
 

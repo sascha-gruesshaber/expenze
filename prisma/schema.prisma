@@ -203,6 +203,8 @@ model CategoryRule {
   match_field String  @default("description")
   match_type  String  @default("regex")
   priority    Int     @default(100)
+  // 'debit' | 'credit' | null (gilt für Ausgaben und Einnahmen)
+  direction   String?
   is_default  Boolean @default(false)
   created_at  String?
   userId      String?

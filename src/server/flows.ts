@@ -1,6 +1,9 @@
 import { prisma } from './prisma.js';
 import { getSetting, setSetting } from './settings.js';
-import { monthEnd, normIban, parseJson, round2 } from './util.js';
+import { monthEnd, normIban, parseJson, round2, validIban } from './util.js';
+import { ownIdentity, ownSide, parseMatchRules, type MatchRules } from './ownAccounts.js';
+
+export { parseMatchRules, type MatchRules };
 
 /**
  * Geldflüsse zwischen eigenen Konten.
@@ -28,20 +31,7 @@ const cents = (n: number | null) => Math.round((n || 0) * 100);
 
 // ── Erkennungsregeln ────────────────────────────────────────────────
 
-export interface MatchRules { ibans: string[]; names: string[] }
-
 export const normName = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-
-export function parseMatchRules(raw: string | null | undefined): MatchRules {
-  if (!raw) return { ibans: [], names: [] };
-  try {
-    const v = JSON.parse(raw);
-    const list = (x: unknown) => (Array.isArray(x) ? x.map(String).map(s => s.trim()).filter(Boolean) : []);
-    return { ibans: list(v?.ibans), names: list(v?.names) };
-  } catch {
-    return { ibans: [], names: [] };
-  }
-}
 
 /** Eingabe (Objekt mit ibans/names) bereinigen; leer → null. */
 export function serializeMatchRules(input: unknown): string | null {
@@ -63,12 +53,18 @@ export function serializeMatchRules(input: unknown): string | null {
 
 // ── Umbuchungen erkennen ────────────────────────────────────────────
 
+/** Kartenzahlungen und Lastschriften gehen an Händler, nie an ein eigenes Konto: kein Paar gleicher Höhe. */
+const NOT_A_TRANSFER = /karte|card|lastschrift|direct debit/i;
+
 /**
- * Verknüpft Buchungen mit dem eigenen Gegenkonto (transfer_account_id) und markiert sie als Umbuchung:
- *  1. IBAN des Gegenkontos gehört zu einem eigenen Konto (auch Konto ohne Auszüge),
- *  2. Name des Gegenkontos steht in den Erkennungsregeln eines Kontos,
+ * Verknüpft Buchungen mit dem eigenen Gegenkonto (transfer_account_id) und markiert sie als Umbuchung.
+ * Maßgeblich ist die IBAN: Nennt eine Buchung eine gültige IBAN, entscheidet allein sie.
+ *  1. IBAN des Empfängers gehört zu einem eigenen Konto (auch Konto ohne Auszüge),
+ *  2. Buchung ohne IBAN: Name des Empfängers steht in der Erkennung eines Kontos,
  *  3. Abgang auf Konto A und Zugang gleicher Höhe auf Konto B innerhalb von ±3 Tagen,
  *  4. Gegenstück gleicher Höhe (±5 Tage) zu einer Buchung, die schon diesem Konto zugeordnet ist.
+ * In 3. und 4. scheidet aus, wer eine gültige IBAN nennt, die nicht zum anderen Konto gehört: Das ist eine
+ * Zahlung von oder an jemand anderen, auch wenn Betrag und Tag passen.
  * Die Kategorie bleibt unberührt: Umbuchungen zählen in keiner Auswertung nach Kategorie.
  * Vom Nutzer festgelegte Buchungen (transfer_locked) bleiben unverändert. Zwei Ausnahmen, bei denen auch von
  * Hand markierte Umbuchungen ohne Gegenkonto ein Konto bekommen, wenn IBAN oder Name passen (sonst blieben
@@ -85,27 +81,32 @@ export async function detectTransfers(userId: string, forAccount?: number, forId
 
   const byIban = new Map<string, number>();
   const byName = new Map<string, number>();
+  const ibansOf = new Map<number, Set<string>>();
   for (const a of accounts) {
-    if (a.iban) byIban.set(normIban(a.iban), a.id);
     const rules = parseMatchRules(a.match_rules);
-    for (const i of rules.ibans) byIban.set(normIban(i), a.id);
+    const own = [a.iban || '', ...rules.ibans].map(normIban).filter(Boolean);
+    for (const i of own) byIban.set(i, a.id);
+    ibansOf.set(a.id, new Set(own));
     for (const n of rules.names) byName.set(normName(n), a.id);
   }
   const real = accounts.filter(a => !a.is_virtual);
-  const ibanOf = new Map(real.map(a => [a.id, a.iban ? normIban(a.iban) : null]));
 
   const candidates = await prisma.transaction.findMany({
     where: { account_id: { in: real.map(a => a.id) }, transfer_account_id: null, transfer_locked: false },
-    select: { id: true, account_id: true, amount: true, direction: true, bu_date: true, counterparty: true, counterparty_iban: true, category: true },
+    select: { id: true, account_id: true, amount: true, direction: true, bu_date: true, type: true, counterparty: true, counterparty_iban: true, category: true },
   });
 
   const link = new Map<number, number>(); // Buchung → Gegenkonto
 
-  // 1. + 2. IBAN oder Name
+  // 1. + 2. IBAN, und nur ohne IBAN der Name. Was im IBAN-Feld steht, aber keine IBAN ist (Gläubiger-ID,
+  // Referenz), zählt nicht.
+  const targetOf = (tx: { counterparty: string | null; counterparty_iban: string | null }) => {
+    const cp = validIban(tx.counterparty_iban);
+    if (cp) return byIban.get(cp);
+    return tx.counterparty ? byName.get(normName(tx.counterparty)) : undefined;
+  };
   for (const tx of candidates) {
-    const cp = tx.counterparty_iban ? normIban(tx.counterparty_iban) : '';
-    let target = cp ? byIban.get(cp) : undefined;
-    if (target === undefined && tx.counterparty) target = byName.get(normName(tx.counterparty));
+    const target = targetOf(tx);
     if (target !== undefined && target !== tx.account_id) link.set(tx.id, target);
   }
   const lockedLinks = new Set<number>();
@@ -116,29 +117,29 @@ export async function detectTransfers(userId: string, forAccount?: number, forId
       select: { id: true, account_id: true, counterparty: true, counterparty_iban: true },
     });
     for (const tx of lockedOpen) {
-      const cp = tx.counterparty_iban ? normIban(tx.counterparty_iban) : '';
-      let target = cp ? byIban.get(cp) : undefined;
-      if (target === undefined && tx.counterparty) target = byName.get(normName(tx.counterparty));
+      const target = targetOf(tx);
       if (target === undefined || target === tx.account_id) continue;
       if (target === forAccount || marked.has(tx.id)) { link.set(tx.id, target); lockedLinks.add(tx.id); }
     }
   }
 
   // 3. Paare gleicher Höhe zwischen Konten mit Auszügen
-  // Nennt eine Seite eine IBAN, die nicht zum anderen Konto passt, ist es kein Paar.
+  // Nennt eine Seite eine IBAN, die nicht zum anderen Konto gehört, ist es kein Paar.
   const contradicts = (tx: { counterparty_iban: string | null }, otherAccount: number) => {
-    const other = ibanOf.get(otherAccount);
-    return !!tx.counterparty_iban && !!other && normIban(tx.counterparty_iban) !== other;
+    const cp = validIban(tx.counterparty_iban);
+    const known = ibansOf.get(otherAccount);
+    return !!cp && !!known?.size && !known.has(cp);
   };
+  const pairable = (tx: { type: string | null }) => !NOT_A_TRANSFER.test(tx.type || '');
   const credits = new Map<number, typeof candidates>();
   for (const tx of candidates) {
-    if (tx.direction !== 'credit' || !tx.bu_date || link.has(tx.id)) continue;
+    if (tx.direction !== 'credit' || !tx.bu_date || link.has(tx.id) || !pairable(tx)) continue;
     const list = credits.get(cents(tx.amount)) || [];
     list.push(tx);
     credits.set(cents(tx.amount), list);
   }
   for (const debit of candidates) {
-    if (debit.direction !== 'debit' || !debit.bu_date || link.has(debit.id)) continue;
+    if (debit.direction !== 'debit' || !debit.bu_date || link.has(debit.id) || !pairable(debit)) continue;
     const c = cents(debit.amount);
     if (c < 100) continue; // Kleinstbeträge sind zu mehrdeutig
     const t = Date.parse(debit.bu_date);
@@ -154,8 +155,8 @@ export async function detectTransfers(userId: string, forAccount?: number, forId
   }
 
   // 4. Gegenstück einer schon zugeordneten Buchung: Nennt die eine Seite das andere Konto (per IBAN oder
-  // Regel), die andere Seite aber nicht, gehört die Buchung gleicher Höhe dort trotzdem dazu. Das gilt
-  // auch, wenn sie eine IBAN nennt, die beim Konto nicht hinterlegt ist: Die Gegenseite ist der Beleg.
+  // Name), die andere Seite aber nichts, gehört die Buchung gleicher Höhe dort trotzdem dazu. Nennt sie
+  // dagegen eine IBAN, die bei jenem Konto nicht hinterlegt ist, kommt das Geld von jemand anderem.
   const realIds = real.map(a => a.id);
   const linkedBefore = await prisma.transaction.findMany({
     where: { account_id: { in: realIds }, transfer_account_id: { in: realIds }, bu_date: { not: null } },
@@ -175,8 +176,8 @@ export async function detectTransfers(userId: string, forAccount?: number, forId
     sidesByKey.set(k, [...(sidesByKey.get(k) || []), s]);
   }
   const used = new Set<number>();
-  const nearest = <T extends { id: number; t: number }>(list: T[] | undefined, t: number) =>
-    (list || []).filter(x => !used.has(x.id) && Math.abs(x.t - t) <= 5 * DAY).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
+  const nearest = <T extends { id: number; t: number }>(list: T[] | undefined, t: number, ok: (x: T) => boolean = () => true) =>
+    (list || []).filter(x => !used.has(x.id) && Math.abs(x.t - t) <= 5 * DAY && ok(x)).sort((a, b) => Math.abs(a.t - t) - Math.abs(b.t - t))[0];
   // Seiten, deren Gegenstück schon zugeordnet ist, sind erledigt
   const alone: Side[] = [];
   for (const s of sides) {
@@ -186,14 +187,14 @@ export async function detectTransfers(userId: string, forAccount?: number, forId
     if (twin) used.add(twin.id);
     else alone.push(s);
   }
-  const free = new Map<string, { id: number; t: number }[]>();
+  const free = new Map<string, { id: number; t: number; counterparty_iban: string | null }[]>();
   for (const tx of candidates) {
-    if (link.has(tx.id) || !tx.bu_date || cents(tx.amount) < 100) continue;
+    if (link.has(tx.id) || !tx.bu_date || cents(tx.amount) < 100 || !pairable(tx)) continue;
     const k = `${tx.account_id}|${tx.direction}|${cents(tx.amount)}`;
-    free.set(k, [...(free.get(k) || []), { id: tx.id, t: Date.parse(tx.bu_date) }]);
+    free.set(k, [...(free.get(k) || []), { id: tx.id, t: Date.parse(tx.bu_date), counterparty_iban: tx.counterparty_iban }]);
   }
   for (const s of alone) {
-    const twin = nearest(free.get(`${s.target}|${opposite(s.direction)}|${s.cents}`), s.t);
+    const twin = nearest(free.get(`${s.target}|${opposite(s.direction)}|${s.cents}`), s.t, x => !contradicts(x, s.account));
     if (!twin) continue;
     used.add(twin.id);
     link.set(twin.id, s.account);
@@ -212,6 +213,78 @@ export async function detectTransfers(userId: string, forAccount?: number, forId
     if (byHand.length) linked += (await prisma.transaction.updateMany({ where: { id: { in: byHand }, transfer_account_id: null, is_transfer: true }, data })).count;
   }
   return linked;
+}
+
+/**
+ * IBANs aus bestehenden Verknüpfungen in die Erkennung der Konten übernehmen, bevor nur noch die IBAN zählt:
+ * Buchungen, die bisher über den Namen oder die Gegenbuchung einem Konto zugeordnet sind und eine IBAN nennen,
+ * die bei keinem Konto steht (alte IBAN nach einer Bankfusion, Konto ohne hinterlegte IBAN). Übernommen wird
+ * eine IBAN nur, wenn alle ihre verknüpften Buchungen auf dasselbe Konto zeigen, es mindestens zwei sind und
+ * der Empfänger den Namen der eigenen Konten trägt oder in der Erkennung des Kontos steht. Eine zufällig
+ * gleich hohe Zahlung von jemand anderem macht dessen IBAN so nicht zum eigenen Konto.
+ */
+async function adoptLinkedIbans(userId: string): Promise<number> {
+  const accounts = await prisma.bankAccount.findMany({ where: { userId }, select: { id: true, iban: true, match_rules: true } });
+  const own = await ownIdentity(userId);
+  const namesOf = new Map(accounts.map(a => [a.id, new Set(parseMatchRules(a.match_rules).names.map(normName))]));
+  const linked = await prisma.transaction.groupBy({
+    by: ['transfer_account_id', 'counterparty', 'counterparty_iban'],
+    where: { account: { userId }, transfer_account_id: { not: null }, counterparty_iban: { not: null } },
+    _count: { _all: true },
+  });
+  const byIban = new Map<string, { targets: Set<number>; count: number; named: boolean }>();
+  for (const row of linked) {
+    const iban = validIban(row.counterparty_iban);
+    const target = row.transfer_account_id!;
+    if (!iban || own.ibans.has(iban) || !namesOf.has(target)) continue;
+    const g = byIban.get(iban) || { targets: new Set<number>(), count: 0, named: true };
+    g.targets.add(target);
+    g.count += row._count._all;
+    const name = row.counterparty || '';
+    if (ownSide(own, { counterparty: name }) !== 'name' && !namesOf.get(target)!.has(normName(name))) g.named = false;
+    byIban.set(iban, g);
+  }
+  const add = new Map<number, string[]>();
+  for (const [iban, g] of byIban) {
+    if (g.targets.size !== 1 || g.count < 2 || !g.named) continue;
+    const target = [...g.targets][0];
+    add.set(target, [...(add.get(target) || []), iban]);
+  }
+  for (const [id, ibans] of add) {
+    const rules = parseMatchRules(accounts.find(a => a.id === id)!.match_rules);
+    await prisma.bankAccount.update({ where: { id }, data: { match_rules: serializeMatchRules({ ibans: [...rules.ibans, ...ibans], names: rules.names }) } });
+  }
+  return [...add.values()].reduce((n, ibans) => n + ibans.length, 0);
+}
+
+/**
+ * Alle automatischen Verknüpfungen lösen und neu bestimmen. Einmalig nach der Umstellung auf „die IBAN
+ * entscheidet“: Was früher über einen Namen oder eine Gegenbuchung gleicher Höhe verknüpft wurde, obwohl
+ * die Buchung eine fremde IBAN nennt, ist danach wieder eine normale Buchung. Vom Nutzer festgelegte
+ * Umbuchungen (transfer_locked) und markierte ohne Gegenkonto bleiben.
+ */
+export async function redetectTransfers(userId: string) {
+  const adopted = await adoptLinkedIbans(userId);
+  const before = await prisma.transaction.findMany({
+    where: { account: { userId }, transfer_locked: false, transfer_account_id: { not: null } },
+    select: { id: true, transfer_account_id: true },
+  });
+  if (before.length) {
+    await prisma.transaction.updateMany({ where: { id: { in: before.map(t => t.id) } }, data: { transfer_account_id: null, is_transfer: false } });
+  }
+  await detectTransfers(userId);
+  const after = await prisma.transaction.findMany({
+    where: { account: { userId }, transfer_locked: false, transfer_account_id: { not: null } },
+    select: { id: true, transfer_account_id: true },
+  });
+  const now = new Map(after.map(t => [t.id, t.transfer_account_id]));
+  const was = new Set(before.map(t => t.id));
+  return {
+    adopted,
+    released: before.filter(t => !now.has(t.id)).length,
+    moved: before.filter(t => now.has(t.id) && now.get(t.id) !== t.transfer_account_id).length,
+    added: after.filter(t => !was.has(t.id)).length,
+  };
 }
 
 /**
@@ -757,31 +830,61 @@ export async function setCandidateIgnored(userId: string, key: string, name: str
   return list;
 }
 
+const candidateKey = (t: { counterparty: string | null; counterparty_iban: string | null }) => {
+  const iban = validIban(t.counterparty_iban);
+  const name = (t.counterparty || '').trim();
+  return iban ? `iban:${iban}` : name ? `name:${normName(name)}` : null;
+};
+
+const CANDIDATE_SELECT = {
+  id: true, account_id: true, counterparty: true, counterparty_iban: true, amount: true, direction: true, bu_date: true,
+  category: true, purpose: true, description: true, is_transfer: true, account: { select: { name: true } },
+} as const;
+
 /**
- * Empfänger von Buchungen, die als Umbuchung markiert, aber noch keinem Konto zugeordnet sind.
+ * Buchungen, hinter denen ein eigenes Konto stecken dürfte, das expenze noch nicht kennt:
+ *  - als Umbuchung markiert, aber ohne Gegenkonto,
+ *  - oder der Empfänger trägt den Namen, unter dem die eigenen Konten laufen (nicht festgelegt, kein
+ *    eigenes Konto per IBAN). Die zählen bis zur Entscheidung weiter als Einnahme oder Ausgabe.
+ */
+async function candidateRows(userId: string) {
+  const open = { account: { userId, is_virtual: false }, transfer_account_id: null };
+  const own = await ownIdentity(userId);
+  const ownNames = own.names.size
+    ? (await prisma.transaction.groupBy({
+        by: ['counterparty'],
+        where: { ...open, is_transfer: false, transfer_locked: false, counterparty: { not: null } },
+      })).map(r => r.counterparty!).filter(name => ownSide(own, { counterparty: name }) === 'name')
+    : [];
+  const txs = await prisma.transaction.findMany({
+    where: {
+      ...open,
+      OR: [{ is_transfer: true }, ...(ownNames.length ? [{ is_transfer: false, transfer_locked: false, counterparty: { in: ownNames } }] : [])],
+    },
+    select: CANDIDATE_SELECT,
+    orderBy: [{ bu_date: 'desc' }, { id: 'desc' }],
+  });
+  return { txs, own };
+}
+
+/**
+ * Vorschläge für eigene Konten, gruppiert nach IBAN (ohne IBAN nach Name).
  * Jeder Vorschlag bringt seine letzten Buchungen mit, damit erkennbar ist, was dahintersteckt.
  * Ausgeblendete Vorschläge fehlen in `items` und stehen in `ignored`.
  */
 export async function accountCandidates(userId: string) {
-  const txs = await prisma.transaction.findMany({
-    where: { account: { userId, is_virtual: false }, is_transfer: true, transfer_account_id: null },
-    select: {
-      id: true, counterparty: true, counterparty_iban: true, amount: true, direction: true, bu_date: true, category: true,
-      purpose: true, description: true, account: { select: { name: true } },
-    },
-    orderBy: [{ bu_date: 'desc' }, { id: 'desc' }],
-  });
-  interface Group { iban: string | null; names: Map<string, number>; count: number; out: number; in: number; first: string; last: string; categories: Set<string>; recent: typeof txs }
+  const { txs } = await candidateRows(userId);
+  interface Group { iban: string | null; names: Map<string, number>; count: number; unmarked: number; out: number; in: number; first: string; last: string; categories: Set<string>; recent: typeof txs }
   const groups = new Map<string, Group>();
   for (const t of txs) {
-    const iban = t.counterparty_iban ? normIban(t.counterparty_iban) : null;
+    const key = candidateKey(t);
     const name = (t.counterparty || '').trim();
-    const key = iban ? `iban:${iban}` : name ? `name:${normName(name)}` : null;
     if (!key) continue;
     let g = groups.get(key);
-    if (!g) groups.set(key, g = { iban, names: new Map(), count: 0, out: 0, in: 0, first: t.bu_date || '', last: t.bu_date || '', categories: new Set(), recent: [] });
+    if (!g) groups.set(key, g = { iban: validIban(t.counterparty_iban), names: new Map(), count: 0, unmarked: 0, out: 0, in: 0, first: t.bu_date || '', last: t.bu_date || '', categories: new Set(), recent: [] });
     if (name) g.names.set(name, (g.names.get(name) || 0) + 1);
     g.count++;
+    if (!t.is_transfer) g.unmarked++;
     if (t.direction === 'credit') g.in += t.amount || 0; else g.out += t.amount || 0;
     if (t.bu_date) {
       if (!g.first || t.bu_date < g.first) g.first = t.bu_date;
@@ -796,6 +899,8 @@ export async function accountCandidates(userId: string) {
       name: [...g.names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || g.iban || '—',
       iban: g.iban,
       count: g.count,
+      /** So viele Buchungen zählen noch als Einnahme oder Ausgabe (Empfänger trägt den eigenen Namen) */
+      unmarked: g.unmarked,
       out: round2(g.out),
       in: round2(g.in),
       first_date: g.first || null,
@@ -818,22 +923,15 @@ export async function accountCandidates(userId: string) {
   return { items: all.filter(c => !hidden.has(c.key)).slice(0, 30), ignored };
 }
 
-/** Die offenen Umbuchungen hinter einem Vorschlag (gleiche Gruppierung wie accountCandidates). */
+/** Die Buchungen hinter einem Vorschlag (gleiche Gruppierung wie accountCandidates). */
 async function candidateTransactions(userId: string, key: string) {
-  const txs = await prisma.transaction.findMany({
-    where: { account: { userId, is_virtual: false }, is_transfer: true, transfer_account_id: null },
-    select: { id: true, account_id: true, counterparty: true, counterparty_iban: true },
-  });
-  return txs.filter(t => {
-    const iban = t.counterparty_iban ? normIban(t.counterparty_iban) : null;
-    const name = (t.counterparty || '').trim();
-    return key === (iban ? `iban:${iban}` : name ? `name:${normName(name)}` : null);
-  });
+  const { txs, own } = await candidateRows(userId);
+  return { txs: txs.filter(t => candidateKey(t) === key), own };
 }
 
 /** „Keine Umbuchung“: Die Buchungen des Vorschlags werden wieder normale Buchungen und bleiben es. */
 export async function releaseCandidate(userId: string, key: string): Promise<number> {
-  const ids = (await candidateTransactions(userId, key)).map(t => t.id);
+  const ids = (await candidateTransactions(userId, key)).txs.map(t => t.id);
   if (!ids.length) return 0;
   const r = await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { is_transfer: false, transfer_locked: true } });
   return r.count;
@@ -847,13 +945,16 @@ export async function releaseCandidate(userId: string, key: string): Promise<num
 export async function assignCandidate(userId: string, key: string, accountId: number): Promise<number | null> {
   const account = await prisma.bankAccount.findFirst({ where: { id: accountId, userId } });
   if (!account) return null;
+  const { txs, own } = await candidateTransactions(userId, key);
   const rules = parseMatchRules(account.match_rules);
   const value = key.slice(key.indexOf(':') + 1);
-  if (key.startsWith('iban:')) rules.ibans.push(value); else rules.names.push(value);
+  if (key.startsWith('iban:')) rules.ibans.push(value);
+  // Der eigene Name steht bei Umbuchungen auf jedes Konto: Er wandert nicht in die Erkennung eines einzelnen
+  else if (ownSide(own, { counterparty: value }) !== 'name') rules.names.push(value);
   await prisma.bankAccount.update({ where: { id: accountId }, data: { match_rules: serializeMatchRules(rules) } });
-  const ids = (await candidateTransactions(userId, key)).filter(t => t.account_id !== accountId).map(t => t.id);
+  const ids = txs.filter(t => t.account_id !== accountId).map(t => t.id);
   // Eine Entscheidung des Nutzers: bleibt bestehen, auch wenn die Erkennung des Kontos später geändert wird
-  if (ids.length) await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { transfer_account_id: accountId, transfer_locked: true } });
+  if (ids.length) await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { is_transfer: true, transfer_account_id: accountId, transfer_locked: true } });
   await detectTransfers(userId, accountId);
   return ids.length;
 }

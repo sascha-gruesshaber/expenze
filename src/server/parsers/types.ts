@@ -82,6 +82,8 @@ export interface DbCategoryRule {
   match_field: string;
   match_type: string;
   priority: number;
+  /** 'debit' | 'credit'; leer = gilt für beide Richtungen */
+  direction?: string | null;
 }
 
 export interface RuleMatchContext {
@@ -89,10 +91,28 @@ export interface RuleMatchContext {
   counterparty: string;
   counterparty_iban?: string | null;
   creditor_id?: string | null;
+  direction?: string | null;
+}
+
+/** Suchwörter bis zu dieser Länge treffen nur als ganzes Wort („OBI“ nicht in „Immobilie“). */
+const SHORT_KEYWORD = 4;
+const WORD_CHAR = 'A-Za-z0-9ÄÖÜäöüß';
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Regex-Baustein für die Standardregeln: Alternativen, die nur als ganzes Wort treffen. */
+export const wholeWord = (alternatives: string) => `(?<![${WORD_CHAR}])(?:${alternatives})(?![${WORD_CHAR}])`;
+
+function keywordMatches(text: string, pattern: string): boolean {
+  const p = pattern.trim();
+  if (!p) return false;
+  if (p.length > SHORT_KEYWORD) return text.toLowerCase().includes(p.toLowerCase());
+  return new RegExp(wholeWord(escapeRegex(p)), 'i').test(text);
 }
 
 /** Prüft eine einzelne Regel gegen eine Buchung. */
-export function ruleMatches(rule: Pick<DbCategoryRule, 'pattern' | 'match_field' | 'match_type'>, ctx: RuleMatchContext): boolean {
+export function ruleMatches(rule: Pick<DbCategoryRule, 'pattern' | 'match_field' | 'match_type' | 'direction'>, ctx: RuleMatchContext): boolean {
+  // Regel nur für Ausgaben oder nur für Einnahmen: Die Richtung der Buchung muss bekannt sein und passen
+  if (rule.direction && rule.direction !== ctx.direction) return false;
   const norm = (s: string | null | undefined) => (s || '').replace(/\s/g, '').toUpperCase();
   // Eindeutige Kennungen: exakter Vergleich ohne Leerzeichen
   if (rule.match_field === 'counterparty_iban') return !!ctx.counterparty_iban && norm(ctx.counterparty_iban) === norm(rule.pattern);
@@ -103,11 +123,9 @@ export function ruleMatches(rule: Pick<DbCategoryRule, 'pattern' | 'match_field'
     rule.match_field === 'both' ? `${ctx.description} ${ctx.counterparty}` :
     ctx.description;
 
-  if (rule.match_type === 'keyword') {
-    return textToMatch.toLowerCase().includes(rule.pattern.toLowerCase());
-  }
+  if (rule.match_type === 'keyword') return keywordMatches(textToMatch, rule.pattern);
   if (rule.match_type === 'exact') {
-    return textToMatch.trim().toLowerCase() === rule.pattern.trim().toLowerCase();
+    return textToMatch.replace(/\s+/g, ' ').trim().toLowerCase() === rule.pattern.replace(/\s+/g, ' ').trim().toLowerCase();
   }
   try {
     return new RegExp(rule.pattern, 'i').test(textToMatch);
@@ -120,7 +138,7 @@ export function categorizeWithRulesDetailed(
   description: string,
   counterparty: string,
   dbRules: DbCategoryRule[],
-  extra: { counterparty_iban?: string | null; creditor_id?: string | null } = {},
+  extra: { counterparty_iban?: string | null; creditor_id?: string | null; direction?: string | null } = {},
 ): { category: string; matched: boolean; ruleId?: number } {
   const sorted = [...dbRules].sort((a, b) => a.priority - b.priority);
   const ctx = { description, counterparty, ...extra };

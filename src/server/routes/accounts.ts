@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../prisma.js';
 import { ZONES, accountStates, detectTransfers, parseMatchRules, serializeMatchRules, unlinkAccount } from '../flows.js';
-import { HttpError, normIban, nowIso } from '../util.js';
+import { HttpError, isIban, normIban, nowIso } from '../util.js';
 import { idParam } from './http.js';
 
 const router = Router();
@@ -26,9 +26,11 @@ function anchorFromBody(body: any): { anchor_balance: number | null; anchor_date
  * IBAN ohne Leerzeichen und groß, und nicht doppelt: Zwei Konten mit derselben IBAN machen die Zuordnung
  * von Umbuchungen und Importen zufällig.
  */
-async function uniqueIban(iban: unknown, userId: string, exceptId?: number): Promise<string | null> {
+async function uniqueIban(iban: unknown, userId: string, exceptId?: number, previous?: string | null): Promise<string | null> {
   const clean = normIban(String(iban || '')) || null;
   if (!clean) return null;
+  // Was schon so gespeichert ist (aus einem Import), bleibt speicherbar; neue Eingaben müssen eine IBAN sein
+  if (clean !== normIban(previous || '') && !isIban(clean)) throw new HttpError(400, `„${clean}“ ist keine gültige IBAN. Bitte prüf die Eingabe.`);
   const others = await prisma.bankAccount.findMany({
     where: { userId, iban: { not: null }, ...(exceptId ? { id: { not: exceptId } } : {}) },
     select: { name: true, iban: true },
@@ -36,6 +38,16 @@ async function uniqueIban(iban: unknown, userId: string, exceptId?: number): Pro
   const taken = others.find(a => normIban(a.iban!) === clean);
   if (taken) throw new HttpError(409, `Diese IBAN gehört schon zum Konto „${taken.name}“`);
   return clean;
+}
+
+/** IBANs der Erkennung: Ein Tippfehler träfe nie eine Buchung, also gleich melden. */
+function checkMatchIbans(match_rules: unknown, previous?: string | null) {
+  const known = new Set(parseMatchRules(previous).ibans.map(normIban));
+  const ibans = (match_rules as { ibans?: unknown } | null)?.ibans;
+  for (const raw of Array.isArray(ibans) ? ibans : []) {
+    const clean = normIban(String(raw));
+    if (clean && !known.has(clean) && !isIban(clean)) throw new HttpError(400, `„${clean}“ ist keine gültige IBAN. Bitte prüf die Eingabe.`);
+  }
 }
 
 router.get('/accounts', async (req, res) => {
@@ -61,6 +73,7 @@ router.post('/accounts', async (req, res) => {
   if (!String(name || '').trim()) throw new HttpError(400, 'Name fehlt');
   checkZone(account_type);
   const anchor = anchorFromBody(req.body || {});
+  checkMatchIbans(match_rules);
   const account = await prisma.bankAccount.create({
     data: {
       name: String(name).trim(),
@@ -94,13 +107,16 @@ router.patch('/accounts/:id', async (req, res) => {
   if (account_type !== undefined) data.account_type = account_type;
   if (bank !== undefined) data.bank = bank;
   if (is_active !== undefined) data.is_active = is_active;
-  if (iban !== undefined) data.iban = await uniqueIban(iban, userId, id);
+  if (iban !== undefined) data.iban = await uniqueIban(iban, userId, id, existing.iban);
   if (account_number !== undefined) data.account_number = account_number || null;
   if (bic !== undefined) data.bic = bic || null;
   if (holder !== undefined) data.holder = holder || null;
   if (currency !== undefined) data.currency = currency;
   if (notes !== undefined) data.notes = notes || null;
-  if (match_rules !== undefined) data.match_rules = serializeMatchRules(match_rules);
+  if (match_rules !== undefined) {
+    checkMatchIbans(match_rules, existing.match_rules);
+    data.match_rules = serializeMatchRules(match_rules);
+  }
   Object.assign(data, anchorFromBody(req.body || {}) || {});
 
   const account = await prisma.bankAccount.update({ where: { id }, data });

@@ -8,7 +8,7 @@ import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfL
 import { archiveImport, sha256 } from './archive.js';
 import type { StatementInfo } from './parsers/pdfScript.js';
 import { getSetting } from './settings.js';
-import { normIban, nowIso as now } from './util.js';
+import { isDateAsNumber, normIban, nowIso as now, splitIbanField } from './util.js';
 
 // ── Import-Jobs ──────────────────────────────────────────────────────
 //
@@ -46,7 +46,7 @@ export const ACTIVE_STATUSES: ImportStatus[] = ['queued', 'parsing', 'confirmed'
 
 export interface StoredPreview {
   transactions: (ParsedTransaction & { isDuplicate: boolean })[];
-  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string };
+  accountInfo?: { accountNumber?: string; iban?: string; bankName?: string; holder?: string };
   generatedConfig?: { config: BankTemplateConfig; bankName: string };
   /** Wie ein PDF gelesen wurde (Skript oder Gegenprüfung durch Modelle) */
   pdfInfo?: PdfReadInfo;
@@ -175,6 +175,26 @@ export async function planDuplicates(transactions: ParsedTransaction[], userId: 
   });
 
   return { dedupKeys, isDuplicate };
+}
+
+// ── Gelesene Werte prüfen ────────────────────────────────────────────
+
+/**
+ * Bereinigt, was Vorlage oder KI in die falschen Felder gelesen haben, bevor es in die Vorschau geht:
+ * Im IBAN-Feld bleibt nur eine gültige IBAN (eine Gläubiger-ID wandert in ihr Feld), und ein Kontostand, der
+ * in Wahrheit das Buchungsdatum ist, entfällt. Der Hash der Buchung ist da schon gebildet und bleibt gleich.
+ * Liefert die Zahl der verworfenen Kontostände.
+ */
+export function cleanParsedFields(transactions: ParsedTransaction[]): number {
+  let balances = 0;
+  for (const tx of transactions) {
+    Object.assign(tx, splitIbanField(tx.counterparty_iban, tx.creditor_id));
+    if (isDateAsNumber(tx.balance_after, tx.bu_date, tx.value_date)) {
+      tx.balance_after = null;
+      balances++;
+    }
+  }
+  return balances;
 }
 
 // ── Konto-Zuordnung ──────────────────────────────────────────────────
@@ -371,7 +391,10 @@ async function parseJob(jobId: number) {
         rawText: '',
         detectedBank: read.info.mode === 'script' ? `PDF-Vorlage: ${read.info.parser?.name} (v${read.info.parser?.version})` : `PDF (KI-Gegenprüfung) – ${bank}`,
         saldoWarning: read.info.saldo_ok ? undefined : read.info.saldo_message || (read.info.mode === 'single' ? 'Die Modelle waren sich nicht einig – bitte Buchungen prüfen.' : undefined),
-        accountInfo: { accountNumber: read.result.account?.account_number || undefined, iban: read.result.account?.iban || undefined, bankName: read.result.account?.bank || undefined },
+        accountInfo: {
+          accountNumber: read.result.account?.account_number || undefined, iban: read.result.account?.iban || undefined,
+          bankName: read.result.account?.bank || undefined, holder: read.result.account?.holder || undefined,
+        },
       };
       if (read.info.mode === 'single' && parsed.saldoWarning === undefined) parsed.saldoWarning = 'Die Modelle waren sich nicht einig – bitte Buchungen prüfen.';
     } else {
@@ -385,6 +408,7 @@ async function parseJob(jobId: number) {
     }
 
     disambiguateHashes(transactions);
+    cleanParsedFields(transactions);
     const { isDuplicate } = await planDuplicates(transactions, userId);
     const duplicates = isDuplicate.filter(Boolean).length;
 
@@ -475,6 +499,7 @@ async function importJob(jobId: number) {
       const { category, matched } = categorizeWithRulesDetailed(tx.description || '', tx.counterparty || '', dbRules, {
         counterparty_iban: tx.counterparty_iban,
         creditor_id: tx.creditor_id,
+        direction: tx.direction,
       });
 
       try {
@@ -555,6 +580,12 @@ async function importJob(jobId: number) {
       } catch (err) {
         console.error(`[Import ${jobId}] Archivieren fehlgeschlagen:`, err);
       }
+    }
+
+    // Inhaber aus dem Kopf des Auszugs merken: Unter diesem Namen laufen die eigenen Konten (ownAccounts.ts)
+    const holder = preview.accountInfo?.holder?.trim();
+    if (holder && perAccount.size === 1) {
+      await prisma.bankAccount.updateMany({ where: { id: [...perAccount.keys()][0], userId, OR: [{ holder: null }, { holder: '' }] }, data: { holder } });
     }
 
     await promoteImportedVirtualAccounts(userId);

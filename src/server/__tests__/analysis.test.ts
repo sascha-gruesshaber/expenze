@@ -13,7 +13,7 @@ async function seedAnalysisData() {
   const account = await seedAccount();
   await seedTransaction(account.id, { bu_date: '2025-01-15', amount: 50, direction: 'debit', category: 'Lebensmittel' });
   await seedTransaction(account.id, { bu_date: '2025-01-20', amount: 30, direction: 'debit', category: 'Lebensmittel' });
-  await seedTransaction(account.id, { bu_date: '2025-01-05', amount: 3000, direction: 'credit', category: 'Gehalt & Lohn', counterparty: 'Arbeitgeber GmbH', counterparty_iban: 'DE11111111111111111111' });
+  await seedTransaction(account.id, { bu_date: '2025-01-05', amount: 3000, direction: 'credit', category: 'Gehalt & Lohn', counterparty: 'Arbeitgeber GmbH', counterparty_iban: 'DE09000000000000000001' });
   await seedTransaction(account.id, { bu_date: '2025-02-10', amount: 25, direction: 'debit', category: 'Sonstiges' });
   return account;
 }
@@ -79,8 +79,8 @@ describe('Filter by account group', () => {
   it('summary filters by group_id', async () => {
     await seedCategory('Sonstiges');
     const a1 = await seedAccount({ name: 'Alt' });
-    const a2 = await seedAccount({ name: 'Neu', iban: 'DE11111111111111111111' });
-    const a3 = await seedAccount({ name: 'Fremd', iban: 'DE33333333333333333333' });
+    const a2 = await seedAccount({ name: 'Neu', iban: 'DE09000000000000000001' });
+    const a3 = await seedAccount({ name: 'Fremd', iban: 'DE52000000000000000003' });
 
     await seedTransaction(a1.id, { amount: 100, direction: 'debit' });
     await seedTransaction(a2.id, { amount: 200, direction: 'debit' });

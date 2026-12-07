@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useCategoryList, useRulePreview } from '../../api/hooks';
 import { fmtDate } from '../../lib/format';
-import { MATCH_FIELD_LABELS, MATCH_TYPE_LABELS } from '../../lib/labels';
+import { MATCH_FIELD_LABELS, MATCH_TYPE_LABELS, RULE_DIRECTION_LABELS } from '../../lib/labels';
 import { Button } from '../ui/Button';
 import { FieldLabel, inputCls } from '../ui/Field';
 
@@ -12,19 +12,20 @@ interface RuleFormProps {
     match_field: string;
     match_type: string;
     priority: number;
+    direction?: 'debit' | 'credit' | null;
   };
-  onSubmit: (data: { category: string; pattern: string; match_field: string; match_type: string; priority: number }) => void;
+  onSubmit: (data: { category: string; pattern: string; match_field: string; match_type: string; priority: number; direction: 'debit' | 'credit' | null }) => void;
   onCancel: () => void;
 }
 
 /** Zeigt live, welche Buchungen die Regel treffen würde. */
-function RulePreviewHint({ pattern, matchField, matchType, category }: { pattern: string; matchField: string; matchType: string; category: string }) {
+function RulePreviewHint({ pattern, matchField, matchType, direction, category }: { pattern: string; matchField: string; matchType: string; direction: string; category: string }) {
   const [debounced, setDebounced] = useState(pattern);
   useEffect(() => {
     const t = setTimeout(() => setDebounced(pattern), 400);
     return () => clearTimeout(t);
   }, [pattern]);
-  const { data, isFetching } = useRulePreview({ pattern: debounced.trim(), match_field: matchField, match_type: matchType, category });
+  const { data, isFetching } = useRulePreview({ pattern: debounced.trim(), match_field: matchField, match_type: matchType, direction: direction || null, category });
   if (!debounced.trim()) return null;
   if (!data) return isFetching ? <div className="text-[11px] text-text-3 mt-2">Prüfe Treffer…</div> : null;
   return (
@@ -53,6 +54,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
   const [matchField, setMatchField] = useState(initial?.match_field || 'both');
   const [matchType, setMatchType] = useState(initial?.match_type || 'keyword');
   const [priority, setPriority] = useState(initial?.priority ?? 100);
+  const [direction, setDirection] = useState<string>(initial?.direction || '');
   const [error, setError] = useState('');
   const { data: categories = [] } = useCategoryList();
 
@@ -68,7 +70,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
       try { new RegExp(pattern); } catch { setError('Ungültiger regulärer Ausdruck'); return; }
     }
     setError('');
-    onSubmit({ category: effectiveCategory.trim(), pattern: pattern.trim(), match_field: matchField, match_type: matchType, priority });
+    onSubmit({ category: effectiveCategory.trim(), pattern: pattern.trim(), match_field: matchField, match_type: matchType, priority, direction: direction === 'debit' || direction === 'credit' ? direction : null });
   };
 
 
@@ -110,7 +112,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <FieldLabel>Typ</FieldLabel>
           <select value={matchType} onChange={(e) => setMatchType(e.target.value)} className={inputCls}>
@@ -123,6 +125,12 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
             {Object.entries(MATCH_FIELD_LABELS).map(([k, label]) => (
               <option key={k} value={k}>{label}{k === 'counterparty_iban' || k === 'creditor_id' ? ' (exakt)' : ''}</option>
             ))}
+          </select>
+        </div>
+        <div>
+          <FieldLabel>Gilt für</FieldLabel>
+          <select value={direction} onChange={(e) => setDirection(e.target.value)} className={inputCls}>
+            {Object.entries(RULE_DIRECTION_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </div>
         <div>
@@ -152,9 +160,9 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
               ? 'Mehrere Begriffe mit | trennen'
               : matchType === 'exact'
               ? 'Ganzer Text muss passen, Groß- und Kleinschreibung egal'
-              : 'Stichwort, Groß- und Kleinschreibung egal'}
+              : 'Stichwort, Groß- und Kleinschreibung egal. Bis 4 Zeichen nur als ganzes Wort.'}
         </p>
-        <RulePreviewHint pattern={pattern} matchField={matchField} matchType={matchType} category={effectiveCategory} />
+        <RulePreviewHint pattern={pattern} matchField={matchField} matchType={matchType} direction={direction} category={effectiveCategory} />
       </div>
 
       {error && <div className="text-[12px] text-exp-red">{error}</div>}

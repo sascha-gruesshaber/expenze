@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { useUpdateCategoryRule, useDeleteCategoryRule, type CategoryRule } from '../../api/hooks';
-import { MATCH_FIELD_LABELS, MATCH_TYPE_LABELS } from '../../lib/labels';
+import { MATCH_FIELD_LABELS, MATCH_TYPE_LABELS, RULE_DIRECTION_LABELS } from '../../lib/labels';
 import { useToast } from '../layout/Toast';
 import { IconButton } from '../ui/Button';
 import { ConfirmDeleteButton } from '../ui/Confirm';
@@ -36,6 +36,7 @@ export function RuleList({ rules, category }: { rules: CategoryRule[]; category:
             <div className="flex gap-2 mt-0.5 text-[10px] text-text-3">
               <span>{MATCH_TYPE_LABELS[rule.match_type]?.label ?? rule.match_type}</span>
               <span>{MATCH_FIELD_LABELS[rule.match_field] ?? rule.match_field}</span>
+              {rule.direction && <span>{RULE_DIRECTION_LABELS[rule.direction]}</span>}
               <span title="Priorität">P{rule.priority}</span>
               {rule.is_default && <span className="px-1.5 py-0.5 bg-accent/8 text-accent rounded-sm">Standard</span>}
             </div>

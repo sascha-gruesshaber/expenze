@@ -49,7 +49,7 @@ function generate(): { checking: Tx[]; savings: Tx[] } {
     add(6, { amount: -13.99, counterparty: 'NETFLIX.COM', description: 'Netflix Abo' });
     add(8, { amount: -11.99, counterparty: 'Spotify AB', description: 'Spotify Premium' });
     add(10, { amount: -54.3, counterparty: 'HUK-COBURG', description: 'Kfz-Versicherung' });
-    add(15, { amount: -400, counterparty: 'Demo Nutzer', description: 'Sparrate Tagesgeld', iban: 'DE00000000000000000002' });
+    add(15, { amount: -400, counterparty: 'Demo Nutzer', description: 'Sparrate Tagesgeld', iban: 'DE79000000000000000002' });
     if (m === 12) add(18, { amount: 900, counterparty: 'Muster Software GmbH', description: 'Weihnachtsgeld' });
     if (m === 7) add(12, { amount: -1280, counterparty: 'Ferienhaus Ostsee', description: 'Urlaub Anzahlung' });
     if (m % 3 === 0) add(20, { amount: -between(60, 140), counterparty: 'Apotheke am Markt', description: 'Apotheke' });
@@ -66,7 +66,7 @@ function generate(): { checking: Tx[]; savings: Tx[] } {
     }
     if (rand() > 0.4) add(1 + Math.floor(rand() * 28), { amount: -between(20, 160), counterparty: 'Amazon EU S.a.r.l.', description: 'Online-Bestellung' });
 
-    if (15 <= today) savings.push({ date: day(y, m, 15), amount: 400, counterparty: 'Demo Nutzer', description: 'Sparrate Tagesgeld', iban: 'DE00000000000000000001' });
+    if (15 <= today) savings.push({ date: day(y, m, 15), amount: 400, counterparty: 'Demo Nutzer', description: 'Sparrate Tagesgeld', iban: 'DE09000000000000000001' });
     if (m % 3 === 0 && 28 <= today) savings.push({ date: day(y, m, 28), amount: between(25, 40), counterparty: 'Beispielbank', description: 'Zinsen' });
   }
   const byDate = (a: Tx, b: Tx) => a.date.localeCompare(b.date);
@@ -90,10 +90,10 @@ async function main() {
 
   const now = new Date().toISOString();
   const checking = await prisma.bankAccount.create({
-    data: { name: 'Girokonto', iban: 'DE00000000000000000001', bank: 'Beispielbank', account_type: 'checking', userId, created_at: now },
+    data: { name: 'Girokonto', iban: 'DE09000000000000000001', bank: 'Beispielbank', account_type: 'checking', userId, created_at: now },
   });
   const savings = await prisma.bankAccount.create({
-    data: { name: 'Tagesgeld', iban: 'DE00000000000000000002', bank: 'Beispielbank', account_type: 'savings', userId, created_at: now },
+    data: { name: 'Tagesgeld', iban: 'DE79000000000000000002', bank: 'Beispielbank', account_type: 'savings', userId, created_at: now },
   });
 
   const rules = await prisma.categoryRule.findMany({ where: { userId } }) as unknown as DbCategoryRule[];
@@ -105,7 +105,7 @@ async function main() {
     for (const tx of txs) {
       balance = Math.round((balance + tx.amount) * 100) / 100;
       const direction = tx.amount < 0 ? 'debit' : 'credit';
-      const { category, matched } = categorizeWithRulesDetailed(tx.description, tx.counterparty, rules, { counterparty_iban: tx.iban });
+      const { category, matched } = categorizeWithRulesDetailed(tx.description, tx.counterparty, rules, { counterparty_iban: tx.iban, direction });
       await prisma.transaction.create({
         data: {
           account_id: account.id,

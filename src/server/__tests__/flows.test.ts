@@ -10,7 +10,7 @@ beforeEach(async () => {
   await cleanDatabase();
 });
 
-const TAGESGELD = 'DE00120300000000202051';
+const TAGESGELD = 'DE36000000000000202051';
 const months = ['2025-01', '2025-02', '2025-03'];
 
 /** Giro mit Gehalt, Konsum und monatlicher Überweisung aufs Tagesgeld; im März kommen 300 € zurück. */
@@ -29,7 +29,7 @@ describe('Konto ohne Auszüge', () => {
   it('verknüpft Buchungen über die IBAN und rechnet Sparen netto', async () => {
     await seedGiro();
     const created = await api().post('/api/accounts').send({
-      name: 'Tagesgeld', account_type: 'savings', iban: 'DE00 1203 0000 0000 2020 51', anchor_balance: 10000, anchor_date: '2024-12-31',
+      name: 'Tagesgeld', account_type: 'savings', iban: 'DE36 0000 0000 0000 2020 51', anchor_balance: 10000, anchor_date: '2024-12-31',
     });
     expect(created.status).toBe(200);
     expect(created.body.is_virtual).toBe(true);
@@ -118,7 +118,7 @@ describe('Konto ohne Auszüge', () => {
     const { body: acc } = await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
     expect(await prisma.transaction.count({ where: { transfer_account_id: acc.id } })).toBe(4);
 
-    await api().patch(`/api/accounts/${acc.id}`).send({ iban: 'DE00000000000000000000' });
+    await api().patch(`/api/accounts/${acc.id}`).send({ iban: 'DE57000000000000000010' });
     expect(await prisma.transaction.count({ where: { is_transfer: true } })).toBe(0);
 
     await api().patch(`/api/accounts/${acc.id}`).send({ iban: TAGESGELD });
@@ -138,7 +138,7 @@ describe('Konto ohne Auszüge', () => {
     expect(await prisma.transaction.count({ where: { is_transfer: true, transfer_locked: true, transfer_account_id: null } })).toBe(4);
 
     // Ein normaler Lauf lässt sie in Ruhe, das neue Konto mit dieser IBAN bekommt sie
-    await seedAccount({ name: 'Anderes', iban: 'DE77777777777777777777' });
+    await seedAccount({ name: 'Anderes', iban: 'DE41000000000000000007' });
     expect(await detectTransfers(USER)).toBe(0);
     const { body: acc } = await api().post('/api/accounts').send({ name: 'Tagesgeld', iban: TAGESGELD });
     expect(acc.linked).toBe(4);
@@ -149,8 +149,8 @@ describe('Konto ohne Auszüge', () => {
 
 describe('Umbuchungen zwischen Konten mit Auszügen', () => {
   it('zählt eine Umbuchung einmal, auch wenn beide Seiten importiert sind', async () => {
-    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
-    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE22222222222222222222', account_type: 'savings' });
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE09000000000000000001' });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE79000000000000000002', account_type: 'savings' });
     await seedTransaction(giro.id, { bu_date: '2025-01-01', amount: 2000, direction: 'credit', category: 'Gehalt' });
     await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich' });
     await seedTransaction(spar.id, { bu_date: '2025-01-03', amount: 500, direction: 'credit', counterparty: 'Ich' });
@@ -166,32 +166,36 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
   });
 
   it('paart nicht, wenn die genannte IBAN zu einem fremden Konto gehört', async () => {
-    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
-    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE33333333333333333333', account_type: 'rental' });
-    await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 700, counterparty: 'Handwerker', counterparty_iban: 'DE99999999999999999999' });
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE09000000000000000001' });
+    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE52000000000000000003', account_type: 'rental' });
+    await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 700, counterparty: 'Handwerker', counterparty_iban: 'DE84000000000000000009' });
     await seedTransaction(miete.id, { bu_date: '2025-01-03', amount: 700, direction: 'credit', counterparty: 'Mieter' });
     expect(await detectTransfers(USER)).toBe(0);
   });
 
   it('ordnet das Gegenstück zu, wenn nur eine Seite das andere Konto nennt', async () => {
-    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
-    const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE44444444444444444444' });
-    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE33333333333333333333', account_type: 'rental' });
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE09000000000000000001' });
+    const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE25000000000000000004' });
+    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE52000000000000000003', account_type: 'rental' });
     // Abgang nennt die IBAN des Haushaltskontos, der Zugang dort nur einen Namen
-    await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 1500, counterparty: 'Haushalt', counterparty_iban: 'DE44444444444444444444' });
+    await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 1500, counterparty: 'Haushalt', counterparty_iban: 'DE25000000000000000004' });
     const zuschuss = await seedTransaction(haus.id, { bu_date: '2025-01-02', amount: 1500, direction: 'credit', counterparty: 'Sascha' });
     // gleich hohe Einzahlung von jemand anderem bleibt außen vor
     const fremd = await seedTransaction(haus.id, { bu_date: '2025-01-03', amount: 1500, direction: 'credit', counterparty: 'Julia' });
-    // Zugang nennt die IBAN des Girokontos, der Abgang eine IBAN, die beim Mietkonto nicht hinterlegt ist
-    const anMiete = await seedTransaction(giro.id, { bu_date: '2025-01-10', amount: 400, counterparty: 'Ich', counterparty_iban: 'DE55555555555555555555' });
-    await seedTransaction(miete.id, { bu_date: '2025-01-13', amount: 400, direction: 'credit', counterparty: 'Ich', counterparty_iban: 'DE11111111111111111111' });
+    // Zugang nennt die IBAN des Girokontos, der Abgang eine IBAN, die beim Mietkonto nicht hinterlegt ist:
+    // Die IBAN entscheidet, der Abgang bleibt offen, bis sie in der Erkennung des Mietkontos steht
+    const anMiete = await seedTransaction(giro.id, { bu_date: '2025-01-10', amount: 400, counterparty: 'Ich', counterparty_iban: 'DE95000000000000000005' });
+    await seedTransaction(miete.id, { bu_date: '2025-01-13', amount: 400, direction: 'credit', counterparty: 'Ich', counterparty_iban: 'DE09000000000000000001' });
     // Miete in gleicher Höhe von einem Fremden
-    const mieter = await seedTransaction(miete.id, { bu_date: '2025-01-10', amount: 400, direction: 'credit', counterparty: 'Mieter', counterparty_iban: 'DE99999999999999999999' });
+    const mieter = await seedTransaction(miete.id, { bu_date: '2025-01-10', amount: 400, direction: 'credit', counterparty: 'Mieter', counterparty_iban: 'DE84000000000000000009' });
 
-    expect(await detectTransfers(USER)).toBe(4);
+    expect(await detectTransfers(USER)).toBe(3);
     const link = async (id: number) => (await prisma.transaction.findUniqueOrThrow({ where: { id } })).transfer_account_id;
     expect(await link(zuschuss.id)).toBe(giro.id);
     expect(await link(fremd.id)).toBeNull();
+    expect(await link(anMiete.id)).toBeNull();
+    expect(await link(mieter.id)).toBeNull();
+    await api().patch(`/api/accounts/${miete.id}`).send({ match_rules: { ibans: ['DE95000000000000000005'] } });
     expect(await link(anMiete.id)).toBe(miete.id);
     expect(await link(mieter.id)).toBeNull();
 
@@ -201,8 +205,8 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
   });
 
   it('hebt die Umbuchung auf, wenn der Nutzer eine Kategorie setzt und kein Gegenkonto dranhängt', async () => {
-    const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE44444444444444444444' });
-    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE22222222222222222222', account_type: 'savings' });
+    const haus = await seedAccount({ name: 'Haushaltskonto', iban: 'DE25000000000000000004' });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE79000000000000000002', account_type: 'savings' });
     const mark = (id: number, extra = {}) => prisma.transaction.update({ where: { id }, data: { is_transfer: true, ...extra } });
     const state = async (id: number) => {
       const t = await prisma.transaction.findUniqueOrThrow({ where: { id } });
@@ -234,8 +238,8 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
   });
 
   it('nimmt die Gegenbuchung mit, wenn eine verknüpfte Umbuchung aufgehoben wird', async () => {
-    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
-    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE22222222222222222222', account_type: 'savings' });
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE09000000000000000001' });
+    const spar = await seedAccount({ name: 'Sparkonto', iban: 'DE79000000000000000002', account_type: 'savings' });
     const ab = await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich' });
     const zu = await seedTransaction(spar.id, { bu_date: '2025-01-03', amount: 500, direction: 'credit', counterparty: 'Ich' });
     const get = (id: number) => prisma.transaction.findUniqueOrThrow({ where: { id } });
@@ -259,7 +263,7 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
   });
 
   it('stellt bei „Rückgängig“ kein fremdes oder gelöschtes Gegenkonto wieder her', async () => {
-    const giro = await seedAccount({ name: 'Giro', iban: 'DE11111111111111111111' });
+    const giro = await seedAccount({ name: 'Giro', iban: 'DE09000000000000000001' });
     const tx = await seedTransaction(giro.id, { amount: 500 });
     const item = { id: tx.id, category: 'Sonstiges', category_source: null, category_locked: false, is_transfer: true, transfer_account_id: 999999, transfer_locked: false };
     await api().post('/api/transactions/restore').send({ items: [item] });
@@ -296,8 +300,8 @@ describe('Umbuchungen zwischen Konten mit Auszügen', () => {
 });
 
 describe('Von Hand markierte Umbuchungen', () => {
-  const GIRO = 'DE11111111111111111111';
-  const SPAR = 'DE22222222222222222222';
+  const GIRO = 'DE09000000000000000001';
+  const SPAR = 'DE79000000000000000002';
   const get = (id: number) => prisma.transaction.findUniqueOrThrow({ where: { id } });
 
   it('ordnet beim Markieren gleich das passende eigene Konto zu, einzeln und in der Sammelaktion', async () => {
@@ -305,7 +309,7 @@ describe('Von Hand markierte Umbuchungen', () => {
     const spar = await seedAccount({ name: 'Sparkonto', iban: SPAR, account_type: 'savings' });
     const a = await seedTransaction(giro.id, { bu_date: '2025-01-02', amount: 500, counterparty: 'Ich', counterparty_iban: SPAR });
     const b = await seedTransaction(giro.id, { bu_date: '2025-02-02', amount: 500, counterparty: 'Ich', counterparty_iban: SPAR });
-    const fremd = await seedTransaction(giro.id, { bu_date: '2025-02-03', amount: 70, counterparty: 'Vermieter', counterparty_iban: 'DE99999999999999999999' });
+    const fremd = await seedTransaction(giro.id, { bu_date: '2025-02-03', amount: 70, counterparty: 'Vermieter', counterparty_iban: 'DE84000000000000000009' });
     // Wie nach „Keine Umbuchung“: gesperrt, die Erkennung lässt sie in Ruhe
     await prisma.transaction.updateMany({ data: { transfer_locked: true } });
 
@@ -384,7 +388,7 @@ const get_account = (id: number) => prisma.bankAccount.findUniqueOrThrow({ where
 describe('Zonen in den übrigen Auswertungen', () => {
   it('blendet Mietkonten standardmäßig aus und zeigt Sparen im Verlauf netto', async () => {
     await seedGiro();
-    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE33333333333333333333', account_type: 'rental' });
+    const miete = await seedAccount({ name: 'Mietkonto', iban: 'DE52000000000000000003', account_type: 'rental' });
     await seedTransaction(miete.id, { bu_date: '2025-02-01', amount: 900, direction: 'credit', counterparty: 'Mieter', category: 'Miete' });
 
     const before = await api().get('/api/insights/trend?months=3');
@@ -451,7 +455,7 @@ describe('Vorschläge für eigene Konten', () => {
     const key = (await api().get('/api/flows/candidates')).body.items[0].key;
 
     // Zuordnen: Buchungen bekommen das Konto, die IBAN steht danach in dessen Erkennung
-    const depot = await seedAccount({ name: 'Depot', iban: 'DE66666666666666666666', account_type: 'investment' });
+    const depot = await seedAccount({ name: 'Depot', iban: 'DE68000000000000000006', account_type: 'investment' });
     expect((await api().post('/api/flows/candidates/assign').send({ key, account_id: 999999 })).status).toBe(404);
     expect((await api().post('/api/flows/candidates/assign').send({ key, account_id: depot.id })).body.linked).toBe(4);
     expect(await prisma.transaction.count({ where: { account_id: giro.id, transfer_account_id: depot.id } })).toBe(4);

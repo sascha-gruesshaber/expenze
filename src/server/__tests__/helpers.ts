@@ -7,6 +7,15 @@ import type { Express } from 'express';
 
 export const USER = 'test-user-id';
 
+/**
+ * Erfundene IBAN mit gültiger Prüfziffer. Die Bankleitzahl 00000000 ist nicht vergeben, ein echtes Konto kann
+ * es also nicht sein. IBANs mit falscher Prüfziffer erkennt expenze als ungültig und verwirft sie.
+ */
+export function fakeIban(n: number): string {
+  const bban = '00000000' + String(n).padStart(10, '0');
+  return `DE${String(98n - (BigInt(bban + '131400') % 97n)).padStart(2, '0')}${bban}`;
+}
+
 let app: Express | null = null;
 
 export async function createTestApp(): Promise<Express> {
@@ -77,7 +86,7 @@ export async function seedAccount(overrides: Partial<{
   return prisma.bankAccount.create({
     data: {
       name: overrides.name ?? 'Test Konto',
-      iban: overrides.iban ?? 'DE00370400440532013000',
+      iban: overrides.iban ?? 'DE57000000000532013000',
       bank: overrides.bank ?? 'Testbank',
       account_type: overrides.account_type ?? 'checking',
       is_active: overrides.is_active ?? true,
@@ -90,7 +99,7 @@ export async function seedAccount(overrides: Partial<{
 export async function seedTransaction(accountId: number, overrides: Partial<{
   bu_date: string; amount: number; direction: string; category: string;
   description: string; counterparty: string; hash: string; dedup_key: string;
-  counterparty_iban: string;
+  counterparty_iban: string; type: string; creditor_id: string;
 }> = {}) {
   return prisma.transaction.create({
     data: {
@@ -103,7 +112,9 @@ export async function seedTransaction(accountId: number, overrides: Partial<{
       category: overrides.category ?? 'Sonstiges',
       description: overrides.description ?? 'REWE MARKT',
       counterparty: overrides.counterparty ?? 'REWE',
-      type: 'Lastschrift',
+      // Kartenzahlungen und Lastschriften paart die Erkennung von Umbuchungen nicht
+      type: overrides.type ?? 'Überweisung',
+      creditor_id: overrides.creditor_id ?? null,
       source_file: 'test.csv',
       hash: overrides.hash ?? `hash-${Math.random().toString(36).slice(2)}`,
       dedup_key: overrides.dedup_key ?? `dedup-${Math.random().toString(36).slice(2)}`,

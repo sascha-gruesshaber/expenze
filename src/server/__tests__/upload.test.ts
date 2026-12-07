@@ -14,7 +14,7 @@ import { sha256 } from '../archive.js';
 import { SCRIPT_FILES, cleanBaseUrl, cleanFolder, cleanScriptKind, renderUploadScript, type ScriptKind } from '../uploadScript.js';
 
 const HEADER = 'IBAN Auftragskonto;Bankname Auftragskonto;Buchungstag;Name Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag';
-const csv = (day: string) => [HEADER, `DE00370400440532013000;Testbank;${day}.11.2026;REWE;Lastschrift;Einkauf;-42,50`].join('\n');
+const csv = (day: string) => [HEADER, `DE57000000000532013000;Testbank;${day}.11.2026;REWE;Lastschrift;Einkauf;-42,50`].join('\n');
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 

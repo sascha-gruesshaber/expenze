@@ -40,7 +40,7 @@ describe('MT940: Stornos, Buchungsschlüssel, Gegenkonto', () => {
   const lines = (entries: string[]) => [':20:X', ':25:12345678/0532013000', ':28C:0', ':60F:C250101EUR1000,00', ...entries, '-', ''].join('\n');
 
   it('liest IBAN, BIC/IBAN und angehängte Währung aus :25:', () => {
-    const iban = 'DE00370400440532013000';
+    const iban = 'DE57000000000532013000';
     for (const line of [`${iban}EUR`, iban, `COBADEFFXXX/${iban}`]) {
       const [tx] = parseMT940(STATEMENT.replace('12345678/0532013000', line), 'x.sta');
       expect(tx).toMatchObject({ iban, account_number: '532013000' });
@@ -83,10 +83,10 @@ describe('MT940: Stornos, Buchungsschlüssel, Gegenkonto', () => {
   it('liest Zeilen mit Ziffern im Buchungsschlüssel und das Gegenkonto aus ?30/?31', () => {
     const txs = parseMT940(lines([
       ':61:2501050105D12,99N051NONREF',
-      ':86:105?00Lastschrift?20Abo?30COBADEFFXXX?31DE00370400440532013000?32NETFLIX',
+      ':86:105?00Lastschrift?20Abo?30COBADEFFXXX?31DE57000000000532013000?32NETFLIX',
     ]), 'x.sta');
     expect(txs).toHaveLength(1);
-    expect(txs[0]).toMatchObject({ amount: 12.99, counterparty_iban: 'DE00370400440532013000', counterparty_bic: 'COBADEFFXXX' });
+    expect(txs[0]).toMatchObject({ amount: 12.99, counterparty_iban: 'DE57000000000532013000', counterparty_bic: 'COBADEFFXXX' });
   });
 });
 
@@ -115,7 +115,7 @@ describe('CAMT.052', () => {
   const entry = (extra: string, name: string) => `<Ntry><Amt Ccy="EUR">10.00</Amt><CdtDbtInd>DBIT</CdtDbtInd>${extra}
     <NtryDtls><TxDtls><RltdPties><Cdtr><Nm>${name}</Nm></Cdtr></RltdPties><RmtInf><Ustrd>Einkauf</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>`;
   const xml = `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"><BkToCstmrAcctRpt><Rpt>
-    <Acct><Id><IBAN>DE00370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
+    <Acct><Id><IBAN>DE57000000000532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>
     ${entry('<Sts><Cd>BOOK</Cd></Sts><BookgDt><DtTm>2025-01-15T09:30:00</DtTm></BookgDt>', 'H&amp;M')}
     ${entry('<Sts>PDNG</Sts><BookgDt><Dt>2025-01-16</Dt></BookgDt>', 'Vorgemerkt')}
   </Rpt></BkToCstmrAcctRpt></Document>`;
@@ -134,7 +134,7 @@ describe('Standardregeln', () => {
       `<c:NtryDtls><c:TxDtls><c:RmtInf><c:Ustrd>${text}</c:Ustrd></c:RmtInf></c:TxDtls></c:NtryDtls></c:Ntry>`;
     const bal = (code: string, amt: string) =>
       `<c:Bal><c:Tp><c:CdOrPrtry><c:Cd>${code}</c:Cd></c:CdOrPrtry></c:Tp><c:CdtLine><c:Amt Ccy="EUR">5000</c:Amt></c:CdtLine><c:Amt Ccy="EUR">${amt}</c:Amt><c:CdtDbtInd>CRDT</c:CdtDbtInd></c:Bal>`;
-    const xml = `<c:Document xmlns:c="urn:iso:std:iso:20022:tech:xsd:camt.052.001.02"><c:BkToCstmrAcctRpt><c:Rpt><c:Acct><c:Id><c:IBAN>DE00370400440532013000</c:IBAN></c:Id></c:Acct>` +
+    const xml = `<c:Document xmlns:c="urn:iso:std:iso:20022:tech:xsd:camt.052.001.02"><c:BkToCstmrAcctRpt><c:Rpt><c:Acct><c:Id><c:IBAN>DE57000000000532013000</c:IBAN></c:Id></c:Acct>` +
       bal('OPBD', '100.00') + bal('CLBD', '90.00') +
       ntry('06', '20.00', 'CRDT', '<![CDATA[A&B]]>') + ntry('05', '30.00', 'DBIT', 'Kleid H&amp;M') +
       `</c:Rpt></c:BkToCstmrAcctRpt></c:Document>`;

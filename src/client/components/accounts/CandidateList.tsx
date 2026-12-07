@@ -48,7 +48,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
   return (
     <Card title="Sind das eigene Konten?">
       <div className="text-[12px] text-text-3 -mt-3 mb-3">
-        Diese Umbuchungen haben noch kein Gegenkonto und zählen nirgends mit.
+        Umbuchungen ohne Gegenkonto zählen nirgends mit. Überweisungen auf deinen eigenen Namen an ein unbekanntes Konto sind vermutlich auch welche.
       </div>
 
       {items.length === 0 ? (
@@ -76,6 +76,11 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                         {c.count} {c.count === 1 ? 'Buchung' : 'Buchungen'}
                         {c.first_date && ` · ${fmtDate(c.first_date)} bis ${fmtDate(c.last_date)}`}
                       </div>
+                      {c.unmarked > 0 && (
+                        <div className="text-[11px] text-exp-amber mt-0.5">
+                          Läuft auf deinen Namen{c.unmarked < c.count ? ` · ${c.unmarked} davon` : ''} · zählt bisher als Einnahme oder Ausgabe
+                        </div>
+                      )}
                     </div>
                     <div className="hidden sm:block text-right text-[12px] shrink-0">
                       <div className="text-text-2">{formatEUR(c.out, { decimals: 0 })} hin</div>
@@ -86,7 +91,8 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                     <Button variant="ghost" size="sm" onClick={() => noTransfer(c)} disabled={busy} title="Die Buchungen zählen wieder als normale Einnahme oder Ausgabe">
                       Keine Umbuchung
                     </Button>
-                    <Button variant="secondary" size="sm" onClick={() => onCreate({ name: c.name, iban: c.iban, matchName: c.iban ? '' : c.name })}>
+                    {/* Der eigene Name taugt nicht als Erkennung: Er steht bei Umbuchungen auf jedes eigene Konto */}
+                    <Button variant="secondary" size="sm" onClick={() => onCreate({ name: c.unmarked > 0 ? '' : c.name, iban: c.iban, matchName: c.iban || c.unmarked > 0 ? '' : c.name })}>
                       Als Konto anlegen
                     </Button>
                   </div>
@@ -114,7 +120,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                     <div className="px-3 py-2 border-t border-border flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px]">
                       <Link
                         to="/transactions"
-                        search={txSearch({ transfer: 'open', search: c.iban || c.name }, 'all')}
+                        search={txSearch({ ...(c.unmarked > 0 ? {} : { transfer: 'open' }), search: c.iban || c.name }, 'all')}
                         className="text-accent hover:underline"
                       >
                         {c.count > c.recent.length ? `Alle ${c.count} Buchungen ansehen` : 'In der Buchungsliste ansehen'}
@@ -134,7 +140,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                       <button
                         onClick={() => hide(c)}
                         disabled={busy}
-                        title="Ausblenden: Die Buchungen zählen weiter nirgends mit"
+                        title="Ausblenden: An den Buchungen ändert sich nichts"
                         className="flex items-center gap-1.5 text-text-3 hover:text-text disabled:opacity-40 transition-colors sm:ml-auto"
                       >
                         <EyeOff size={14} />

@@ -24,7 +24,7 @@ export type Proposal = ProposalBase & (
   | { proposal: 'category_change'; new_category: string; category_exists: boolean; ids: number[]; count: number; locked: number; samples: ProposalSample[] }
   | {
     proposal: 'rule';
-    rule: { category: string; pattern: string; match_field: string; match_type: string };
+    rule: { category: string; pattern: string; match_field: string; match_type: string; direction?: 'debit' | 'credit' | null };
     matches: number; differing: number; locked: number; samples: ProposalSample[];
     already_exists: boolean; category_exists: boolean;
   }

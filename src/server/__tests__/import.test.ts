@@ -5,7 +5,7 @@ import { ensureBuiltinTemplates, invalidateTemplateCache } from '../parsers/regi
 const TEST_CSV_HEADER = 'Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Bankname Auftragskonto;Buchungstag;Valutadatum;Name Zahlungsbeteiligter;IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag;Waehrung;Saldo nach Buchung;Bemerkung;Kategorie;Steuerrelevant;Glaeubiger ID;Mandatsreferenz';
 const TEST_CSV = [
   TEST_CSV_HEADER,
-  'Max Mustermann;DE00370400440532013000;COBADEFFXXX;Testbank;15.01.2025;15.01.2025;REWE MARKT;DE11111111111111111111;COBADEFFXXX;Lastschrift;Einkauf REWE;-42,50;EUR;1000,00;;;;DE123;REF001',
+  'Max Mustermann;DE57000000000532013000;COBADEFFXXX;Testbank;15.01.2025;15.01.2025;REWE MARKT;DE09000000000000000001;COBADEFFXXX;Lastschrift;Einkauf REWE;-42,50;EUR;1000,00;;;;DE123;REF001',
 ].join('\n');
 
 beforeAll(async () => {
@@ -227,14 +227,14 @@ describe('Import: Konto, Abbruch, Sackgassen', () => {
 
   it('hält gleiche Buchungen auf zwei Konten nicht für Dubletten', async () => {
     const { planDuplicates } = await import('../importManager.js');
-    const a = await seedAccount({ name: 'A', iban: 'DE11111111111111111111' });
+    const a = await seedAccount({ name: 'A', iban: 'DE09000000000000000001' });
     const { prisma } = await import('../prisma.js');
     const base = { account_number: '', bu_date: '2025-01-31', amount: 4.9, direction: 'debit', hash: 'gleich' };
     const { computeDedupKey } = await import('../importManager.js');
-    await prisma.transaction.create({ data: { account_id: a.id, account_number: '', bu_date: base.bu_date, amount: 4.9, direction: 'debit', hash: 'gleich', dedup_key: computeDedupKey({ ...base, iban: 'DE11111111111111111111' }) } });
+    await prisma.transaction.create({ data: { account_id: a.id, account_number: '', bu_date: base.bu_date, amount: 4.9, direction: 'debit', hash: 'gleich', dedup_key: computeDedupKey({ ...base, iban: 'DE09000000000000000001' }) } });
     const plan = await planDuplicates([
-      { ...base, iban: 'DE22222222222222222222' } as any,
-      { ...base, iban: 'DE11111111111111111111' } as any,
+      { ...base, iban: 'DE79000000000000000002' } as any,
+      { ...base, iban: 'DE09000000000000000001' } as any,
     ], USER);
     expect(plan.isDuplicate).toEqual([false, true]);
   });

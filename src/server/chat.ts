@@ -6,6 +6,7 @@ import { serialize, NO_TRANSFERS, scopeFromQuery, type Scope } from './sqlHelper
 import { buildTransactionFilter } from './routes/transactions.js';
 import { findRecurring, findAnomalies, monthOverview, latestDataDate, balanceHistory } from './insights.js';
 import { ruleMatches } from './parsers/types.js';
+import { assertNotOwnAccount } from './ownAccounts.js';
 import { runAnalysisScript } from './chatScript.js';
 
 /** LLMs schicken gern Zahlen statt Strings — alles zu String oder undefined. */
@@ -399,8 +400,9 @@ export function buildTools(userId: string) {
     description: 'Schlägt eine Kategorisierungsregel für künftige Importe vor (mit Vorschau der Treffer). Legt NICHTS an — der Nutzer bestätigt in einer Karte.',
     inputSchema: z.object({
       pattern: z.string().describe('Suchmuster, z. B. "REWE" oder eine IBAN/Gläubiger-ID'),
-      match_field: z.enum(['counterparty', 'description', 'counterparty_iban', 'creditor_id']).optional().describe('Standard: counterparty'),
-      match_type: z.enum(['keyword', 'exact', 'regex']).optional().describe('keyword (Standard, Teiltext) | exact | regex'),
+      match_field: z.enum(['counterparty', 'description', 'counterparty_iban', 'creditor_id']).optional().describe('Standard: counterparty. Wenn die Buchungen eine Gläubiger-ID oder IBAN tragen, diese nehmen: Namen sind mehrdeutig'),
+      match_type: z.enum(['keyword', 'exact', 'regex']).optional().describe('keyword (Standard, Teiltext; bis 4 Zeichen nur als ganzes Wort) | exact | regex'),
+      direction: direction.optional().describe('Nur Ausgaben (debit) oder nur Einnahmen (credit). Bei Personen und Firmen, die zahlen und Geld bekommen, immer angeben'),
       category: z.string().describe('Ziel-Kategorie'),
       reason: z.string().optional(),
     }),
@@ -409,9 +411,12 @@ export function buildTools(userId: string) {
       pattern: String(raw.pattern || '').trim(),
       match_field: ['counterparty', 'description', 'counterparty_iban', 'creditor_id'].includes(raw.match_field) ? raw.match_field : 'counterparty',
       match_type: ['keyword', 'exact', 'regex'].includes(raw.match_type) ? raw.match_type : 'keyword',
+      direction: raw.direction === 'debit' || raw.direction === 'credit' ? raw.direction as string : null,
       category: String(raw.category || '').trim(),
     };
     if (!rule.pattern || !rule.category) return { error: 'pattern und category sind nötig' };
+    // Eigene Konten und der eigene Name: keine Regel, das sind Umbuchungen
+    try { await assertNotOwnAccount(userId, rule); } catch (e) { return { error: (e as Error).message }; }
     if (rule.pattern.length > 200 || rule.category.length > 100) return { error: 'pattern oder category ist zu lang' };
     if (rule.match_type === 'regex') { try { new RegExp(rule.pattern); } catch { return { error: 'Ungültiger regulärer Ausdruck' }; } }
     // Wie beim Anwenden der Regeln: Umbuchungen bekommen keine Kategorie
@@ -420,8 +425,8 @@ export function buildTools(userId: string) {
       select: { id: true, bu_date: true, counterparty: true, description: true, amount: true, direction: true, category: true, category_locked: true, counterparty_iban: true, creditor_id: true },
       orderBy: { bu_date: 'desc' },
     });
-    const hits = txs.filter(t => ruleMatches(rule as any, { description: t.description || '', counterparty: t.counterparty || '', counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id }));
-    const duplicate = await prisma.categoryRule.findFirst({ where: { userId, pattern: rule.pattern, match_field: rule.match_field, match_type: rule.match_type, category: rule.category } });
+    const hits = txs.filter(t => ruleMatches(rule, { description: t.description || '', counterparty: t.counterparty || '', counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id, direction: t.direction }));
+    const duplicate = await prisma.categoryRule.findFirst({ where: { userId, pattern: rule.pattern, match_field: rule.match_field, match_type: rule.match_type, category: rule.category, direction: rule.direction } });
     const differing = hits.filter(t => t.category !== rule.category);
     return {
       proposal: 'rule',
