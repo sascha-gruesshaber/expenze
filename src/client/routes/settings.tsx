@@ -32,7 +32,8 @@ function SettingsPage() {
 
   return (
     <div>
-      <div className="flex gap-1 mb-8 p-1 bg-surface-2 rounded-xl w-fit max-w-full overflow-x-auto">
+      {/* Am Handy trägt nur der aktive Reiter seinen Namen, die anderen ihr Symbol: So passen alle in eine Zeile */}
+      <div className="flex gap-1 mb-8 p-1 bg-surface-2 rounded-xl w-fit max-w-full max-sm:w-full overflow-x-auto">
         {TABS.map(t => {
           const Icon = t.icon;
           const isActive = activeTab === t.id;
@@ -41,12 +42,14 @@ function SettingsPage() {
             <button
               key={t.id}
               onClick={() => switchTab(t.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap transition-all ${
+              title={t.label}
+              aria-current={isActive ? 'page' : undefined}
+              className={`flex items-center justify-center gap-2 py-2 sm:px-4 rounded-lg text-[13px] font-medium whitespace-nowrap transition-all cursor-pointer ${isActive ? 'px-3 max-sm:flex-1' : 'px-2'} ${
                 isActive ? 'bg-surface text-text shadow-xs' : danger ? 'text-text-3 hover:text-exp-red' : 'text-text-3 hover:text-text'
               }`}
             >
-              <Icon size={15} strokeWidth={isActive ? 2 : 1.5} className={danger && isActive ? 'text-exp-red' : ''} />
-              {t.label}
+              <Icon size={15} strokeWidth={isActive ? 2 : 1.5} className={`shrink-0 ${danger && isActive ? 'text-exp-red' : ''}`} />
+              <span className={isActive ? '' : 'max-sm:sr-only'}>{t.label}</span>
             </button>
           );
         })}

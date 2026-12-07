@@ -41,11 +41,12 @@ function CategoriesPage() {
 
   return (
     <div>
-      <div className="mb-5 flex items-center justify-between gap-3 flex-wrap">
-        <Button variant="secondary" onClick={() => setShowCreate(true)} icon={<Plus size={14} />} className="bg-surface">
+      {/* Am Handy eine Zeile: kurze Beschriftungen, „Regeln anwenden“ nur als Symbol */}
+      <div className="mb-5 flex items-center justify-between gap-2 sm:gap-3 flex-wrap">
+        <Button variant="secondary" onClick={() => setShowCreate(true)} icon={<Plus size={14} />} short="Neu" className="bg-surface">
           Neue Kategorie
         </Button>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
           <Button
             variant="secondary"
             className="bg-surface"
@@ -53,6 +54,7 @@ function CategoriesPage() {
             disabled={applyRules.isPending}
             title="Alle Regeln erneut auf nicht festgeschriebene Buchungen anwenden"
             icon={<RefreshCw size={14} className={applyRules.isPending ? 'animate-spin' : ''} />}
+            short=""
           >
             Regeln anwenden
           </Button>
@@ -62,11 +64,11 @@ function CategoriesPage() {
             className="px-3.5 py-2 text-[13px] font-medium text-on-accent bg-accent rounded-lg hover:bg-accent-2 transition-colors inline-flex items-center gap-2"
           >
             <Sparkles size={14} />
-            KI-Vorschläge prüfen
+            <span>KI-Vorschläge<span className="max-sm:sr-only"> prüfen</span></span>
             {(suggestions?.items.length ?? 0) > 0 ? (
               <span className="bg-on-accent/20 px-1.5 py-0.5 rounded-sm text-[11px]">{suggestions!.items.length}</span>
             ) : sonstigesCount > 0 ? (
-              <span className="bg-on-accent/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount} in Sonstiges</span>
+              <span className="bg-on-accent/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount}<span className="max-sm:sr-only"> in Sonstiges</span></span>
             ) : null}
           </Link>
         </div>

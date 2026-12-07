@@ -307,4 +307,6 @@ body {
    die Regel die Tailwind-Utilities (text-[13px]) schlägt. */
 @media (pointer: coarse) {
   input, select, textarea { font-size: 16px !important; }
+  /* Die größere Schrift soll Felder nicht höher machen als die Knöpfe daneben (13 px × 1,55 ≈ 20 px) */
+  input, select { line-height: 20px !important; }
 }

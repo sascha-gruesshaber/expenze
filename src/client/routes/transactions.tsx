@@ -130,6 +130,13 @@ function TransactionsPage() {
     });
   };
 
+  const bulkToolCls = 'h-8 text-[13px] px-2 sm:px-3 rounded-lg bg-surface/15 hover:bg-surface/25 flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer max-sm:flex-1';
+  const clearButton = (cls: string) => (
+    <button onClick={clearSelection} className={`p-1.5 rounded-lg hover:bg-surface/15 cursor-pointer ${cls}`} aria-label="Auswahl aufheben">
+      <X size={15} />
+    </button>
+  );
+
   const total = head?.total ?? 0;
   const selectedCount = allMatches ? total : selected.size;
   const pageFullySelected = items.length > 0 && items.every(t => selected.has(t.id));
@@ -172,47 +179,55 @@ function TransactionsPage() {
       </div>
 
       {selectedCount > 0 && (
-        <div className="sticky top-[62px] z-[5] mb-3 flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-xl bg-text text-surface shadow-card-hover">
-          <span className="text-[13px] font-medium">
-            {allMatches ? `Alle ${total.toLocaleString('de-DE')} Treffer ausgewählt` : `${selected.size} ausgewählt`}
-          </span>
-          {!allMatches && pageFullySelected && total > selected.size && (
-            <button onClick={() => setAllMatches(true)} className="text-[12px] underline underline-offset-2 opacity-90 hover:opacity-100">
-              Alle {total.toLocaleString('de-DE')} Treffer auswählen
+        // Am Handy drei saubere Zeilen (Auswahl, Kategorie zuweisen, Umbuchung) statt eines zerfallenden Umbruchs
+        <div className="sticky top-[62px] z-[5] mb-3 flex flex-wrap items-center gap-2 px-3 sm:px-4 py-2.5 rounded-xl bg-text text-surface shadow-card-hover">
+          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap max-sm:w-full">
+            <span className="text-[13px] font-medium max-sm:flex-1">
+              {allMatches ? `Alle ${total.toLocaleString('de-DE')} Treffer ausgewählt` : `${selected.size} ausgewählt`}
+            </span>
+            {clearButton('sm:hidden')}
+            {!allMatches && pageFullySelected && total > selected.size && (
+              <button onClick={() => setAllMatches(true)} className="text-[12px] underline underline-offset-2 opacity-90 hover:opacity-100 cursor-pointer max-sm:basis-full max-sm:text-left">
+                Alle {total.toLocaleString('de-DE')} Treffer auswählen
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 max-sm:w-full">
+            <select
+              value={bulkCategory}
+              onChange={(e) => setBulkCategory(e.target.value)}
+              aria-label="Kategorie für die Auswahl"
+              className="h-8 bg-surface text-text text-[13px] px-2 rounded-lg max-sm:flex-1 max-sm:min-w-0"
+            >
+              <option value="">Kategorie wählen…</option>
+              {categoryList.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+            {/* Auf der dunklen Leiste wäre ein Knopf in Akzentfarbe unsichtbar: Fläche und Schrift getauscht */}
+            <button
+              disabled={!bulkCategory || bulk.isPending}
+              onClick={() => runBulk({ category: bulkCategory }, 'Buchungen neu kategorisiert')}
+              className="h-8 text-[13px] font-medium px-3 rounded-lg bg-surface text-text cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Zuweisen
             </button>
-          )}
-          <select
-            value={bulkCategory}
-            onChange={(e) => setBulkCategory(e.target.value)}
-            className="bg-surface text-text text-[13px] px-2 py-1.5 rounded-lg"
-          >
-            <option value="">Kategorie wählen…</option>
-            {categoryList.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <button
-            disabled={!bulkCategory || bulk.isPending}
-            onClick={() => runBulk({ category: bulkCategory }, 'Buchungen neu kategorisiert')}
-            className="text-[13px] font-medium px-3 py-1.5 rounded-lg bg-accent text-on-accent disabled:opacity-50"
-          >
-            Zuweisen
-          </button>
-          <button
-            disabled={bulk.isPending}
-            onClick={() => runBulk({ is_transfer: true }, 'als Umbuchung markiert')}
-            className="text-[13px] px-3 py-1.5 rounded-lg bg-surface/15 hover:bg-surface/25 flex items-center gap-1.5"
-          >
-            <ArrowLeftRight size={13} /> Als Umbuchung
-          </button>
-          <button
-            disabled={bulk.isPending}
-            onClick={() => runBulk({ is_transfer: false }, 'nicht mehr als Umbuchung markiert')}
-            className="text-[13px] px-3 py-1.5 rounded-lg bg-surface/15 hover:bg-surface/25"
-          >
-            Keine Umbuchung
-          </button>
-          <button onClick={clearSelection} className="ml-auto p-1.5 rounded-lg hover:bg-surface/15" aria-label="Auswahl aufheben">
-            <X size={15} />
-          </button>
+          </div>
+          <div className="flex items-center gap-2 max-sm:w-full">
+            <button
+              disabled={bulk.isPending}
+              onClick={() => runBulk({ is_transfer: true }, 'als Umbuchung markiert')}
+              className={bulkToolCls}
+            >
+              <ArrowLeftRight size={13} /> <span><span className="max-sm:sr-only">Als </span>Umbuchung</span>
+            </button>
+            <button
+              disabled={bulk.isPending}
+              onClick={() => runBulk({ is_transfer: false }, 'nicht mehr als Umbuchung markiert')}
+              className={bulkToolCls}
+            >
+              Keine Umbuchung
+            </button>
+          </div>
+          {clearButton('max-sm:hidden ml-auto')}
         </div>
       )}
 

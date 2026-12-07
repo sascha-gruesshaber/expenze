@@ -45,6 +45,10 @@ export function PeriodPicker({ filters, setFilters }: { filters: FilterState; se
     ? `${fmtDate(filters.dateFrom, true)} – ${fmtDate(filters.dateTo, true)}`
     : filters.year && filters.month ? `${MONTHS_SHORT[parseInt(filters.month) - 1]} ${filters.year}`
     : filters.year || 'Zeitraum';
+  // Am Handy ohne Jahr: „01.01.–31.12.“
+  const shortLabel = filters.dateFrom && filters.dateTo
+    ? `${filters.dateFrom.slice(8, 10)}.${filters.dateFrom.slice(5, 7)}.–${filters.dateTo.slice(8, 10)}.${filters.dateTo.slice(5, 7)}.`
+    : label;
 
   const set = (patch: Partial<FilterState>) => setFilters({ ...filters, year: '', month: '', dateFrom: undefined, dateTo: undefined, ...patch });
 
@@ -83,7 +87,9 @@ export function PeriodPicker({ filters, setFilters }: { filters: FilterState; se
       )}
       <button onClick={toggle} className={pickerButtonCls(hasFilter)}>
         <Calendar size={13} className={'text-text-3 group-hover:text-text-2'} />
-        <span className="max-w-[112px] sm:max-w-[140px] truncate">{label}</span>
+        {/* Am Handy ohne Filter nur das Symbol, mit Filter die kurze Form */}
+        <span className="max-w-[140px] truncate max-sm:sr-only">{label}</span>
+        {hasFilter && <span className="sm:hidden max-w-[112px] truncate" aria-hidden="true">{shortLabel}</span>}
         {hasFilter ? (
           <span
             role="button"

@@ -15,9 +15,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** Zeigt einen Spinner statt des Icons und sperrt den Knopf */
   busy?: boolean;
   icon?: ReactNode;
+  /**
+   * Beschriftung unter `sm`, damit mehrere Knöpfe in eine Zeile passen; leer = nur das Icon (dann `icon` setzen).
+   * Screenreader lesen weiter die volle Beschriftung.
+   */
+  short?: string;
 };
 
-export function Button({ variant = 'primary', size = 'md', busy, icon, className = '', disabled, children, type = 'button', ...rest }: ButtonProps) {
+export function Button({ variant = 'primary', size = 'md', busy, icon, short, className = '', disabled, children, type = 'button', ...rest }: ButtonProps) {
   return (
     <button
       type={type}
@@ -26,7 +31,12 @@ export function Button({ variant = 'primary', size = 'md', busy, icon, className
       {...rest}
     >
       {busy ? <Loader2 size={size === 'sm' ? 12 : 14} className="animate-spin" /> : icon}
-      {children}
+      {short === undefined ? children : (
+        <>
+          <span className="max-sm:sr-only">{children}</span>
+          {short && <span className="sm:hidden" aria-hidden="true">{short}</span>}
+        </>
+      )}
     </button>
   );
 }

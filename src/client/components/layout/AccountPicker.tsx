@@ -14,7 +14,8 @@ const ZONE_HEADINGS: Record<Zone, string> = {
   rental: 'Mietkonten',
 };
 
-export function AccountPicker({ filters, setFilters }: { filters: FilterState; setFilters: (f: FilterState) => void }) {
+/** `compact`: am Handy nur das Symbol zeigen, auch wenn ein Konto gewählt ist (neben einem gesetzten Zeitraum fehlt der Platz). */
+export function AccountPicker({ filters, setFilters, compact = false }: { filters: FilterState; setFilters: (f: FilterState) => void; compact?: boolean }) {
   const { data: accounts = [] } = useAccounts();
   const { data: groups = [] } = useAccountGroups();
   const [open, setOpen] = useState(false);
@@ -51,7 +52,7 @@ export function AccountPicker({ filters, setFilters }: { filters: FilterState; s
     <div className="relative" ref={ref}>
       <button onClick={() => setOpen(!open)} className={pickerButtonCls(value !== '')}>
         {selectedBank ? <BankLogo bank={selectedBank} size={16} /> : <Landmark size={13} className="text-text-3 group-hover:text-text-2" />}
-        <span className="max-w-[72px] sm:max-w-[100px] truncate">{label}</span>
+        <span className={`max-w-[72px] sm:max-w-[100px] truncate ${value === '' || compact ? 'max-sm:sr-only' : ''}`}>{label}</span>
         <ChevronDown size={12} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
 

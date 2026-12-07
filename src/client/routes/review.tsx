@@ -121,7 +121,7 @@ function ReviewPage() {
           </p>
           <div className="flex items-center gap-2 flex-wrap">
             {highConfidence.length > 1 && (
-              <Button variant="secondary" onClick={acceptAllHigh} disabled={decide.isPending || acceptingAll} icon={<CheckCheck size={14} />}>
+              <Button variant="secondary" onClick={acceptAllHigh} disabled={decide.isPending || acceptingAll} icon={<CheckCheck size={14} />} short={`${highConfidence.length} sichere`}>
                 {highConfidence.length} sichere übernehmen
               </Button>
             )}
@@ -130,6 +130,7 @@ function ReviewPage() {
               disabled={!!run?.running || refresh.isPending || noKey}
               title={noKey ? 'Erst einen KI-Anbieter einrichten' : undefined}
               icon={run?.running ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+              short={run?.running ? `${run.done}/${run.total}` : 'Neue holen'}
             >
               {run?.running ? `KI prüft… ${run.done}/${run.total}` : 'Neue Vorschläge holen'}
             </Button>
@@ -266,7 +267,7 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
           value={row.category}
           onChange={(e) => onChange({ category: e.target.value })}
           onFocus={onFocus}
-          className={`${inputCls} flex-1 min-w-[180px] w-auto cursor-pointer`}
+          className={`${inputCls} flex-1 sm:min-w-[180px] max-sm:min-w-0 max-sm:basis-[calc(100%-3.5rem)] w-auto cursor-pointer`}
           aria-label="Kategorie"
         >
           <option value="">Kategorie wählen…</option>
@@ -274,7 +275,8 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
             <option key={c} value={c}>{c}{c === s.suggested_category && s.is_new_category ? ' (neu)' : ''}{c === s.suggested_category ? ' ★' : ''}</option>
           ))}
         </select>
-        <Button onClick={(e) => { e.stopPropagation(); onAct('accept'); }} disabled={!row.category} icon={<Check size={14} />}>
+        {/* Am Handy zwei Zeilen: Auswahl mit „Ablehnen“ als Symbol, darunter „Übernehmen“ und „Sonstiges“ */}
+        <Button onClick={(e) => { e.stopPropagation(); onAct('accept'); }} disabled={!row.category} icon={<Check size={14} />} className="max-sm:order-2 max-sm:flex-1">
           Übernehmen
         </Button>
         <Button
@@ -282,6 +284,8 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
           onClick={(e) => { e.stopPropagation(); onAct('keep'); }}
           title="Diese Buchungen gehören wirklich zu „Sonstiges“"
           icon={<CircleSlash size={13} />}
+          short="Sonstiges"
+          className="max-sm:order-2"
         >
           Sonstiges passt
         </Button>
@@ -290,6 +294,8 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
           onClick={(e) => { e.stopPropagation(); onAct('reject'); }}
           title="Ablehnen und später selbst entscheiden"
           icon={<X size={14} />}
+          short=""
+          className="max-sm:order-1"
         >
           Ablehnen
         </Button>

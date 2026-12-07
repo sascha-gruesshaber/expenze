@@ -28,8 +28,8 @@ export function ImportQueue({ jobs }: { jobs: ImportJob[] }) {
 
   return (
     <div className="bg-surface rounded-2xl shadow-card overflow-hidden">
-      <div className="px-6 py-4 border-b border-border flex items-center justify-between gap-3">
-        <div>
+      <div className="px-4 sm:px-6 py-4 border-b border-border flex items-center justify-between gap-3">
+        <div className="min-w-0">
           <div className="font-heading font-semibold text-[15px]">Offene Importe</div>
           <div className="text-[12px] text-text-3 mt-0.5">
             {running > 0 && <>{running} in Arbeit</>}
@@ -40,13 +40,13 @@ export function ImportQueue({ jobs }: { jobs: ImportJob[] }) {
         </div>
         <button
           onClick={() => setAuto.mutate(!auto?.enabled)}
-          className={`flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-lg transition-colors ${
+          className={`shrink-0 flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
             auto?.enabled ? 'bg-accent/10 text-accent' : 'text-text-3 hover:text-text-2 hover:bg-surface-2'
           }`}
           title="Dateien in bekanntem Format ohne KI direkt übernehmen"
         >
           <Zap size={12} />
-          Automatisch übernehmen: {auto?.enabled ? 'an' : 'aus'}
+          <span>Automatisch<span className="max-sm:sr-only"> übernehmen</span>: {auto?.enabled ? 'an' : 'aus'}</span>
         </button>
       </div>
       <div className="divide-y divide-border">
@@ -69,7 +69,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
   const busy = ['queued', 'parsing', 'confirmed', 'importing'].includes(job.status);
 
   return (
-    <div className="px-6 py-3.5 animate-fade-slide-up" style={{ animationDelay: `${index * 40}ms` }}>
+    <div className="px-4 sm:px-6 py-3.5 animate-fade-slide-up" style={{ animationDelay: `${index * 40}ms` }}>
       <div className="flex items-center gap-3">
         <div className="shrink-0 w-5 h-5 flex items-center justify-center">
           {busy && <Loader2 size={18} className="text-accent animate-spin" />}
@@ -111,7 +111,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
         </button>
 
         <div className="shrink-0 flex items-center gap-1 text-[11px] text-text-3">
-          {job.file_size ? formatBytes(job.file_size) : ''}
+          <span className="max-sm:hidden">{job.file_size ? formatBytes(job.file_size) : ''}</span>
           {job.status === 'error' && (
             <IconButton onClick={() => actions.retry.mutate(job.id)} title="Erneut versuchen">
               <RotateCcw size={14} />
@@ -132,7 +132,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
       )}
 
       {job.status === 'conflict' && job.matching_templates && (
-        <div className="ml-8 mt-2 flex flex-wrap gap-2">
+        <div className="sm:ml-8 mt-2 flex flex-wrap gap-2">
           {job.matching_templates.map(t => (
             <button
               key={t.id}
@@ -148,7 +148,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
       {job.status === 'template_choice' && ask && job.template_choice && <TemplateChoiceCard job={job} waiting={waiting} />}
 
       {job.status === 'ai_consent' && (
-        <div className="ml-8 mt-2 border border-exp-amber/30 rounded-xl bg-exp-amber/5 p-4">
+        <div className="sm:ml-8 mt-2 border border-exp-amber/30 rounded-xl bg-exp-amber/5 p-4">
           <div className="flex items-start gap-3 mb-3">
             <Brain size={18} className="text-exp-amber shrink-0 mt-0.5" />
             <div className="text-[12px] text-text-2 leading-relaxed">
@@ -161,8 +161,8 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => actions.remove.mutate(job.id)}>Abbrechen</Button>
-            <Button size="sm" busy={actions.consent.isPending} onClick={() => actions.consent.mutate(job.id)}>Erlauben</Button>
+            <Button variant="secondary" size="sm" className="max-sm:flex-1" onClick={() => actions.remove.mutate(job.id)}>Abbrechen</Button>
+            <Button size="sm" className="max-sm:flex-1" busy={actions.consent.isPending} onClick={() => actions.consent.mutate(job.id)}>Erlauben</Button>
           </div>
         </div>
       )}
@@ -272,11 +272,13 @@ function PreviewPanel({ job }: { job: ImportJob }) {
 
           <TxPreviewTable rows={shown} className="flex-1 min-h-0 max-h-[350px]" />
 
-          <div className="px-4 py-3 border-t border-border flex items-center justify-between bg-surface-2/30 shrink-0">
+          <div className="px-4 py-3 border-t border-border flex items-center justify-between gap-2 bg-surface-2/30 shrink-0">
             <Button variant="secondary" onClick={() => actions.remove.mutate(job.id)}>Verwerfen</Button>
             <Button
               busy={actions.confirm.isPending}
               disabled={fresh.length === 0}
+              short={fresh.length === 0 ? 'Nichts Neues' : `${fresh.length} importieren`}
+              className="max-sm:flex-1"
               onClick={() => actions.confirm.mutate({ id: job.id, bankName: bankName !== job.bank ? bankName : undefined })}
             >
               {fresh.length === 0 ? 'Nichts Neues' : `${fresh.length} Buchungen importieren`}
@@ -307,7 +309,7 @@ function TemplateChoiceCard({ job, waiting }: { job: ImportJob; waiting: number 
   const pending = actions.pdfTemplate.isPending;
   const choose = (choice: 'template' | 'ai_once' | 'ai_today' | 'ai_more') => actions.pdfTemplate.mutate({ id: job.id, choice, count: choice === 'ai_more' ? AI_MORE : undefined });
   return (
-    <div className="ml-8 mt-2 border border-accent/30 rounded-xl bg-accent/5 p-4">
+    <div className="sm:ml-8 mt-2 border border-accent/30 rounded-xl bg-accent/5 p-4">
       <div className="flex items-start gap-3 mb-3">
         <Sparkles size={18} className="text-accent shrink-0 mt-0.5" />
         <div className="text-[12px] text-text-2 leading-relaxed">
@@ -324,10 +326,12 @@ function TemplateChoiceCard({ job, waiting }: { job: ImportJob; waiting: number 
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" disabled={pending} onClick={() => choose('template')}>Vorlage benutzen</Button>
-        <Button size="sm" variant="secondary" disabled={pending} onClick={() => choose('ai_more')} title={`Die nächsten ${AI_MORE} Auszüge per KI lesen, danach wieder fragen`}>Noch {AI_MORE} Importe mit KI</Button>
-        <Button size="sm" variant="secondary" disabled={pending} onClick={() => choose('ai_today')} title="Heute nicht mehr fragen, alle Auszüge per KI lesen">Heute weiter mit KI</Button>
-        <Button size="sm" variant="secondary" disabled={pending} onClick={() => choose('ai_once')} title="Nur diesen Auszug per KI lesen, beim nächsten wieder fragen">Nur diesen mit KI</Button>
+        <Button size="sm" className="max-sm:w-full" disabled={pending} onClick={() => choose('template')}>Vorlage benutzen</Button>
+        {/* Am Handy stehen die drei KI-Wege unter einer Zeile „Oder weiter mit KI“ kurz nebeneinander */}
+        <span className="sm:hidden basis-full text-[11px] text-text-3 -mb-0.5" aria-hidden="true">Oder weiter mit KI:</span>
+        <Button size="sm" variant="secondary" className="max-sm:flex-1 whitespace-nowrap" short={`Noch ${AI_MORE}`} disabled={pending} onClick={() => choose('ai_more')} title={`Die nächsten ${AI_MORE} Auszüge per KI lesen, danach wieder fragen`}>Noch {AI_MORE} Importe mit KI</Button>
+        <Button size="sm" variant="secondary" className="max-sm:flex-1 whitespace-nowrap" short="Heute" disabled={pending} onClick={() => choose('ai_today')} title="Heute nicht mehr fragen, alle Auszüge per KI lesen">Heute weiter mit KI</Button>
+        <Button size="sm" variant="secondary" className="max-sm:flex-1 whitespace-nowrap" short="Nur diesen" disabled={pending} onClick={() => choose('ai_once')} title="Nur diesen Auszug per KI lesen, beim nächsten wieder fragen">Nur diesen mit KI</Button>
       </div>
     </div>
   );
