@@ -81,7 +81,7 @@ function DashboardPage() {
         <div className="w-14 h-14 rounded-2xl bg-accent/10 text-accent flex items-center justify-center mx-auto mb-4"><Upload size={24} /></div>
         <h2 className="font-heading font-bold text-xl text-text mb-2">Willkommen bei expenze</h2>
         <p className="text-[14px] text-text-3 mb-6">Lade einen Kontoauszug hoch (CSV, MT940, CAMT oder PDF). Danach siehst du hier Fixkosten, Budgets und alles, was auffällt.</p>
-        <Link to="/import" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-white text-[14px] font-medium hover:bg-accent-2">
+        <Link to="/import" className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-accent text-on-accent text-[14px] font-medium hover:bg-accent-2">
           <Upload size={16} /> Kontoauszug importieren
         </Link>
       </div>

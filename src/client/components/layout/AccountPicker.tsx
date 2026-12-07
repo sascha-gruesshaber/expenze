@@ -50,7 +50,7 @@ export function AccountPicker({ filters, setFilters }: { filters: FilterState; s
   return (
     <div className="relative" ref={ref}>
       <button onClick={() => setOpen(!open)} className={pickerButtonCls(value !== '')}>
-        {selectedBank ? <BankLogo bank={selectedBank} size={16} /> : <Landmark size={13} className={value ? 'text-accent' : 'text-text-3 group-hover:text-text-2'} />}
+        {selectedBank ? <BankLogo bank={selectedBank} size={16} /> : <Landmark size={13} className="text-text-3 group-hover:text-text-2" />}
         <span className="max-w-[72px] sm:max-w-[100px] truncate">{label}</span>
         <ChevronDown size={12} className={`transition-transform duration-200 ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -63,7 +63,7 @@ export function AccountPicker({ filters, setFilters }: { filters: FilterState; s
           </div>
           {sections.map(s => (
             <div key={s.zone} className="border-t border-border mx-2">
-              <div className="px-1 pt-2.5 pb-1 text-[10px] font-semibold text-text-3 uppercase tracking-wider">{ZONE_HEADINGS[s.zone]}</div>
+              <div className="px-1 pt-2.5 pb-1 text-[10px] font-semibold text-text-3">{ZONE_HEADINGS[s.zone]}</div>
               <div className="pb-2">
                 {s.groups.map(g => (
                   <AccountOption key={`group-${g.id}`} active={value === `group:${g.id}`} onClick={() => select(`group:${g.id}`)}

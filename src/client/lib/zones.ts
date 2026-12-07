@@ -1,3 +1,4 @@
+import { C } from './colors';
 import type { Zone } from '../api/hooks';
 
 /** Kontotyp → Bezeichnung des Kontos */
@@ -34,12 +35,9 @@ export const ZONE_MEANING: Record<Zone, string> = {
 export const zoneOf = (type: string | null | undefined): Zone =>
   (type === 'savings' || type === 'investment' || type === 'rental' ? type : 'checking');
 
-export const ZONE_COLORS: Record<Zone, string> = {
-  checking: '#A8A29E',
-  savings: '#4A7AE5',
-  investment: '#7C5CDB',
-  rental: '#D4930D',
-};
+/** Farbe einer Zone im wirksamen Theme */
+export const zoneColor = (zone: Zone): string =>
+  ({ checking: C.grey, savings: C.blue, investment: C.purple, rental: C.amber })[zone];
 
 /**
  * Betrag aus deutscher oder englischer Schreibweise („10.000,50“, „10000.5“); NaN bei Unsinn.

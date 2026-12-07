@@ -38,7 +38,7 @@ export function TxPreviewTable({ rows, showCategory, className = 'max-h-[350px]'
                     {tx.category && <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-medium bg-surface-2 text-text-2">{tx.category}</span>}
                   </td>
                 )}
-                <td className={`px-3 py-1.5 text-right font-medium whitespace-nowrap tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+                <td className={`px-3 py-1.5 text-right font-medium whitespace-nowrap ${tx.direction === 'credit' ? 'text-good' : 'text-text'}`}>
                   {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
                 </td>
               </tr>

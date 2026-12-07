@@ -93,7 +93,7 @@ export default function DescriptionHashStep({ descriptionTemplate, hashFields, h
                 key={field}
                 aria-pressed={selected}
                 onClick={() => onUpdate({ hashFields: selected ? hashFields.filter((f) => f !== field) : [...hashFields, field] })}
-                className={`text-[11px] font-mono px-3 py-1.5 rounded-lg transition-colors ${selected ? 'bg-accent text-white' : 'bg-surface-2 text-text-3 hover:text-text'}`}
+                className={`text-[11px] font-mono px-3 py-1.5 rounded-lg transition-colors ${selected ? 'bg-accent text-on-accent' : 'bg-surface-2 text-text-3 hover:text-text'}`}
               >
                 {field}
               </button>

@@ -30,7 +30,7 @@ function GroupMemberRow({ member, groupId, groups, allAccounts }: {
       <div className="flex items-center gap-3 px-3 py-2.5 rounded-lg bg-surface-2 group/row">
         <BankLogo bank={member.bank} size={28} />
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] text-text-3 uppercase tracking-wide font-medium leading-tight">{member.bank}</div>
+          <div className="text-[11px] text-text-3 font-medium leading-tight">{member.bank}</div>
           <div className="text-[13px] font-semibold text-text break-words md:truncate leading-tight">{member.name}</div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -60,7 +60,7 @@ export function GroupCard({ group, groups, allAccounts }: { group: AccountGroup;
               <FolderPlus size={20} className={group.is_active ? 'text-accent' : 'text-text-3'} />
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-text-3 uppercase tracking-wide">{TYPE_LABELS[group.account_type] || 'Kontogruppe'}</div>
+              <div className="text-[11px] font-medium text-text-3">{TYPE_LABELS[group.account_type] || 'Kontogruppe'}</div>
               <div className="font-heading font-semibold text-[15px] text-text">{group.name}</div>
             </div>
           </div>

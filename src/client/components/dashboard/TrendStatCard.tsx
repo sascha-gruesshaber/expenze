@@ -18,7 +18,7 @@ export function TrendStatCard({ label, sub, value, previousValue, tone, icon, ri
   if (previousValue) {
     const pct = ((value - previousValue) / previousValue) * 100;
     const trend = Math.abs(pct) < 0.5 ? 'flat' : pct > 0 ? 'up' : 'down';
-    const cls = trend === 'flat' ? 'text-text-3 bg-surface-2' : (trend === 'up') !== risingIsBad ? 'text-accent bg-accent/8' : 'text-exp-red bg-exp-red/8';
+    const cls = trend === 'flat' ? 'text-text-3 bg-surface-2' : (trend === 'up') !== risingIsBad ? 'text-good bg-good/10' : 'text-exp-red bg-exp-red/8';
     badge = (
       <span className={`flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-lg shrink-0 ${cls}`} title="Veränderung zum Vorzeitraum">
         {trend === 'up' ? <TrendingUp size={12} /> : trend === 'down' ? <TrendingDown size={12} /> : <Minus size={12} />}

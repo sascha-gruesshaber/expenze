@@ -11,7 +11,7 @@ import {
 import { fmtDate, fmtDateTime, formatEUR, formatPct, monthLong, monthShort } from '../../lib/format';
 import { parseAmount } from '../../lib/zones';
 import { monthSearch, txSearch, type TxSearch } from '../../lib/urlState';
-import { C, GRID, alpha } from '../../lib/colors';
+import { C, alpha } from '../../lib/colors';
 import { useToast } from '../layout/Toast';
 import { ChartBox } from '../ChartBox';
 import { Card, SectionLabel } from '../ui/Card';
@@ -155,7 +155,7 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
   const avgPct = Math.min(100, (c.avg / scaleMax) * 100);
   // Ampel: gemessen am zeitanteiligen Budget
   const ratio = c.budget ? c.spent / (c.budget * Math.max(progress, 0.05)) : 0;
-  const color = !c.budget ? (c.avg > 0 && c.spent > c.avg * 1.25 ? 'bg-exp-red/60' : 'bg-exp-blue/50') : c.spent > c.budget ? 'bg-exp-red' : ratio > 1.1 ? 'bg-exp-amber' : 'bg-accent';
+  const color = !c.budget ? (c.avg > 0 && c.spent > c.avg * 1.25 ? 'bg-exp-red/60' : 'bg-exp-blue/50') : c.spent > c.budget ? 'bg-exp-red' : ratio > 1.1 ? 'bg-exp-amber' : 'bg-good';
   const delta = c.avg > 0 ? Math.round(((c.spent - c.avg) / c.avg) * 100) : null;
 
   const save = () => {
@@ -181,12 +181,12 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
             </form>
           ) : (
             <>
-              <span className="text-[13px] text-text font-semibold tabular-nums">{eur(c.spent)}</span>
+              <span className="text-[13px] text-text font-semibold">{eur(c.spent)}</span>
               <button
                 onClick={() => onEdit(true)}
                 title={c.budget ? 'Budget ändern' : 'Budget setzen'}
                 aria-label={`Budget für ${c.category} ${c.budget ? 'ändern' : 'setzen'}`}
-                className="inline-flex items-center justify-end gap-1 min-w-[84px] min-h-[24px] -my-1 px-1.5 rounded-md text-[11px] text-text-3 tabular-nums hover:bg-surface-2 hover:text-text-2"
+                className="inline-flex items-center justify-end gap-1 min-w-[84px] min-h-[24px] -my-1 px-1.5 rounded-md text-[11px] text-text-3 hover:bg-surface-2 hover:text-text-2"
               >
                 {c.budget ? `von ${eur(c.budget)}` : c.avg > 0 ? `Ø ${eur(c.avg)}` : 'neu'}
                 <Pencil size={11} className="opacity-60 group-hover:opacity-100" />
@@ -208,7 +208,7 @@ function BudgetRow({ c, scaleMax, progress, editing, onEdit, search }: { c: Cate
         <div className="text-[11px] mt-1 text-text-3">
           {c.budget && c.projected > c.budget
             ? <span className="text-exp-red">Hochrechnung {eur(c.projected)} – {eur(c.projected - c.budget)} über Budget</span>
-            : <span className={delta! > 0 ? 'text-exp-red' : 'text-accent'}>{delta! > 0 ? '+' : ''}{formatPct(delta)} ggü. Schnitt</span>}
+            : <span className={delta! > 0 ? 'text-exp-red' : 'text-good'}>{delta! > 0 ? '+' : ''}{formatPct(delta)} ggü. Schnitt</span>}
         </div>
       ) : null}
     </div>
@@ -239,9 +239,9 @@ export function RecurringCard({ account }: { account?: string }) {
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-[13px] font-semibold tabular-nums text-text">{formatEUR(r.amount)}</div>
+                  <div className="text-[13px] font-semibold text-text">{formatEUR(r.amount)}</div>
                   {r.price_change && r.price_change.to > r.price_change.from && (
-                    <div className="text-[11px] text-exp-red tabular-nums">vorher {formatEUR(r.price_change.from)}</div>
+                    <div className="text-[11px] text-exp-red">vorher {formatEUR(r.price_change.from)}</div>
                   )}
                 </div>
               </Link>
@@ -269,7 +269,7 @@ export function BalanceCard({ account }: { account?: string }) {
   const diff = last.total - prev.total;
 
   return (
-    <Card title="Kontostand" right={<span>{formatEUR(last.total, { decimals: 0 })} <span className={diff >= 0 ? 'text-accent' : 'text-exp-red'}>({formatEUR(diff, { sign: true, decimals: 0 })} seit {monthLong(prev.month)})</span></span>}>
+    <Card title="Kontostand" right={<span>{formatEUR(last.total, { decimals: 0 })} <span className={diff >= 0 ? 'text-good' : 'text-exp-red'}>({formatEUR(diff, { sign: true, decimals: 0 })} seit {monthLong(prev.month)})</span></span>}>
       <ChartBox className="h-[220px]">
         <Line
           data={{
@@ -306,7 +306,7 @@ export function BalanceCard({ account }: { account?: string }) {
             },
             scales: {
               x: { grid: { display: false }, ticks: { color: C.text3, font: { size: 11 }, maxTicksLimit: 8 } },
-              y: { grid: { color: GRID }, ticks: { color: C.text3, font: { size: 11 }, callback: (v) => formatEUR(Number(v), { decimals: 0 }) } },
+              y: { grid: { color: C.grid }, ticks: { color: C.text3, font: { size: 11 }, callback: (v) => formatEUR(Number(v), { decimals: 0 }) } },
             },
           }}
         />

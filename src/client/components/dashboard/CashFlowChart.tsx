@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from 'chart.js';
 import { formatEUR, monthShort } from '../../lib/format';
-import { C, TOOLTIP, alpha } from '../../lib/colors';
+import { C, tooltip, alpha } from '../../lib/colors';
 import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
@@ -78,17 +78,17 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
             legend: {
               labels: {
                 color: C.text2,
-                font: { family: 'DM Sans', size: 11 },
+                font: { size: 11 },
                 boxWidth: 12,
                 boxHeight: 2,
                 padding: 16,
               },
             },
             tooltip: {
-              ...TOOLTIP,
+              ...tooltip(),
               padding: 12,
               titleFont: { family: 'Bricolage Grotesque', size: 12, weight: 'bold' as const },
-              bodyFont: { family: 'DM Sans', size: 11 },
+              bodyFont: { size: 11 },
               callbacks: {
                 label: (ctx) => `  ${ctx.dataset.label}: ${formatEUR(ctx.parsed.y)}`,
               },
@@ -96,18 +96,18 @@ export function CashFlowChart({ data }: CashFlowChartProps) {
           },
           scales: {
             x: {
-              ticks: { color: C.text3, font: { family: 'DM Sans', size: 10 } },
+              ticks: { color: C.text3, font: { size: 10 } },
               grid: { display: false },
               border: { display: false },
             },
             y: {
               ticks: {
                 color: C.text3,
-                font: { family: 'DM Sans', size: 10 },
+                font: { size: 10 },
                 callback: (v) => formatEUR(v as number),
                 maxTicksLimit: 4,
               },
-              grid: { color: C.surface2, drawTicks: false },
+              grid: { color: C.grid, drawTicks: false },
               border: { display: false },
             },
           },

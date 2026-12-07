@@ -59,14 +59,14 @@ function CategoriesPage() {
           <Link
             to="/review"
             search={keepGlobalSearch}
-            className="px-3.5 py-2 text-[13px] font-medium text-white bg-accent rounded-lg hover:bg-accent-2 transition-colors inline-flex items-center gap-2"
+            className="px-3.5 py-2 text-[13px] font-medium text-on-accent bg-accent rounded-lg hover:bg-accent-2 transition-colors inline-flex items-center gap-2"
           >
             <Sparkles size={14} />
             KI-Vorschläge prüfen
             {(suggestions?.items.length ?? 0) > 0 ? (
-              <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{suggestions!.items.length}</span>
+              <span className="bg-on-accent/20 px-1.5 py-0.5 rounded-sm text-[11px]">{suggestions!.items.length}</span>
             ) : sonstigesCount > 0 ? (
-              <span className="bg-white/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount} in Sonstiges</span>
+              <span className="bg-on-accent/20 px-1.5 py-0.5 rounded-sm text-[11px]">{sonstigesCount} in Sonstiges</span>
             ) : null}
           </Link>
         </div>

@@ -30,9 +30,9 @@ export function SourceIcon({ tx }: { tx: Transaction }) {
 function SortHeader({ label, k, sort, order, onSort, align = 'left' }: { label: string; k: string; sort?: string; order?: string; onSort?: (k: string) => void; align?: 'left' | 'right' }) {
   const active = sort === k;
   return (
-    <th className={`text-${align} text-[11px] uppercase tracking-wider text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap`}>
+    <th className={`text-${align} text-[11px] text-text-3 font-semibold px-4 py-3 border-b border-border whitespace-nowrap`}>
       {onSort ? (
-        <button onClick={() => onSort(k)} className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-text-2 ${active ? 'text-text-2' : ''}`}>
+        <button onClick={() => onSort(k)} className={`inline-flex items-center gap-1 hover:text-text-2 ${active ? 'text-text-2' : ''}`}>
           {label}
           {active && (order === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
         </button>
@@ -121,7 +121,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                     {isTransfer(tx) ? <TransferTag tx={tx} /> : <><CategoryTag transaction={tx} /><SourceIcon tx={tx} /></>}
                   </div>
                 </td>
-                <td className={`px-4 py-3 border-b border-border/60 text-[13px] text-right whitespace-nowrap font-semibold tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+                <td className={`px-4 py-3 border-b border-border/60 text-[13px] text-right whitespace-nowrap font-semibold ${tx.direction === 'credit' ? 'text-good' : 'text-text'}`}>
                   {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
                 </td>
               </tr>
@@ -149,7 +149,7 @@ export function TransactionTable({ transactions, selected, onToggleSelect, onTog
                 <div className="text-[13px] font-medium text-text truncate">{tx.counterparty || '–'}</div>
                 {isTransfer(tx) && <ArrowLeftRight size={12} className="text-exp-blue shrink-0" />}
               </div>
-              <span className={`text-[14px] font-semibold whitespace-nowrap shrink-0 tabular-nums ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+              <span className={`text-[14px] font-semibold whitespace-nowrap shrink-0 ${tx.direction === 'credit' ? 'text-good' : 'text-text'}`}>
                 {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
               </span>
             </div>

@@ -37,7 +37,7 @@ export function ProofDots({ proofs, required }: { proofs: number; required: numb
       {Array.from({ length: Math.max(required, Math.min(proofs, 10)) }, (_, i) => (
         <span key={i} className={`w-2 h-2 rounded-full ${i < proofs ? 'bg-accent' : 'bg-border-2'}`} />
       ))}
-      <span className="text-[11px] text-text-3 ml-1 tabular-nums">{proofs}/{required} Beweise</span>
+      <span className="text-[11px] text-text-3 ml-1">{proofs}/{required} Beweise</span>
     </span>
   );
 }
@@ -149,7 +149,7 @@ function SampleCheck({ s }: { s: PdfSampleInfo }) {
   // Mit Referenz: exakter Vergleich Vorlage ↔ Einigung der Modelle; ohne Referenz bleibt nur die Saldo-Probe
   if (s.status === 'agreed') {
     return check.equal && check.saldo_ok
-      ? <span className="text-[11px] font-semibold text-accent inline-flex items-center gap-1"><ShieldCheck size={13} /> Beweis{check.current ? '' : ' (alte Version)'}</span>
+      ? <span className="text-[11px] font-semibold text-good inline-flex items-center gap-1"><ShieldCheck size={13} /> Beweis{check.current ? '' : ' (alte Version)'}</span>
       : <span className="text-[11px] font-semibold text-exp-red inline-flex items-center gap-1"><X size={13} /> weicht ab</span>;
   }
   return check.saldo_ok
@@ -187,7 +187,7 @@ function SampleRow({ s, onDelete }: { s: PdfSampleInfo; onDelete: () => Promise<
             <span
               key={v.model}
               title={v.error || `${v.tx_count} Buchungen, Saldo-Probe ${v.saldo_ok ? 'stimmt' : 'stimmt nicht'}`}
-              className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium ${v.agreed ? 'bg-accent/10 text-accent' : v.ok ? 'bg-exp-amber/10 text-exp-amber' : 'bg-exp-red/10 text-exp-red'}`}
+              className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium ${v.agreed ? 'bg-good/10 text-good' : v.ok ? 'bg-exp-amber/10 text-exp-amber' : 'bg-exp-red/10 text-exp-red'}`}
             >
               {v.agreed ? '✓' : v.ok ? '≠' : '!'} {shortModel(v.model)}
             </span>

@@ -73,7 +73,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
       <div className="flex items-center gap-3">
         <div className="shrink-0 w-5 h-5 flex items-center justify-center">
           {busy && <Loader2 size={18} className="text-accent animate-spin" />}
-          {job.status === 'done' && <CheckCircle2 size={18} className="text-accent" />}
+          {job.status === 'done' && <CheckCircle2 size={18} className="text-good" />}
           {job.status === 'error' && <XCircle size={18} className="text-exp-red" />}
           {job.status === 'conflict' && <AlertTriangle size={18} className="text-exp-amber" />}
           {job.status === 'needs_review' && <Eye size={18} className="text-exp-blue" />}
@@ -242,7 +242,7 @@ function PreviewPanel({ job }: { job: ImportJob }) {
               {accountInfo?.accountNumber && !accountInfo?.iban && <span>Konto: {accountInfo.accountNumber}</span>}
             </div>
             {pdfInfo && (
-              <div className={`mb-2.5 text-[11px] rounded-lg px-2.5 py-1.5 ${pdfInfo.mode === 'script' ? 'bg-accent/8 text-accent' : pdfInfo.mode === 'consensus' ? 'bg-exp-blue/8 text-exp-blue' : 'bg-exp-amber/10 text-exp-amber'}`}>
+              <div className={`mb-2.5 text-[11px] rounded-lg px-2.5 py-1.5 ${pdfInfo.mode === 'script' ? 'bg-good/10 text-good' : pdfInfo.mode === 'consensus' ? 'bg-exp-blue/8 text-exp-blue' : 'bg-exp-amber/10 text-exp-amber'}`}>
                 {pdfInfo.mode === 'script' && <>Mit Vorlage gelesen ({pdfInfo.parser?.name}, v{pdfInfo.parser?.version}), ohne KI.</>}
                 {pdfInfo.mode === 'consensus' && <>{agreedModels.length} KI-Modelle haben den Auszug unabhängig gelesen und dasselbe Ergebnis ({agreedModels.join(', ')}).</>}
                 {pdfInfo.mode === 'single' && <>Die KI-Modelle sind sich nicht einig. Gezeigt wird das plausibelste Ergebnis, bitte genau prüfen.</>}
@@ -253,7 +253,7 @@ function PreviewPanel({ job }: { job: ImportJob }) {
               <Stat label="Zeitraum" value={dateRange} />
               <Stat label="Eingänge (neu)" value={formatEUR(totalCredit, { sign: true })} className="text-accent" />
               <Stat label="Ausgänge (neu)" value={formatEUR(-totalDebit, { sign: true })} className="text-exp-red" />
-              <Stat label="Saldo (neu)" value={formatEUR(totalCredit - totalDebit, { sign: true })} className={totalCredit - totalDebit >= 0 ? 'text-accent' : 'text-exp-red'} />
+              <Stat label="Saldo (neu)" value={formatEUR(totalCredit - totalDebit, { sign: true })} className={totalCredit - totalDebit >= 0 ? 'text-good' : 'text-exp-red'} />
             </div>
             {txs.length !== fresh.length && (
               <label className="mt-2 flex items-center gap-2 text-[11px] text-text-3 cursor-pointer">
@@ -292,7 +292,7 @@ function Stat({ label, value, className = 'text-text' }: { label: string; value:
   return (
     <div>
       <div className="text-text-3 mb-0.5">{label}</div>
-      <div className={`font-medium tabular-nums ${className}`}>{value}</div>
+      <div className={`font-medium ${className}`}>{value}</div>
     </div>
   );
 }

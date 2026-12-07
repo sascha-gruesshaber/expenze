@@ -2,10 +2,10 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 
 const VARIANTS = {
-  primary: 'bg-accent text-white hover:bg-accent-2',
+  primary: 'bg-accent text-on-accent hover:bg-accent-2',
   secondary: 'border border-border-2 text-text-2 hover:text-text hover:bg-surface-2',
   ghost: 'text-text-2 hover:text-text hover:bg-surface-2',
-  danger: 'bg-exp-red text-white hover:bg-exp-red/90',
+  danger: 'bg-danger text-white hover:bg-danger/90',
 };
 const SIZES = { sm: 'px-2.5 py-1 text-[12px] gap-1.5', md: 'px-3.5 py-2 text-[13px] gap-2' };
 

@@ -69,7 +69,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                     <ChevronDown size={16} className={`shrink-0 mt-0.5 sm:mt-0 text-text-3 group-hover:text-text transition-transform ${isOpen ? '' : '-rotate-90'}`} />
                     <div className="min-w-0 flex-1">
                       <div className="text-[13px] font-semibold text-text break-words sm:truncate">{c.name}</div>
-                      <div className="sm:hidden text-[12px] text-text-2 tabular-nums mt-0.5">
+                      <div className="sm:hidden text-[12px] text-text-2 mt-0.5">
                         {formatEUR(c.out, { decimals: 0 })} hin{c.in > 0 && ` · ${formatEUR(c.in, { decimals: 0 })} zurück`}
                       </div>
                       <div className="text-[11px] text-text-3 mt-0.5 sm:mt-0 sm:truncate">
@@ -78,7 +78,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                         {c.first_date && ` · ${fmtDate(c.first_date)} bis ${fmtDate(c.last_date)}`}
                       </div>
                     </div>
-                    <div className="hidden sm:block text-right text-[12px] tabular-nums shrink-0">
+                    <div className="hidden sm:block text-right text-[12px] shrink-0">
                       <div className="text-text-2">{formatEUR(c.out, { decimals: 0 })} hin</div>
                       {c.in > 0 && <div className="text-text-3">{formatEUR(c.in, { decimals: 0 })} zurück</div>}
                     </div>
@@ -98,15 +98,15 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
                     <div className="divide-y divide-border">
                       {c.recent.map(t => (
                         <div key={t.id} className="px-3 py-2 flex items-start gap-3 text-[12px]">
-                          <div className="hidden sm:block w-[68px] shrink-0 text-text-3 tabular-nums">{t.date ? fmtDate(t.date) : '–'}</div>
+                          <div className="hidden sm:block w-[68px] shrink-0 text-text-3">{t.date ? fmtDate(t.date) : '–'}</div>
                           <div className="min-w-0 flex-1">
-                            <div className="sm:hidden text-[11px] text-text-3 tabular-nums">{t.date ? fmtDate(t.date) : '–'}</div>
+                            <div className="sm:hidden text-[11px] text-text-3">{t.date ? fmtDate(t.date) : '–'}</div>
                             <div className="text-text break-words">{t.purpose || t.counterparty || '–'}</div>
                             <div className="text-[11px] text-text-3 break-words">
                               {t.account}
                             </div>
                           </div>
-                          <div className={`shrink-0 tabular-nums font-medium ${t.direction === 'credit' ? 'text-accent' : 'text-text'}`}>
+                          <div className={`shrink-0 font-medium ${t.direction === 'credit' ? 'text-good' : 'text-text'}`}>
                             {formatEUR(t.direction === 'credit' ? t.amount : -t.amount, { sign: true })}
                           </div>
                         </div>

@@ -51,7 +51,7 @@ export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
 
   return (
     <div className="space-y-1">
-      <div className="hidden md:grid grid-cols-[1fr_80px_100px_100px_60px_80px] gap-2 px-4 py-2 text-[11px] uppercase tracking-wider text-text-3 font-semibold">
+      <div className="hidden md:grid grid-cols-[1fr_80px_100px_100px_60px_80px] gap-2 px-4 py-2 text-[11px] text-text-3 font-semibold">
         <div>Kategorie</div>
         <div className="text-right">Buchungen</div>
         <div className="text-right">Ausgaben</div>
@@ -124,7 +124,7 @@ export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
                   <span className="text-exp-red font-medium">{formatEUR(-cat.total_debit)}</span>
                 )}
                 {cat.total_credit > 0 && (
-                  <span className="text-accent font-medium">{formatEUR(cat.total_credit, { sign: true })}</span>
+                  <span className="text-good font-medium">{formatEUR(cat.total_credit, { sign: true })}</span>
                 )}
                 {cat.rule_count > 0 && (
                   <span className="text-text-3">{cat.rule_count} {cat.rule_count === 1 ? 'Regel' : 'Regeln'}</span>

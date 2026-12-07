@@ -8,8 +8,8 @@ import { useFlowSummary, useAccountCandidates, type FlowSummary } from '../api/h
 import { useFilters } from '../lib/filterContext';
 import { keepGlobalSearch } from '../lib/urlState';
 import { formatEUR, fmtDate, eur0, monthShort, formatPct } from '../lib/format';
-import { nivoTheme, C, alpha, GRID, ACCOUNT_SHADES } from '../lib/colors';
-import { TYPE_LABELS, ZONE_COLORS, ZONE_LABELS } from '../lib/zones';
+import { nivoTheme, C, alpha, accountShades } from '../lib/colors';
+import { TYPE_LABELS, zoneColor, ZONE_LABELS } from '../lib/zones';
 import { Card, SectionLabel } from '../components/ui/Card';
 import { Kpi } from '../components/ui/Kpi';
 import { EmptyState, Loading } from '../components/ui/States';
@@ -21,13 +21,11 @@ export const Route = createFileRoute('/flows')({
   component: FlowsPage,
 });
 
-const GREEN = C.accent, RED = C.red, GREY = C.grey;
-
 /** Feste Farbe je Konto, in allen Diagrammen dieselbe; Mietkonten in der Farbe der Vermietung. */
 function accountColors(d: FlowSummary): Record<number, string> {
   const out: Record<number, string> = {};
   let i = 0;
-  for (const a of d.accounts) out[a.id] = a.zone === 'rental' ? ZONE_COLORS.rental : ACCOUNT_SHADES[i++ % ACCOUNT_SHADES.length];
+  for (const a of d.accounts) out[a.id] = a.zone === 'rental' ? zoneColor('rental') : accountShades()[i++ % accountShades().length];
   return out;
 }
 
@@ -47,8 +45,8 @@ function buildSankey(d: FlowSummary) {
     return other > 0 ? [...top, { category: rest, total: other }] : top;
   };
 
-  topN(d.income_categories, 5, 'Sonstige Einnahmen').forEach((c, i) => add('in', `inc_${i}`, c.category, c.total, GREEN));
-  topN(d.expense_categories, 8, 'Sonstige Ausgaben').forEach((c, i) => add('out', `exp_${i}`, c.category, c.total, RED));
+  topN(d.income_categories, 5, 'Sonstige Einnahmen').forEach((c, i) => add('in', `inc_${i}`, c.category, c.total, C.good));
+  topN(d.expense_categories, 8, 'Sonstige Ausgaben').forEach((c, i) => add('out', `exp_${i}`, c.category, c.total, C.red));
 
   // Konten außerhalb des Alltags: netto hinein = rechts, netto heraus = links
   const colors = accountColors(d);
@@ -57,8 +55,8 @@ function buildSankey(d: FlowSummary) {
     else add('in', `acc_${a.id}`, `Aus ${a.name}`, -a.net, colors[a.id]);
   };
   d.accounts.filter(a => a.zone !== 'rental').forEach(account);
-  if (d.saved.rest > 0) add('out', 'rest', 'Bleibt auf dem Girokonto', d.saved.rest, '#6fcfb5');
-  else add('in', 'rest', 'Vom Girokonto', -d.saved.rest, GREY);
+  if (d.saved.rest > 0) add('out', 'rest', 'Bleibt auf dem Girokonto', d.saved.rest, alpha(C.good, 0.55));
+  else add('in', 'rest', 'Vom Girokonto', -d.saved.rest, C.grey);
   d.accounts.filter(a => a.zone === 'rental').forEach(account);
 
   if (!links.length) return null;
@@ -77,12 +75,12 @@ function FlowSankey({ data }: { data: FlowSummary }) {
       <div className="min-w-[640px]" style={{ height }}>
         <ResponsiveSankey
           data={sankey}
-          theme={nivoTheme}
+          theme={nivoTheme()}
           margin={{ top: 12, right: 200, bottom: 12, left: 180 }}
           align="justify"
           sort="input"
           label={(node) => { const l = labels[node.id] || node.id; return l.length > 28 ? l.slice(0, 28) + '…' : l; }}
-          colors={(node) => colors[node.id] || GREY}
+          colors={(node) => colors[node.id] || C.grey}
           nodeOpacity={1}
           nodeHoverOthersOpacity={0.35}
           nodeThickness={16}
@@ -146,9 +144,9 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
                 data: months.map(m => m.by_account[a.id] || 0),
                 backgroundColor: colors[a.id],
               })),
-              { type: 'bar' as const, label: 'Girokonto', stack: 'saved', borderRadius: 3, data: months.map(m => m.rest), backgroundColor: alpha(GREEN, 0.35) },
-              ...(hasRental ? [{ type: 'bar' as const, label: 'Zuschuss Vermietung', stack: 'rental', borderRadius: 3, data: months.map(m => m.rental), backgroundColor: ZONE_COLORS.rental }] : []),
-              { type: 'line' as const, label: 'Sparquote', data: months.map(m => m.savings_rate), borderColor: GREEN, backgroundColor: GREEN, yAxisID: 'rate', tension: 0.3, pointRadius: 2 } as unknown as ChartDataset<'bar'>,
+              { type: 'bar' as const, label: 'Girokonto', stack: 'saved', borderRadius: 3, data: months.map(m => m.rest), backgroundColor: alpha(C.good, 0.35) },
+              ...(hasRental ? [{ type: 'bar' as const, label: 'Zuschuss Vermietung', stack: 'rental', borderRadius: 3, data: months.map(m => m.rental), backgroundColor: zoneColor('rental') }] : []),
+              { type: 'line' as const, label: 'Sparquote', data: months.map(m => m.savings_rate), borderColor: C.good, backgroundColor: C.good, yAxisID: 'rate', tension: 0.3, pointRadius: 2 } as unknown as ChartDataset<'bar'>,
             ],
           }}
           options={{
@@ -164,9 +162,9 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
               },
             },
             scales: {
-              x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11 }, color: GREY } },
-              y: { stacked: true, min: -ratio * yMax, max: yMax, grid: { color: (c) => c.tick.value === 0 ? 'rgba(0,0,0,0.25)' : GRID }, ticks: { includeBounds: false, font: { size: 11 }, color: GREY, callback: (v) => eur0(Number(v)) } },
-              rate: { position: 'right', min: -ratio * rMax, max: rMax, grid: { display: false }, ticks: { includeBounds: false, font: { size: 11 }, color: GREEN, callback: (v) => formatPct(Number(v)) } },
+              x: { stacked: true, grid: { display: false }, ticks: { font: { size: 11 }, color: C.grey } },
+              y: { stacked: true, min: -ratio * yMax, max: yMax, grid: { color: (c) => c.tick.value === 0 ? C.zero : C.grid }, ticks: { includeBounds: false, font: { size: 11 }, color: C.grey, callback: (v) => eur0(Number(v)) } },
+              rate: { position: 'right', min: -ratio * rMax, max: rMax, grid: { display: false }, ticks: { includeBounds: false, font: { size: 11 }, color: C.good, callback: (v) => formatPct(Number(v)) } },
             },
           }}
         />
@@ -186,7 +184,7 @@ function AccountsTable({ data }: { data: FlowSummary }) {
     <div className="overflow-x-auto -mx-4 md:mx-0 px-4 md:px-0">
       <table className="w-full text-[13px] min-w-[560px]">
         <thead>
-          <tr className="text-[11px] uppercase tracking-wider text-text-3 text-right">
+          <tr className="text-[11px] text-text-3 text-right">
             <th className="text-left font-semibold pb-2">Konto</th>
             <th className="font-semibold pb-2">Eingezahlt</th>
             <th className="font-semibold pb-2">Entnommen</th>
@@ -194,7 +192,7 @@ function AccountsTable({ data }: { data: FlowSummary }) {
             <th className="font-semibold pb-2">Stand</th>
           </tr>
         </thead>
-        <tbody className="tabular-nums">
+        <tbody className="">
           {rows.map(a => (
             <tr key={a.id} className="border-t border-border text-right">
               <td className="py-2.5 text-left">
@@ -206,7 +204,7 @@ function AccountsTable({ data }: { data: FlowSummary }) {
               </td>
               <td className="py-2.5 text-text-2">{eur0(a.in)}</td>
               <td className="py-2.5 text-text-2">{a.out ? eur0(a.out) : '–'}</td>
-              <td className={`py-2.5 font-semibold ${a.net >= 0 ? 'text-accent' : 'text-exp-red'}`}>{formatEUR(a.net, { sign: true, decimals: 0 })}</td>
+              <td className={`py-2.5 font-semibold ${a.net >= 0 ? 'text-good' : 'text-exp-red'}`}>{formatEUR(a.net, { sign: true, decimals: 0 })}</td>
               <td className="py-2.5">
                 {a.balance != null ? (
                   <>
@@ -221,12 +219,12 @@ function AccountsTable({ data }: { data: FlowSummary }) {
           ))}
         </tbody>
         {rows.length > 1 && (
-          <tfoot className="tabular-nums">
+          <tfoot className="">
             <tr className="border-t-2 border-border text-right font-semibold text-text">
               <td className="py-2.5 text-left">Summe</td>
               <td className="py-2.5">{eur0(total.in)}</td>
               <td className="py-2.5">{total.out ? eur0(total.out) : '–'}</td>
-              <td className={`py-2.5 ${total.net >= 0 ? 'text-accent' : 'text-exp-red'}`}>{formatEUR(total.net, { sign: true, decimals: 0 })}</td>
+              <td className={`py-2.5 ${total.net >= 0 ? 'text-good' : 'text-exp-red'}`}>{formatEUR(total.net, { sign: true, decimals: 0 })}</td>
               <td className="py-2.5">{rows.every(a => a.balance != null) ? eur0(total.balance) : '–'}</td>
             </tr>
           </tfoot>
@@ -245,13 +243,13 @@ function RentalCard({ data }: { data: FlowSummary }) {
   const r = data.rental;
   const hasStatements = accounts.some(a => !a.is_virtual);
   const line = (label: string, value: string, cls = 'text-text') => (
-    <div className="flex justify-between py-1.5 text-[13px]"><span className="text-text-2">{label}</span><span className={`font-semibold tabular-nums ${cls}`}>{value}</span></div>
+    <div className="flex justify-between py-1.5 text-[13px]"><span className="text-text-2">{label}</span><span className={`font-semibold ${cls}`}>{value}</span></div>
   );
   return (
     <Card title="Vermietung" right={accounts.map(a => a.name).join(', ')}>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-4">
         <div>
-          {line('Zuschuss aus dem Alltag (netto)', formatEUR(r.net, { sign: true, decimals: 0 }), r.net > 0 ? 'text-exp-amber' : 'text-accent')}
+          {line('Zuschuss aus dem Alltag (netto)', formatEUR(r.net, { sign: true, decimals: 0 }), r.net > 0 ? 'text-exp-amber' : 'text-good')}
           {hasStatements && (
             <>
               {line('Mieteinnahmen und andere Eingänge', eur0(r.income))}
@@ -267,7 +265,7 @@ function RentalCard({ data }: { data: FlowSummary }) {
             <>
               <SectionLabel className="mb-1">Ausgaben der Mietkonten</SectionLabel>
               {r.categories.slice(0, 6).map(c => (
-                <div key={c.category} className="flex justify-between py-1 text-[13px]"><span className="text-text-2">{c.category}</span><span className="tabular-nums text-text">{eur0(c.total)}</span></div>
+                <div key={c.category} className="flex justify-between py-1 text-[13px]"><span className="text-text-2">{c.category}</span><span className=" text-text">{eur0(c.total)}</span></div>
               ))}
             </>
           ) : (
@@ -308,7 +306,7 @@ function FlowsPage() {
               ? 'Noch kein Spar-, Anlage- oder Mietkonto. Leg eins unter „Konten“ an, auch ohne Auszüge.'
               : `${openCandidates} ${openCandidates === 1 ? 'Empfänger von Umbuchungen ist' : 'Empfänger von Umbuchungen sind'} noch keinem Konto zugeordnet. Bis dahin zählen diese Buchungen nirgends mit.`}
           </div>
-          <Link to="/accounts" search={keepGlobalSearch} className="shrink-0 px-3.5 py-2 rounded-lg text-[13px] font-medium bg-accent text-white hover:bg-accent-2 transition-colors">
+          <Link to="/accounts" search={keepGlobalSearch} className="shrink-0 px-3.5 py-2 rounded-lg text-[13px] font-medium bg-accent text-on-accent hover:bg-accent-2 transition-colors">
             Zu den Konten
           </Link>
         </div>

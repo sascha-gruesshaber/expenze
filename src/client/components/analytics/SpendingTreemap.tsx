@@ -1,5 +1,5 @@
 import { ResponsiveTreeMap } from '@nivo/treemap';
-import { nivoTheme, CHART_COLORS, C } from '../../lib/colors';
+import { nivoTheme, chartColors, C } from '../../lib/colors';
 import { eur0 } from '../../lib/format';
 import { useCategories } from '../../api/hooks';
 import { useFilters } from '../../lib/filterContext';
@@ -20,7 +20,7 @@ export function SpendingTreemap() {
     children: filtered.map((c, i): Leaf => ({
       name: c.category,
       value: Math.round(c.total * 100) / 100,
-      color: CHART_COLORS[i % CHART_COLORS.length],
+      color: chartColors()[i % chartColors().length],
     })),
   };
 
@@ -28,7 +28,7 @@ export function SpendingTreemap() {
     <div className="h-[320px]">
       <ResponsiveTreeMap<typeof treeData | Leaf>
         data={treeData}
-        theme={nivoTheme}
+        theme={nivoTheme()}
         identity="name"
         value="value"
         valueFormat=" >-.0f"

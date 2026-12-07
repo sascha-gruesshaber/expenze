@@ -23,7 +23,7 @@ export function Card({ title, right, className = '', bodyClassName = '', childre
 
 /** Kleine Abschnittsüberschrift in Großbuchstaben */
 export function SectionLabel({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <h3 className={`text-[11px] font-semibold text-text-3 uppercase tracking-wider mb-3 ${className}`}>{children}</h3>;
+  return <h3 className={`text-[11px] font-semibold text-text-3 mb-3 ${className}`}>{children}</h3>;
 }
 
 /** Umrandeter Abschnitt mit Überschrift, z. B. in den Einstellungen */
@@ -31,7 +31,7 @@ export function Section({ title, right, className = '', children }: { title: Rea
   return (
     <section className={`bg-surface border border-border rounded-xl p-5 ${className}`}>
       <div className="flex items-center justify-between gap-3 mb-3">
-        <h2 className="text-[13px] font-semibold text-text-2 uppercase tracking-wider">{title}</h2>
+        <h2 className="text-[13px] font-semibold text-text-2">{title}</h2>
         {right}
       </div>
       {children}

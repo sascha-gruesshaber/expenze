@@ -13,6 +13,7 @@ import { Notice } from '../components/ui/Notice';
 import { Loading } from '../components/ui/States';
 import { Button } from '../components/ui/Button';
 import { chatErrorText } from '../lib/chatErrors';
+import { clearChatDraft, onChatDraft, peekChatDraft } from '../lib/chatDraft';
 
 export const Route = createFileRoute('/chat')({
   validateSearch: (s: Record<string, unknown>): { thread?: string } => (typeof s.thread === 'string' ? { thread: s.thread } : {}),
@@ -108,7 +109,7 @@ function messagesToSave(messages: readonly ChatMessage[]): ChatMessage[] {
 }
 
 function ChatView({ threadId, initialMessages }: { threadId: string; initialMessages: ChatMessage[] }) {
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(peekChatDraft);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const save = useSaveChatThread();
@@ -134,6 +135,15 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [messages]);
   useEffect(() => { inputRef.current?.focus(); }, []);
+  // Frage aus der Suche in der Kopfzeile: steht im Eingabefeld, abgeschickt wird sie erst von dir
+  useEffect(() => {
+    clearChatDraft();
+    return onChatDraft(() => {
+      setInput(peekChatDraft());
+      clearChatDraft();
+      inputRef.current?.focus();
+    });
+  }, []);
 
   // Ergebnis einer Vorschlagskarte im Verlauf vermerken (übersteht Reload). Über eine Ref, sonst sehen
   // zwei Karten kurz nacheinander beide den alten Stand und die zweite überschreibt die erste.
@@ -222,7 +232,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             </button>
           ) : (
             <button type="submit" disabled={!input.trim() || noKey} title="Senden" aria-label="Senden"
-              className="h-[44px] w-[44px] rounded-xl bg-accent text-white hover:bg-accent-2 transition-colors flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer">
+              className="h-[44px] w-[44px] rounded-xl bg-accent text-on-accent hover:bg-accent-2 transition-colors flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer">
               <Send size={16} />
             </button>
           )}

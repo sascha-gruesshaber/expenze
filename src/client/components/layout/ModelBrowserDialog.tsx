@@ -137,8 +137,8 @@ export function ModelBrowserDialog({ open, onClose }: { open: boolean; onClose: 
                   </div>
                   <div className="text-[10px] text-text-3 truncate">{m.id}</div>
                 </div>
-                <span className="text-[10px] text-text-3 shrink-0 hidden sm:block tabular-nums">{formatContext(m.contextLength)}</span>
-                <span className={`text-[10px] px-1.5 py-0.5 rounded-sm shrink-0 tabular-nums ${m.isFree ? 'text-accent bg-accent/10 font-medium' : 'text-text-3 bg-surface-2'}`}>
+                <span className="text-[10px] text-text-3 shrink-0 hidden sm:block">{formatContext(m.contextLength)}</span>
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-sm shrink-0 ${m.isFree ? 'text-good bg-good/10 font-medium' : 'text-text-3 bg-surface-2'}`}>
                   {m.isFree ? formatModelPrice(0) : `${formatModelPrice(m.promptPrice)}/Mio.`}
                 </span>
                 {disabled && <span className="text-[10px] text-exp-amber shrink-0">KI-Anbieter fehlt</span>}

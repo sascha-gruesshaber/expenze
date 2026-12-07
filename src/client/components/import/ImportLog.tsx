@@ -91,10 +91,10 @@ function ImportTransactionTable({ transactions }: { transactions: ImportTransact
     <div>
       <div className="px-4 py-2.5 bg-surface-2/60 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-3">
         <span>{transactions.length} Buchungen</span>
-        <span className="text-accent">{credits.length} Eingänge</span>
+        <span className="text-good">{credits.length} Eingänge</span>
         <span className="text-exp-red">{debits.length} Ausgänge</span>
         <span className="ml-auto font-medium text-text-2">
-          Saldo: <span className={total >= 0 ? 'text-accent' : 'text-exp-red'}>{formatEUR(total, { sign: true })}</span>
+          Saldo: <span className={total >= 0 ? 'text-good' : 'text-exp-red'}>{formatEUR(total, { sign: true })}</span>
         </span>
       </div>
       <TxPreviewTable rows={transactions} showCategory className="max-h-[400px]" />

@@ -57,7 +57,7 @@ export function AiTab() {
             </span>
           </span>
           <span className={`relative shrink-0 w-11 h-6 rounded-full transition-colors duration-200 ${allowed ? 'bg-accent' : 'bg-border-2'}`}>
-            <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow-xs transition-transform duration-200 ${allowed ? 'translate-x-5' : 'translate-x-0'}`} />
+            <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-on-accent shadow-xs transition-transform duration-200 ${allowed ? 'translate-x-5' : 'translate-x-0'}`} />
           </span>
         </button>
       </Section>

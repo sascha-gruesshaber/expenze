@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 const TONES = {
   neutral: { text: 'text-text', icon: 'bg-surface-2 text-text-3' },
-  green: { text: 'text-accent', icon: 'bg-accent/8 text-accent' },
+  green: { text: 'text-good', icon: 'bg-good/10 text-good' },
   red: { text: 'text-exp-red', icon: 'bg-exp-red/8 text-exp-red' },
   blue: { text: 'text-exp-blue', icon: 'bg-exp-blue/8 text-exp-blue' },
   amber: { text: 'text-exp-amber', icon: 'bg-exp-amber/8 text-exp-amber' },
@@ -26,11 +26,11 @@ export function Kpi({ label, value, sub, icon, tone = 'neutral', badge, classNam
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 min-w-0">
           {icon && <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${t.icon}`}>{icon}</span>}
-          <span className="text-[11px] font-semibold text-text-3 uppercase tracking-wider truncate">{label}</span>
+          <span className="text-[11px] font-semibold text-text-3 truncate">{label}</span>
         </div>
         {badge}
       </div>
-      <div className={`text-[22px] font-heading font-bold tracking-tight tabular-nums ${t.text}`}>{value}</div>
+      <div className={`text-[22px] font-heading font-bold tracking-tight ${t.text}`}>{value}</div>
       {sub && <div className="text-[12px] text-text-3 mt-0.5">{sub}</div>}
     </div>
   );

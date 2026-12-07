@@ -159,9 +159,9 @@ function TransactionsPage() {
         )}
         {head && (
           <>
-            <span className="text-accent tabular-nums">Einnahmen {formatEUR(head.income)}</span>
-            <span className="text-exp-red tabular-nums">Ausgaben {formatEUR(head.expenses)}</span>
-            <span className={`tabular-nums font-medium ${net >= 0 ? 'text-accent' : 'text-exp-red'}`}>Saldo {formatEUR(net, { sign: true })}</span>
+            <span className="text-good">Einnahmen {formatEUR(head.income)}</span>
+            <span className="text-exp-red">Ausgaben {formatEUR(head.expenses)}</span>
+            <span className={` font-medium ${net >= 0 ? 'text-good' : 'text-exp-red'}`}>Saldo {formatEUR(net, { sign: true })}</span>
             {!!head.transfers && f.transfer !== 'only' && f.transfer !== 'open' && (
               <span className="text-text-3 text-[12px]" title="Umbuchungen zwischen eigenen Konten zählen nicht als Einnahmen oder Ausgaben">
                 davon {head.transfers} Umbuchung{head.transfers === 1 ? '' : 'en'} (nicht in den Summen)
@@ -192,7 +192,7 @@ function TransactionsPage() {
           <button
             disabled={!bulkCategory || bulk.isPending}
             onClick={() => runBulk({ category: bulkCategory }, 'Buchungen neu kategorisiert')}
-            className="text-[13px] font-medium px-3 py-1.5 rounded-lg bg-accent text-white disabled:opacity-50"
+            className="text-[13px] font-medium px-3 py-1.5 rounded-lg bg-accent text-on-accent disabled:opacity-50"
           >
             Zuweisen
           </button>

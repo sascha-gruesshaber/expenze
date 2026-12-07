@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 
 const SIZES = { sm: 'max-w-sm', md: 'max-w-md', lg: 'max-w-2xl', xl: 'max-w-[760px]' };
 
-/** Zentrierter Dialog über abgedunkeltem Hintergrund; Esc und Klick daneben rufen `onClose`. */
+/** Dialog über abgedunkeltem Hintergrund: am Handy ein Sheet von unten, sonst zentriert. Esc und Klick daneben rufen `onClose`. */
 export function Modal({ onClose, size = 'md', label, className = '', children }: {
   onClose: () => void;
   size?: keyof typeof SIZES;
@@ -25,15 +25,17 @@ export function Modal({ onClose, size = 'md', label, className = '', children }:
   return (
     <div
       ref={backdrop}
-      className="fixed inset-0 z-60 flex items-center justify-center bg-black/40 backdrop-blur-xs p-3"
+      className="fixed inset-0 z-60 flex items-end sm:items-center justify-center bg-black/45 sm:p-3 animate-fade-in"
       onMouseDown={(e) => { if (e.target === backdrop.current) onClose(); }}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        className={`bg-surface rounded-2xl shadow-xl border border-border w-full max-h-[85dvh] flex flex-col animate-dropdown ${SIZES[size]} ${className}`}
+        className={`bg-surface rounded-t-3xl sm:rounded-2xl shadow-xl border border-border max-sm:border-b-0 w-full max-h-[88dvh] sm:max-h-[85dvh] flex flex-col max-sm:pb-[env(safe-area-inset-bottom)] max-sm:max-w-none max-sm:animate-sheet-up sm:animate-pop ${SIZES[size]} ${className}`}
       >
+        {/* Griff: zeigt am Handy, dass das Sheet nach unten weggeht */}
+        <div className="sm:hidden w-10 h-1 rounded-full bg-border-2 mx-auto mt-2.5 shrink-0" aria-hidden="true" />
         {children}
       </div>
     </div>

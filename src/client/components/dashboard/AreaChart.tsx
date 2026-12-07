@@ -10,7 +10,7 @@ import {
   Legend,
 } from 'chart.js';
 import { formatEUR, monthShort } from '../../lib/format';
-import { C, TOOLTIP, alpha } from '../../lib/colors';
+import { C, tooltip, alpha } from '../../lib/colors';
 import { EmptyState } from '../ui/States';
 import { ChartBox } from '../ChartBox';
 
@@ -36,11 +36,11 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
             {
               label: 'Einnahmen',
               data: data.map((r) => Number(r.income) || 0),
-              borderColor: C.accent,
+              borderColor: C.good,
               backgroundColor: (ctx) => {
                 const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 280);
-                gradient.addColorStop(0, alpha(C.accent, 0.12));
-                gradient.addColorStop(1, alpha(C.accent, 0));
+                gradient.addColorStop(0, alpha(C.good, 0.12));
+                gradient.addColorStop(1, alpha(C.good, 0));
                 return gradient;
               },
               fill: true,
@@ -48,7 +48,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               borderWidth: 2.5,
               pointRadius: 0,
               pointHoverRadius: 5,
-              pointHoverBackgroundColor: C.accent,
+              pointHoverBackgroundColor: C.good,
               pointHoverBorderColor: C.surface,
               pointHoverBorderWidth: 2,
             },
@@ -92,7 +92,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
             legend: {
               labels: {
                 color: C.text2,
-                font: { family: 'DM Sans', size: 12 },
+                font: { size: 12 },
                 boxWidth: 12,
                 boxHeight: 2,
                 usePointStyle: false,
@@ -100,10 +100,10 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               },
             },
             tooltip: {
-              ...TOOLTIP,
+              ...tooltip(),
               padding: 14,
               titleFont: { family: 'Bricolage Grotesque', size: 13, weight: 'bold' as const },
-              bodyFont: { family: 'DM Sans', size: 12 },
+              bodyFont: { size: 12 },
               displayColors: true,
               boxWidth: 8,
               boxHeight: 8,
@@ -117,7 +117,7 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
             x: {
               ticks: {
                 color: C.text3,
-                font: { family: 'DM Sans', size: 11 },
+                font: { size: 11 },
               },
               grid: { display: false },
               border: { display: false },
@@ -126,11 +126,11 @@ export function AreaChart({ data, onMonthClick }: AreaChartProps) {
               beginAtZero: true,
               ticks: {
                 color: C.text3,
-                font: { family: 'DM Sans', size: 11 },
+                font: { size: 11 },
                 callback: (v) => formatEUR(v as number, { decimals: 0 }),
                 maxTicksLimit: 5,
               },
-              grid: { color: C.surface2, drawTicks: false },
+              grid: { color: C.grid, drawTicks: false },
               border: { display: false },
             },
           },

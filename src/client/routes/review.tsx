@@ -227,7 +227,7 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
           <div className="font-medium text-[14px] text-text truncate">{s.counterparty}</div>
           <div className="text-[12px] text-text-3 mt-0.5 flex items-center gap-2 flex-wrap">
             <span>{s.tx_count} {s.tx_count === 1 ? 'Buchung' : 'Buchungen'}</span>
-            <span className={`tabular-nums ${s.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>{formatEUR(s.direction === 'credit' ? Math.abs(s.total) : -Math.abs(s.total), { sign: true })}</span>
+            <span className={` ${s.direction === 'credit' ? 'text-good' : 'text-text'}`}>{formatEUR(s.direction === 'credit' ? Math.abs(s.total) : -Math.abs(s.total), { sign: true })}</span>
             {s.rhythm && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-exp-blue/8 text-exp-blue"><Repeat size={10} />{s.rhythm}</span>}
           </div>
         </div>
@@ -247,7 +247,7 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
             {/* Schmal: der Zweck entscheidet über die Kategorie, also zweizeilig statt abgeschnitten */}
             <span className="order-first sm:order-none basis-full sm:basis-auto sm:flex-1 min-w-0 text-text-2 line-clamp-2 sm:line-clamp-none sm:truncate" title={t.text || ''}>{t.text || '–'}</span>
             <span className="order-first text-text-3 flex-1 sm:flex-none sm:w-[78px] shrink-0">{fmtDate(t.bu_date)}</span>
-            <span className={`tabular-nums shrink-0 ${t.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+            <span className={` shrink-0 ${t.direction === 'credit' ? 'text-good' : 'text-text'}`}>
               {formatEUR(t.direction === 'credit' ? t.amount : -(t.amount ?? 0), { sign: true })}
             </span>
           </div>

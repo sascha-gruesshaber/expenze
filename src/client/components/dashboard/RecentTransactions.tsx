@@ -23,7 +23,7 @@ export function RecentTransactions({ transactions }: { transactions: Transaction
                 {(isTransfer || tx.category) && <><span className="text-border-2">·</span><span>{isTransfer ? 'Umbuchung' : tx.category}</span></>}
               </div>
             </div>
-            <div className={`text-[13px] font-semibold tabular-nums ${isCredit ? 'text-accent' : 'text-exp-red'}`}>
+            <div className={`text-[13px] font-semibold ${isCredit ? 'text-good' : 'text-text'}`}>
               {formatEUR(isCredit ? tx.amount : -(tx.amount ?? 0), { sign: true })}
             </div>
           </div>

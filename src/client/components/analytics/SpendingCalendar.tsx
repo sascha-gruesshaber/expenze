@@ -1,5 +1,5 @@
 import { ResponsiveCalendar } from '@nivo/calendar';
-import { nivoTheme, CALENDAR_COLORS, C } from '../../lib/colors';
+import { nivoTheme, calendarColors, C } from '../../lib/colors';
 import { MONTHS_SHORT, eur0, fmtDate } from '../../lib/format';
 import { useDailySpending, useSummary } from '../../api/hooks';
 import { useFilters } from '../../lib/filterContext';
@@ -22,11 +22,11 @@ export function SpendingCalendar() {
       <div className="h-[200px] min-w-[700px]">
         <ResponsiveCalendar
           data={data}
-          theme={nivoTheme}
+          theme={nivoTheme()}
           from={`${year}-01-01`}
           to={`${year}-12-31`}
           emptyColor={C.surface2}
-          colors={CALENDAR_COLORS}
+          colors={calendarColors()}
           minValue={0}
           maxValue={maxValue}
           margin={{ top: 20, right: 20, bottom: 10, left: 30 }}
