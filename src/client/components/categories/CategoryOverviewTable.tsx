@@ -82,7 +82,7 @@ export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
                 setRenamingId={setRenamingId}
               />
               <div className="text-[13px] text-text-2 text-right">{cat.tx_count}</div>
-              <div className="text-[13px] text-exp-red text-right font-medium">
+              <div className="text-[13px] text-text text-right font-medium">
                 {cat.total_debit > 0 ? formatEUR(cat.total_debit) : '–'}
               </div>
               <div className="text-[13px] text-accent text-right font-medium">
@@ -121,7 +121,7 @@ export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
               <div className="flex items-center gap-3 mt-2 text-[12px] flex-wrap">
                 <span className="text-text-2">{cat.tx_count} {cat.tx_count === 1 ? 'Buchung' : 'Buchungen'}</span>
                 {cat.total_debit > 0 && (
-                  <span className="text-exp-red font-medium">{formatEUR(-cat.total_debit)}</span>
+                  <span className="text-text font-medium">{formatEUR(-cat.total_debit)}</span>
                 )}
                 {cat.total_credit > 0 && (
                   <span className="text-good font-medium">{formatEUR(cat.total_credit, { sign: true })}</span>

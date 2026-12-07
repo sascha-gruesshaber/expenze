@@ -68,6 +68,32 @@ describe('Monatsübersicht und Budgets', () => {
     expect(food.projected).toBe(160);
     const rent = res.body.categories.find((c: any) => c.category === 'Wohnen');
     expect(rent.projected).toBe(950);
+
+    // Verlauf: aufgelaufene Ausgaben bis zum letzten Buchungstag, die Erstattung am 12. zieht ab
+    const pace = res.body.pace;
+    expect(pace).toMatchObject({ days: 30, elapsed: 15, months: 5, projected: 1110 });
+    expect(pace.current).toHaveLength(15);
+    expect([pace.current[0], pace.current[1], pace.current[2], pace.current[11], pace.current[14]]).toEqual([100, 100, 1050, 1030, 1030]);
+    // Üblich: Schnitt der fünf Vormonate (Miete am 3., Einkäufe am 10. und 11.)
+    expect(pace.typical).toHaveLength(30);
+    expect([pace.typical[1], pace.typical[2], pace.typical[9], pace.typical[10], pace.typical[29]]).toEqual([0, 950, 1090, 1250, 1250]);
+  });
+
+  it('zeigt abgeschlossene Monate ganz und ohne Hochrechnung, ohne Vormonate ohne Schnitt', async () => {
+    const acc = await seedAccount();
+    await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: '2025-02-10', amount: 40 });
+    await seedTransaction(acc.id, { category: 'Lebensmittel', counterparty: 'REWE', bu_date: '2025-03-05', amount: 60 });
+
+    const feb = (await api().get('/api/insights/overview?month=2025-02')).body.pace;
+    expect(feb).toMatchObject({ days: 28, elapsed: 28, typical: null, months: 0, projected: null });
+    expect(feb.current).toHaveLength(28);
+    expect([feb.current[8], feb.current[9], feb.current[27]]).toEqual([0, 40, 40]);
+
+    // Der März ist der laufende Monat (neueste Buchung am 5.); der kürzere Februar bleibt ab dem 28. auf seinem Endstand
+    const mar = (await api().get('/api/insights/overview')).body.pace;
+    expect(mar).toMatchObject({ days: 31, elapsed: 5, months: 1 });
+    expect(mar.current).toEqual([0, 0, 0, 0, 60]);
+    expect([mar.typical[8], mar.typical[9], mar.typical[30]]).toEqual([0, 40, 40]);
   });
 
   it('löscht und benennt Budgets mit der Kategorie', async () => {

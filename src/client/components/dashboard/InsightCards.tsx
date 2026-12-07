@@ -8,19 +8,24 @@ import {
   useAnomalies, useBalanceHistory, useGenerateReview, useMonthlyReview, useRecurring, useSetBudget, useApiKey,
   type Anomaly, type CategoryMonthStat, type MonthOverview,
 } from '../../api/hooks';
-import { fmtDate, fmtDateTime, formatEUR, formatPct, monthLong, monthShort } from '../../lib/format';
+import { MONTHS_SHORT, fmtDate, fmtDateTime, formatEUR, formatPct, monthLong, monthShort } from '../../lib/format';
 import { parseAmount } from '../../lib/zones';
 import { monthSearch, txSearch, type TxSearch } from '../../lib/urlState';
 import { C, alpha } from '../../lib/colors';
 import { useToast } from '../layout/Toast';
 import { ChartBox } from '../ChartBox';
-import { Card, SectionLabel } from '../ui/Card';
+import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { EmptyState, Loading } from '../ui/States';
 import { Notice } from '../ui/Notice';
 import { AiSetupHint } from '../AiSetupHint';
 
 const eur = (n: number) => formatEUR(n, { compact: true });
+/** „2026-12-15“ → „15. Dez.“ */
+function dayMonth(iso: string): string {
+  const name = MONTHS_SHORT[parseInt(iso.slice(5, 7)) - 1] ?? '';
+  return `${parseInt(iso.slice(8, 10))}. ${name}${name === 'Mai' ? '' : '.'}`;
+}
 
 const ANOMALY_ICON: Record<Anomaly['kind'], React.ReactNode> = {
   unusual_amount: <AlertTriangle size={14} className="text-exp-amber" />,
@@ -29,12 +34,10 @@ const ANOMALY_ICON: Record<Anomaly['kind'], React.ReactNode> = {
   price_change: <ArrowUpRight size={14} className="text-exp-red" />,
 };
 
-export function ReviewCard({ month, running = false, account, latestDate, showAnomalies = true }: { month?: string; running?: boolean; account?: string; latestDate?: string | null; showAnomalies?: boolean }) {
+export function ReviewCard({ month, running = false, latestDate }: { month?: string; running?: boolean; latestDate?: string | null }) {
   const { data: review, isLoading } = useMonthlyReview(month);
   const generate = useGenerateReview();
-  const { data: anomalies } = useAnomalies(account);
   const { data: key } = useApiKey();
-  const items = anomalies?.items ?? [];
 
   return (
     <Card
@@ -84,27 +87,59 @@ export function ReviewCard({ month, running = false, account, latestDate, showAn
           </div>
         )}
 
-        {showAnomalies && <div className="pt-2">
-          <SectionLabel className="mb-2">Auffällig in den letzten Wochen</SectionLabel>
-          {items.length === 0 ? (
-            <div className="text-[13px] text-text-3">Nichts Ungewöhnliches in den letzten Wochen.</div>
-          ) : (
-            <div className="space-y-1">
-              {items.slice(0, 5).map((a, i) => (
-                <Link key={i} to="/transactions" search={txSearch(a.link, account)}
-                  className="flex gap-2.5 items-start rounded-lg px-2 py-1.5 -mx-2 hover:bg-surface-2 transition-colors">
-                  <span className="mt-0.5">{ANOMALY_ICON[a.kind]}</span>
-                  <span className="min-w-0">
-                    <span className="block text-[13px] text-text">{a.title}</span>
-                    <span className="block text-[12px] text-text-3">{a.detail}</span>
-                  </span>
-                </Link>
-              ))}
-            </div>
-          )}
-        </div>}
       </div>
     </Card>
+  );
+}
+
+/** „Fällt auf“: Auffälligkeiten der letzten Wochen als schlichte Liste; ohne Treffer erscheint nichts. */
+export function Anomalies({ account }: { account?: string }) {
+  const { data } = useAnomalies(account);
+  const items = data?.items ?? [];
+  if (!items.length) return null;
+  return (
+    <section>
+      <h2 className="font-heading font-semibold text-[15px] text-text mb-1">Fällt auf</h2>
+      <ul className="divide-y divide-border">
+        {items.slice(0, 4).map((a, i) => (
+          <li key={i}>
+            <Link to="/transactions" search={txSearch(a.link, account)} className="flex gap-3 items-start py-2.5 -mx-2 px-2 rounded-lg hover:bg-surface/70 transition-colors">
+              <span className="mt-0.5 shrink-0">{ANOMALY_ICON[a.kind]}</span>
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium text-text">{a.title}</span>
+                <span className="block text-[13px] text-text-3">{a.detail}</span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** „Demnächst fällig“: die nächsten erwarteten Abbuchungen aus den wiederkehrenden Zahlungen. */
+export function Upcoming({ account, after }: { account?: string; after?: string | null }) {
+  const { data } = useRecurring(account);
+  const items = (data?.items ?? [])
+    .filter(r => r.active && r.direction === 'debit' && (!after || r.next_date > after))
+    .sort((a, b) => a.next_date.localeCompare(b.next_date))
+    .slice(0, 4);
+  if (!items.length) return null;
+  return (
+    <section>
+      <h2 className="font-heading font-semibold text-[15px] text-text mb-1">Demnächst fällig</h2>
+      <ul className="divide-y divide-border">
+        {items.map(r => (
+          <li key={r.key}>
+            <Link to="/transactions" search={txSearch({ counterparty: r.counterparty }, account)} className="flex items-baseline gap-3 py-2 -mx-2 px-2 rounded-lg hover:bg-surface/70 transition-colors">
+              <time dateTime={r.next_date} className="num w-[58px] shrink-0 text-[13px] text-text-3">{dayMonth(r.next_date)}</time>
+              <span className="flex-1 min-w-0 truncate text-[14px] text-text">{r.counterparty}</span>
+              <span className="num text-[14px] font-medium text-text">{formatEUR(r.amount)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

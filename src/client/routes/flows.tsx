@@ -95,7 +95,7 @@ function FlowSankey({ data }: { data: FlowSummary }) {
           labelPosition="outside"
           labelOrientation="horizontal"
           labelPadding={10}
-          labelTextColor={{ from: 'color', modifiers: [['darker', 1.2]] }}
+          labelTextColor={C.text}
           nodeTooltip={({ node }) => (
             <div className="bg-surface border border-border rounded-xl px-3 py-2 shadow-lg text-[12px]">
               <strong>{node.label}</strong>
@@ -314,7 +314,7 @@ function FlowsPage() {
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">
         <Kpi label="Einnahmen" value={eur0(data.income)} icon={<ArrowDownLeft size={14} />} tone="green" />
-        <Kpi label="Ausgaben" value={eur0(data.expenses)} icon={<ArrowUpRight size={14} />} tone="red" />
+        <Kpi label="Ausgaben" value={eur0(data.expenses)} icon={<ArrowUpRight size={14} />} />
         <Kpi label="Gespart" value={formatEUR(s.total, { sign: true, decimals: 0 })} sub={parts} icon={<PiggyBank size={14} />} tone={s.total >= 0 ? 'blue' : 'red'} />
         <Kpi
           label="Sparquote"

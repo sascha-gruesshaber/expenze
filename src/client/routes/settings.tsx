@@ -1,9 +1,10 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { User, Brain, FileCode2, FolderSync, Trash2 } from 'lucide-react';
+import { User, Brain, FileCode2, FolderSync, Palette, Trash2 } from 'lucide-react';
 import { AnmeldungTab } from '../components/settings/AnmeldungTab';
 import { AiTab } from '../components/settings/AiTab';
 import { TemplatesTab } from '../components/settings/TemplatesTab';
 import { UploadTab } from '../components/settings/UploadTab';
+import { DarstellungTab } from '../components/settings/DarstellungTab';
 import { DeleteTab } from '../components/settings/DeleteTab';
 
 const TABS = [
@@ -11,6 +12,7 @@ const TABS = [
   { id: 'ai', label: 'KI', icon: Brain },
   { id: 'templates', label: 'Vorlagen', icon: FileCode2 },
   { id: 'upload', label: 'Auto-Upload', icon: FolderSync },
+  { id: 'look', label: 'Darstellung', icon: Palette },
   { id: 'danger', label: 'Löschen', icon: Trash2 },
 ] as const;
 
@@ -39,7 +41,7 @@ function SettingsPage() {
             <button
               key={t.id}
               onClick={() => switchTab(t.id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium transition-all ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-[13px] font-medium whitespace-nowrap transition-all ${
                 isActive ? 'bg-surface text-text shadow-xs' : danger ? 'text-text-3 hover:text-exp-red' : 'text-text-3 hover:text-text'
               }`}
             >
@@ -54,6 +56,7 @@ function SettingsPage() {
       {activeTab === 'ai' && <AiTab />}
       {activeTab === 'templates' && <TemplatesTab />}
       {activeTab === 'upload' && <UploadTab />}
+      {activeTab === 'look' && <DarstellungTab />}
       {activeTab === 'danger' && <DeleteTab />}
     </div>
   );

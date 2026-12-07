@@ -45,7 +45,11 @@ Run `npm run typecheck`, `npm test` and `npm run build` before handing in; CI ru
 - In raw SQL use single quotes for strings, e.g. `strftime('%Y', …)`; double quotes are identifiers in SQLite.
 
 **UI**
-- All user-facing text in German, du-form, short. Terms: „Buchung“ (not Transaktion), „Vorlage“ (not Template/Parser), „Empfänger“ for the counterparty, „Gegenkonto“ only for the own account of a transfer, „festgeschrieben“ for locked categories. Typography: „…“ quotes, `…`, ` – `, `z. B.`, `12 %`. Server error messages that reach the user follow the same rules. Tailwind with the theme tokens from `globals.css` (no dark mode, no raw color classes). Global filters (year, month, account, dateFrom, dateTo) live in URL search params (`src/client/lib/urlState.ts`).
+- All user-facing text in German, du-form, short. Terms: „Buchung“ (not Transaktion), „Vorlage“ (not Template/Parser), „Empfänger“ for the counterparty, „Gegenkonto“ only for the own account of a transfer, „festgeschrieben“ for locked categories. Typography: „…“ quotes, `…`, ` – `, `z. B.`, `12 %`. Server error messages that reach the user follow the same rules. Global filters (year, month, account, dateFrom, dateTo) live in URL search params (`src/client/lib/urlState.ts`).
+- Two themes, „Papier“ (light) and „Tinte“ (dark), both from the tokens in `globals.css`; never use raw color classes or `dark:` variants, a token that works in one theme works in the other. There is no accent hue: `accent` is the theme's text color (primary buttons, selection) with `on-accent` on top. Color belongs to data: `good` for income and success, `exp-red` for errors and overruns, `exp-amber` warnings, `exp-blue` hints, `cat-1`…`cat-7` + `cat-rest` for categories (`lib/categoryColors.ts`). Expense amounts are plain `text-text`, only income is `text-good`.
+- Charts draw on canvas and read `C` from `lib/colors.ts` at render time (`chartColors()`, `nivoTheme()`, …), never module-level color constants; the page content remounts on a theme change.
+- One typeface, Mona Sans: `font-heading` (wide) for headings, `num` (narrow) for amounts. No `tabular-nums` (Mona Sans only has tabular figures with a slashed zero) and no all-caps labels.
+- Phones get the tab bar (`layout/TabBar.tsx`), wider screens the rail (`layout/Rail.tsx`); both read `layout/nav.ts`. `Modal` and `TransactionDrawer` turn into bottom sheets below `sm`.
 - Fetch calls use `credentials: 'include'`; a 401 redirects to `/login`.
 
 ## Workflow

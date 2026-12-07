@@ -160,7 +160,7 @@ function TransactionsPage() {
         {head && (
           <>
             <span className="text-good">Einnahmen {formatEUR(head.income)}</span>
-            <span className="text-exp-red">Ausgaben {formatEUR(head.expenses)}</span>
+            <span className="text-text">Ausgaben {formatEUR(head.expenses)}</span>
             <span className={` font-medium ${net >= 0 ? 'text-good' : 'text-exp-red'}`}>Saldo {formatEUR(net, { sign: true })}</span>
             {!!head.transfers && f.transfer !== 'only' && f.transfer !== 'open' && (
               <span className="text-text-3 text-[12px]" title="Umbuchungen zwischen eigenen Konten zählen nicht als Einnahmen oder Ausgaben">

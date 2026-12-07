@@ -320,9 +320,13 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
   const catCur = new Map<string, number>();
   const fixedCur = new Map<string, number>();
   const catPrev = new Map<string, number>();
+  // Ausgaben je Tag (Index 0 = der 1.) für den Verlauf: der Monat selbst und jeder Vormonat
+  const dailyCur = new Array<number>(31).fill(0);
+  const dailyPrev = new Map<string, number[]>();
   let income = 0;
   for (const t of txs) {
     const mk = t.bu_date!.slice(0, 7);
+    const dayIdx = +t.bu_date!.slice(8, 10) - 1;
     const amt = t.amount || 0;
     const cat = t.category || 'Sonstiges';
     const signed = t.direction === 'credit' ? -amt : amt;
@@ -331,10 +335,14 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
       // spiegelbildlich zu Erstattungen in Ausgabenkategorien. Sonst verschwände der Betrag ganz.
       if (!isExpenseCat(cat)) { income += -signed; continue; }
       catCur.set(cat, (catCur.get(cat) || 0) + signed);
+      dailyCur[dayIdx] += signed;
       const key = recurringKey(t);
       if (t.direction === 'debit' && key && recurringKeys.has(key)) fixedCur.set(cat, (fixedCur.get(cat) || 0) + amt);
     } else if (prev.includes(mk) && isExpenseCat(cat)) {
       catPrev.set(cat, (catPrev.get(cat) || 0) + signed);
+      let days = dailyPrev.get(mk);
+      if (!days) dailyPrev.set(mk, days = new Array<number>(31).fill(0));
+      days[dayIdx] += signed;
     }
   }
   const monthsWithData = new Set(txs.filter(t => prev.includes(t.bu_date!.slice(0, 7))).map(t => t.bu_date!.slice(0, 7))).size || 1;
@@ -373,11 +381,31 @@ export async function monthOverview(userId: string, month?: string, scope?: Scop
     })
     .sort((a, b) => b.spent - a.spent);
 
+  // Verlauf: Ausgaben aufgelaufen je Tag. Der laufende Monat endet am letzten Buchungstag; „üblich“ ist der
+  // Schnitt der Vormonate mit Ausgaben am selben Tag. Ein kürzerer Vormonat bleibt ab seinem Ende auf dem Endstand.
+  const cumulate = (days: number[], until: number) => {
+    let sum = 0;
+    return Array.from({ length: until }, (_, i) => round2(sum += days[i] || 0));
+  };
+  const prevCurves = [...dailyPrev.values()].map(days => cumulate(days, 31));
+  const pace = {
+    days: daysInMonth,
+    elapsed,
+    current: cumulate(dailyCur, elapsed),
+    typical: prevCurves.length
+      ? Array.from({ length: daysInMonth }, (_, i) => round2(prevCurves.reduce((s, c) => s + c[i], 0) / prevCurves.length))
+      : null,
+    months: prevCurves.length,
+    // Summe der Hochrechnungen je Kategorie; nur im laufenden Monat
+    projected: isCurrent && progress < 1 ? round2(categories.reduce((s, c) => s + c.projected, 0)) : null,
+  };
+
   return {
     month: cur,
     latest_date: latest,
     is_current: isCurrent,
     progress: round2(progress),
+    pace,
     income: round2(income),
     // Summe aus den ungekürzten Nettowerten: Eine Kategorie mit mehr Erstattung als Ausgabe steht einzeln
     // bei 0, mindert aber die Gesamtausgaben (sonst passte Einnahmen − Ausgaben nicht zum Konto)

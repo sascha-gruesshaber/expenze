@@ -20,8 +20,11 @@
   `on-accent` die Schrift darauf. `good` steht für Einnahmen und Erfolg, `exp-red` für Fehler und
   Überschreitungen, `exp-amber` für Warnungen, `exp-blue` für Hinweise. `cat-1` bis `cat-7` sind die
   Kategoriefarben, `cat-rest` ist der graue Rest.
+
+  `static`: Tailwind lässt sonst Variablen weg, die in keiner Klasse vorkommen. Die Kategoriefarben
+  stehen aber nur in style-Attributen (lib/categoryColors.ts).
 */
-@theme {
+@theme static {
   --color-bg: #f4f6fc;
   --color-sunk: #e9edf7;
   --color-surface: #ffffff;
@@ -49,6 +52,10 @@
   --color-cat-6: #6a4ce2;
   --color-cat-7: #ec4647;
   --color-cat-rest: #a3aac4;
+  /* Schrift auf Kategorieflächen: je Farbe die mit dem höheren Kontrast, meist die dunkle */
+  --color-on-cat: #10173a;
+  --color-on-cat-6: #ffffff;
+  --color-on-cat-rest: #10173a;
 
   --font-body: 'Mona Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-heading: 'Mona Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -109,6 +116,8 @@
   --color-cat-6: #9887ef;
   --color-cat-7: #eb6263;
   --color-cat-rest: #5d6791;
+  --color-on-cat-6: #10173a;
+  --color-on-cat-rest: #ffffff;
 }
 
 /* Rahmen ohne eigene Farbe bekommen die Theme-Rahmenfarbe (v4 nimmt sonst die Textfarbe) */

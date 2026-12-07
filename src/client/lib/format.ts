@@ -2,6 +2,8 @@ export const MONTHS_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', '
 export const MONTHS_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
 const MINUS = '−';
+/** Geschütztes Leerzeichen: Betrag und „€“, Zahl und „%“ bleiben in einer Zeile */
+const NBSP = ' ';
 
 /** Zahl im deutschen Format, negative Werte mit echtem Minuszeichen. */
 export function formatNum(n: number | null | undefined, decimals = 0, maxDecimals = decimals): string {
@@ -17,7 +19,7 @@ export function formatNum(n: number | null | undefined, decimals = 0, maxDecimal
 export function formatEUR(n: number | null | undefined, opts: { sign?: boolean; decimals?: number; compact?: boolean } = {}): string {
   const v = n || 0;
   const d = opts.compact ? (Math.abs(v) < 10 ? 2 : 0) : (opts.decimals ?? 2);
-  const s = Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }) + ' €';
+  const s = Math.abs(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }) + NBSP + '€';
   if (opts.sign) return (v >= 0 ? '+' : MINUS) + s;
   return v < 0 ? MINUS + s : s;
 }
@@ -27,7 +29,7 @@ export const eur0 = (n: number | null | undefined) => formatEUR(n, { decimals: 0
 
 /** Prozent mit Leerzeichen: „12 %“. */
 export function formatPct(n: number | null | undefined, decimals = 0): string {
-  return `${formatNum(n, decimals)} %`;
+  return `${formatNum(n, decimals)}${NBSP}%`;
 }
 
 /** „2026-03“ → „Mär 26“ (bzw. „Mär“ ohne Jahr). */
