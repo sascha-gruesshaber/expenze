@@ -78,13 +78,14 @@ With only one AI model, PDFs are still imported (checked against the balance), b
 
 Each transaction has a category plus its provenance in `category_source` (`rule`, `ai`, `user`, `import`) and a `category_locked` flag.
 
-- **Rules** match keywords, exact text, a regex, the counterparty IBAN or the creditor ID, against counterparty and/or description. Lower priority numbers win; user rules come before default rules.
-- **AI suggestions** group the open transactions in "Sonstiges" by counterparty and suggest a category per group. The user accepts, changes or rejects; rejected groups come back only when new transactions of that counterparty arrive.
-- Whatever the user sets by hand is locked. Rules and AI never change locked rows.
+- **Rules** match keywords, exact text, a regex, the counterparty IBAN or the creditor ID, against counterparty and/or description, optionally for one direction only (spending or income). Keywords of up to four characters match whole words only. Lower priority numbers win; user rules come before default rules.
+- **AI suggestions** group the open transactions in "Sonstiges" by counterparty and direction and suggest a category per group. The user accepts, changes or rejects; rejected groups come back only when new transactions of that counterparty arrive. The rule offered with a suggestion uses the most reliable identifier the group has: creditor ID, then IBAN (each only if no other counterparty shares it), then the exact name.
+- Bookings with the user's own accounts are not a matter of category: there are no rules and no AI suggestions for an own IBAN or for the name the own accounts run under (`ownAccounts.ts`). They are transfers, or show up as a suggested own account.
+- Whatever the user sets by hand is locked. Rules and AI never change locked rows. "Zuordnung neu aufbauen" re-evaluates everything else from the rules, including accepted AI suggestions.
 
 ## Transfers and money flows
 
-Accounts have a type that puts them in a zone: everyday (`checking`), `savings`, `investment` or `rental`. A transfer between two own accounts is marked `is_transfer` with the other account in `transfer_account_id`. They are detected from the counterparty IBAN or from the IBANs and names configured on an account, the matching booking on the other account is linked too, and the user can set or correct them by hand (`transfer_locked`).
+Accounts have a type that puts them in a zone: everyday (`checking`), `savings`, `investment` or `rental`. A transfer between two own accounts is marked `is_transfer` with the other account in `transfer_account_id`. They are detected from the counterparty IBAN: a booking that names a valid IBAN belongs to the account with that IBAN and to no other. Names configured on an account only apply to bookings without an IBAN. The matching booking of the same amount on the other account is linked too, unless it names a different IBAN or is a card payment or direct debit. The user can set or correct transfers by hand (`transfer_locked`). What statements put into the IBAN field without being an IBAN (creditor IDs, references) is removed at import.
 
 Transfers are never counted as income or spending. Analyses default to everyday accounts; the Geldflüsse page shows what moved between zones, the savings rate and the balance of accounts without statements, derived from one known balance (`anchor_balance`) plus the transfers.
 

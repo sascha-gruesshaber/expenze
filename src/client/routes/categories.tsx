@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { Plus, Sparkles, RefreshCw } from 'lucide-react';
 import { CategoryOverviewTable } from '../components/categories/CategoryOverviewTable';
-import { useCategoryOverview, useCreateCategory, useSuggestions, useApplyRules } from '../api/hooks';
+import { useCategoryOverview, useCreateCategory, useSuggestions, useApplyRules, type RuleApplyResult } from '../api/hooks';
 import { useToast } from '../components/layout/Toast';
 import { useFilters } from '../lib/filterContext';
 import { keepGlobalSearch } from '../lib/urlState';
@@ -20,7 +20,7 @@ function CategoriesPage() {
   const createCategory = useCreateCategory();
   const { data: suggestions } = useSuggestions();
   const applyRules = useApplyRules();
-  const [rulePreview, setRulePreview] = useState<{ changed: number; summary: { change: string; count: number }[] } | null>(null);
+  const [rulePreview, setRulePreview] = useState<RuleApplyResult | null>(null);
   const { toast, toastError } = useToast();
 
   const sonstigesEntry = overview.find(c => c.category === 'Sonstiges');
@@ -76,29 +76,52 @@ function CategoriesPage() {
 
       {rulePreview && (
         <div className="mb-4 bg-surface border border-border rounded-xl px-4 py-3 text-[13px]">
-          {rulePreview.changed === 0 ? (
+          {rulePreview.changed === 0 && rulePreview.unlocked === 0 ? (
             <div className="flex items-center justify-between gap-3">
-              <span className="text-text-2">Alle Buchungen passen bereits zu deinen Regeln.</span>
+              <span className="text-text-2">{rulePreview.rebuild ? 'Die Zuordnung entspricht schon deinen Regeln.' : 'Alle Buchungen passen bereits zu deinen Regeln.'}</span>
               <button onClick={() => setRulePreview(null)} className="text-[12px] text-text-3 hover:text-text">Schließen</button>
             </div>
           ) : (
             <>
-              <div className="font-medium text-text mb-1.5">{rulePreview.changed} Buchungen würden eine andere Kategorie bekommen:</div>
+              <div className="font-medium text-text mb-1.5">
+                {rulePreview.rebuild
+                  ? rulePreview.changed === 0
+                    ? 'Keine Buchung bekäme eine andere Kategorie.'
+                    : `${rulePreview.changed} Buchungen würden neu zugeordnet, ${rulePreview.reopened} davon wären wieder offen:`
+                  : `${rulePreview.changed} Buchungen würden eine andere Kategorie bekommen:`}
+              </div>
               <ul className="text-[12px] text-text-2 space-y-0.5 mb-3 max-h-40 overflow-y-auto">
                 {rulePreview.summary.map(s => <li key={s.change}>{s.count}× {s.change}</li>)}
               </ul>
-              <div className="text-[11px] text-text-3 mb-3">Festgeschriebene Buchungen bleiben unverändert.</div>
+              <div className="text-[11px] text-text-3 mb-3">
+                {rulePreview.rebuild
+                  ? `Was du selbst festgelegt hast, bleibt. Angenommene KI-Vorschläge gelten nicht mehr als festgeschrieben${rulePreview.unlocked ? ` (${rulePreview.unlocked} weitere behalten ihre Kategorie)` : ''}; offene Buchungen kannst du danach neu vorschlagen lassen.`
+                  : 'Festgeschriebene Buchungen bleiben unverändert.'}
+              </div>
               <div className="flex gap-2">
                 <Button
                   size="sm"
                   busy={applyRules.isPending}
-                  onClick={() => applyRules.mutate(false, { onSuccess: (r) => { toast(`${r.changed} Buchungen aktualisiert`); setRulePreview(null); } })}
+                  onClick={() => applyRules.mutate({ dryRun: false, rebuild: rulePreview.rebuild }, { onSuccess: (r) => { toast(`${r.changed} Buchungen aktualisiert`); setRulePreview(null); }, onError: (e) => toastError(e) })}
                 >
                   Übernehmen
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setRulePreview(null)}>Abbrechen</Button>
               </div>
             </>
+          )}
+          {!rulePreview.rebuild && (
+            <div className="mt-3 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[12px] text-text-3">
+              <span>Stimmt die automatische Zuordnung grundsätzlich nicht mehr?</span>
+              <button
+                onClick={() => applyRules.mutate({ dryRun: true, rebuild: true }, { onSuccess: (r) => setRulePreview(r), onError: (e) => toastError(e) })}
+                disabled={applyRules.isPending}
+                title="Alles neu bewerten, was du nicht selbst festgelegt hast – auch angenommene KI-Vorschläge"
+                className="text-accent hover:underline disabled:opacity-40 cursor-pointer"
+              >
+                Zuordnung neu aufbauen …
+              </button>
+            </div>
           )}
         </div>
       )}

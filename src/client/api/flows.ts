@@ -45,6 +45,8 @@ export interface CandidateBooking {
 
 export interface AccountCandidate {
   key: string; name: string; iban: string | null; count: number; out: number; in: number;
+  /** So viele der Buchungen sind noch keine Umbuchung: Der Empfänger trägt den Namen der eigenen Konten */
+  unmarked: number;
   first_date: string | null; last_date: string | null; categories: string[];
   /** Die letzten Buchungen an diesen Empfänger, neueste zuerst */
   recent: CandidateBooking[];

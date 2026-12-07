@@ -38,8 +38,8 @@ vi.mock('../templateAi.js', async (importOriginal) => {
 // Alle Werte erfunden: Null-IBAN, Testnamen, runde Testbeträge
 const GIRO_HEADER = '"Buchungsdatum";"Wertstellung";"Zahlungsempfänger";"Verwendungszweck";"IBAN";"Betrag (€)"';
 const GIRO_ROWS = [
-  '"02.01.2025";"02.01.2025";"Testladen A";"Einkauf Test 1";"DE00000000000000000000";"-10,00"',
-  '"03.01.2025";"03.01.2025";"Testfirma B";"Gutschrift Test 2";"DE00000000000000000000";"100,00"',
+  '"02.01.2025";"02.01.2025";"Testladen A";"Einkauf Test 1";"DE57000000000000000010";"-10,00"',
+  '"03.01.2025";"03.01.2025";"Testfirma B";"Gutschrift Test 2";"DE57000000000000000010";"100,00"',
 ];
 const GIRO_WITH_PREAMBLE = [
   '"Konto";"DE00 0000 0000 0000 0000 00"',

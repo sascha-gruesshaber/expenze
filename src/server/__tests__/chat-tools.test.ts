@@ -39,7 +39,7 @@ describe('Chat-Tools', () => {
     });
     expect(res.total).toBe(40);
     // Gültige Konto-IDs bleiben wirksam
-    const other = await seedAccount({ name: 'Zweitkonto', iban: 'DE00120300000000202051' });
+    const other = await seedAccount({ name: 'Zweitkonto', iban: 'DE36000000000000202051' });
     const none = await tools().aggregate({ groupBy: 'category', account_id: other.id });
     expect(none.total).toBe(0);
   });

@@ -63,7 +63,8 @@ export function ProposalCard({ data, state, onDone }: { data: Proposal; state?: 
     const field = MATCH_FIELD_LABELS[r.match_field] ?? r.match_field;
     const verb = MATCH_TYPE_LABELS[r.match_type]?.verb ?? r.match_type;
     icon = <Wand2 size={14} />;
-    title = <>Regel: {field} {verb} „{r.pattern}“ → <b>{r.category}</b></>;
+    const only = r.direction === 'debit' ? ', nur Ausgaben' : r.direction === 'credit' ? ', nur Einnahmen' : '';
+    title = <>Regel: {field} {verb} „{r.pattern}“{only} → <b>{r.category}</b></>;
     body = (
       <>
         <div className="text-[12px] text-text-3">

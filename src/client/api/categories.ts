@@ -10,6 +10,8 @@ export interface CategoryRule {
   match_field: string;
   match_type: string;
   priority: number;
+  /** Nur Ausgaben ('debit') oder nur Einnahmen ('credit'); leer = beides */
+  direction?: 'debit' | 'credit' | null;
   is_default: boolean;
   created_at: string | null;
   tx_count?: number;
@@ -94,7 +96,7 @@ export interface RulePreview {
   samples: { id: number; bu_date: string | null; counterparty: string | null; description: string | null; category: string | null }[];
 }
 
-export function useRulePreview(rule: { pattern: string; match_field: string; match_type: string; category?: string }) {
+export function useRulePreview(rule: { pattern: string; match_field: string; match_type: string; direction?: string | null; category?: string }) {
   return useQuery<RulePreview>({
     queryKey: ['rulePreview', rule],
     queryFn: () => apiPost('/category-rules/preview', rule),
@@ -103,11 +105,25 @@ export function useRulePreview(rule: { pattern: string; match_field: string; mat
   });
 }
 
+export interface RuleApplyResult {
+  changed: number;
+  /** Davon ohne passende Regel: wieder offen („Sonstiges“). Nur beim Neuaufbau */
+  reopened: number;
+  /** Kategorie bleibt, aber die Festschreibung durch einen KI-Vorschlag fällt weg. Nur beim Neuaufbau */
+  unlocked: number;
+  applied: boolean;
+  rebuild: boolean;
+  summary: { change: string; count: number }[];
+}
+
 export function useApplyRules() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (dryRun: boolean) =>
-      apiPost<{ changed: number; applied: boolean; summary: { change: string; count: number }[] }>('/category-rules/apply', { dry_run: dryRun }),
+    // rebuild: die automatische Zuordnung von vorn, außer was der Nutzer selbst festgelegt hat
+    mutationFn: (v: boolean | { dryRun: boolean; rebuild?: boolean }) => {
+      const { dryRun, rebuild = false } = typeof v === 'boolean' ? { dryRun: v } : v;
+      return apiPost<RuleApplyResult>('/category-rules/apply', { dry_run: dryRun, rebuild });
+    },
     onSuccess: (r) => { if (r.applied) invalidateTransactionData(qc); },
   });
 }
@@ -124,7 +140,8 @@ export interface CategorySuggestion {
   tx_count: number;
   total: number;
   rhythm: string | null;
-  rule: { match_field: string; match_type: string; pattern: string; label: string };
+  /** `recurring`: Eine Regel lohnt sich (Lastschrift oder mehrere Buchungen), sonst ist es eine einzelne Zahlung */
+  rule: { match_field: string; match_type: string; pattern: string; direction: 'debit' | 'credit'; label: string; recurring: boolean };
   samples: { id: number; bu_date: string | null; amount: number | null; direction: string | null; text: string | null }[];
 }
 

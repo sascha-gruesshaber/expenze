@@ -142,8 +142,8 @@ export function CategoryOverviewTable({ filters }: { filters?: FilterState }) {
                         initial={{
                           category: cat.category,
                           pattern: '',
-                          match_field: 'description',
-                          match_type: 'regex',
+                          match_field: 'counterparty',
+                          match_type: 'keyword',
                           priority: 100,
                         }}
                         onSubmit={(data) => {

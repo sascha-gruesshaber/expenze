@@ -81,7 +81,7 @@ describe('Account Groups CRUD', () => {
 
   it('creates a group with initial accounts', async () => {
     const a1 = await seedAccount({ name: 'Konto A' });
-    const a2 = await seedAccount({ name: 'Konto B', iban: 'DE11111111111111111111' });
+    const a2 = await seedAccount({ name: 'Konto B', iban: 'DE09000000000000000001' });
 
     const res = await api().post('/api/account-groups').send({ name: 'Beide', accountIds: [a1.id, a2.id] });
     expect(res.status).toBe(200);
@@ -113,7 +113,7 @@ describe('Account Groups CRUD', () => {
 
   it('assigns and removes accounts from a group', async () => {
     const a1 = await seedAccount({ name: 'Konto 1' });
-    const a2 = await seedAccount({ name: 'Konto 2', iban: 'DE22222222222222222222' });
+    const a2 = await seedAccount({ name: 'Konto 2', iban: 'DE79000000000000000002' });
     const create = await api().post('/api/account-groups').send({ name: 'Gruppe' });
     const groupId = create.body.id;
 
@@ -140,7 +140,7 @@ describe('Account Groups CRUD', () => {
 
   it('cascades account_type change to member accounts', async () => {
     const a1 = await seedAccount({ name: 'Konto A' });
-    const a2 = await seedAccount({ name: 'Konto B', iban: 'DE33333333333333333333' });
+    const a2 = await seedAccount({ name: 'Konto B', iban: 'DE52000000000000000003' });
     const create = await api().post('/api/account-groups').send({ name: 'Typ-Test', accountIds: [a1.id, a2.id] });
     const groupId = create.body.id;
 
@@ -194,13 +194,13 @@ describe('Account Groups CRUD', () => {
 
 describe('PATCH /api/accounts/:id', () => {
   it('lehnt beim Ändern eine IBAN ab, die schon ein anderes Konto hat, und speichert sie ohne Leerzeichen', async () => {
-    const a = await seedAccount({ iban: 'DE00120300000000202051' });
+    const a = await seedAccount({ iban: 'DE36000000000000202051' });
     const b = await seedAccount({ iban: null as any });
-    const clash = await api().patch(`/api/accounts/${b.id}`).send({ iban: 'de00 1203 0000 0000 2020 51' });
+    const clash = await api().patch(`/api/accounts/${b.id}`).send({ iban: 'de36 0000 0000 0000 2020 51' });
     expect(clash.status).toBe(409);
-    const ok = await api().patch(`/api/accounts/${b.id}`).send({ iban: 'de00 3704 0044 0532 0130 00' });
+    const ok = await api().patch(`/api/accounts/${b.id}`).send({ iban: 'de57 0000 0000 0532 0130 00' });
     expect(ok.status).toBe(200);
-    expect(ok.body.iban).toBe('DE00370400440532013000');
+    expect(ok.body.iban).toBe('DE57000000000532013000');
     expect((await api().patch(`/api/accounts/${a.id}`).send({ name: '  ' })).status).toBe(400);
   });
 

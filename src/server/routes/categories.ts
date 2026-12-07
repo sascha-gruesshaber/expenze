@@ -1,9 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../prisma.js';
-import { categorizeWithRulesDetailed, ruleMatches, type DbCategoryRule } from '../parsers/types.js';
+import { ruleMatches } from '../parsers/types.js';
 import { serialize, ensureCategoryExists, scopeFromQuery, scopeSql, dateSql, NO_TRANSFERS } from '../sqlHelpers.js';
 import { HttpError, nowIso } from '../util.js';
+import { assertNotOwnAccount } from '../ownAccounts.js';
+import { applyRules } from '../applyRules.js';
 import { idParam } from './http.js';
 
 const router = Router();
@@ -145,9 +147,10 @@ router.get('/category-rules', async (req, res) => {
 
 const RULE_TYPES = ['keyword', 'exact', 'regex'];
 const RULE_FIELDS = ['description', 'counterparty', 'both', 'counterparty_iban', 'creditor_id'];
+const RULE_DIRECTIONS = ['debit', 'credit'];
 
 /** Prüft die Angaben einer Regel so, wie sie danach gespeichert wäre. */
-function checkRule(body: any, existing?: { category: string; pattern: string; match_field: string; match_type: string; priority: number }) {
+function checkRule(body: any, existing?: { category: string; pattern: string; match_field: string; match_type: string; priority: number; direction: string | null }) {
   const text = (v: unknown, fallback?: string) => (v === undefined ? fallback : typeof v === 'string' ? v.trim() : '');
   const category = text(body?.category, existing?.category);
   const pattern = text(body?.pattern, existing?.pattern);
@@ -155,14 +158,17 @@ function checkRule(body: any, existing?: { category: string; pattern: string; ma
   const match_type = body?.match_type ?? existing?.match_type ?? 'regex';
   const match_field = body?.match_field ?? existing?.match_field ?? 'description';
   const priority = body?.priority ?? existing?.priority ?? 100;
+  // Leer (null oder '') heißt: gilt für Ausgaben und Einnahmen
+  const direction = body?.direction === undefined ? existing?.direction ?? null : body.direction || null;
   if (!category || !pattern) throw new HttpError(400, 'Kategorie oder Muster fehlt');
   if (category.length > 100) throw new HttpError(400, 'Der Kategoriename ist zu lang');
   if (pattern.length > 500) throw new HttpError(400, 'Das Muster ist zu lang (höchstens 500 Zeichen)');
   if (!RULE_TYPES.includes(match_type)) throw new HttpError(400, 'Unbekannter Regeltyp');
   if (!RULE_FIELDS.includes(match_field)) throw new HttpError(400, 'Unbekanntes Feld');
   if (!Number.isInteger(priority) || priority < 0 || priority > 100000) throw new HttpError(400, 'Die Priorität muss eine ganze Zahl ab 0 sein');
+  if (direction !== null && !RULE_DIRECTIONS.includes(direction)) throw new HttpError(400, 'Unbekannte Richtung');
   if (match_type === 'regex') checkRegex(pattern);
-  return { category, pattern, match_field, match_type, priority };
+  return { category, pattern, match_field, match_type, priority, direction };
 }
 
 function checkRegex(pattern: string) {
@@ -171,6 +177,7 @@ function checkRegex(pattern: string) {
 
 router.post('/category-rules', async (req, res) => {
   const data = checkRule(req.body);
+  await assertNotOwnAccount(req.userId, data);
   await ensureCategoryExists(data.category, req.userId);
   res.json(await prisma.categoryRule.create({ data: { ...data, is_default: false, created_at: nowIso(), userId: req.userId } }));
 });
@@ -180,6 +187,7 @@ router.patch('/category-rules/:id', async (req, res) => {
   if (!existing) throw new HttpError(404, 'Regel nicht gefunden');
   // Gilt für die Kombination, die danach gespeichert ist (auch wenn nur Muster oder nur Typ geändert wird)
   const data = checkRule(req.body || {}, existing);
+  if (data.pattern !== existing.pattern || data.match_field !== existing.match_field) await assertNotOwnAccount(req.userId, data);
   if (data.category !== existing.category) await ensureCategoryExists(data.category, req.userId);
   res.json(await prisma.categoryRule.update({ where: { id: existing.id }, data }));
 });
@@ -195,6 +203,7 @@ const RulePreview = z.object({
   pattern: z.string().min(1).max(500),
   match_field: z.string().default('description'),
   match_type: z.enum(['keyword', 'exact', 'regex']).default('keyword'),
+  direction: z.enum(['debit', 'credit']).nullish(),
   category: z.string().optional(),
 });
 
@@ -209,7 +218,7 @@ router.post('/category-rules/preview', async (req, res) => {
   });
   const hits = txs.filter(t => ruleMatches(rule, {
     description: t.description || '', counterparty: t.counterparty || '',
-    counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id,
+    counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id, direction: t.direction,
   }));
   const differing = rule.category ? hits.filter(t => t.category !== rule.category) : [];
   res.json({
@@ -220,37 +229,9 @@ router.post('/category-rules/preview', async (req, res) => {
   });
 });
 
-/** Alle Regeln erneut auf nicht festgeschriebene Buchungen anwenden. dry_run zeigt nur die Änderungen. */
+// Regeln erneut anwenden; dry_run zeigt nur die Änderungen, rebuild baut die automatische Zuordnung neu auf
 router.post('/category-rules/apply', async (req, res) => {
-  const userId = req.userId;
-  const dryRun = !!req.body?.dry_run;
-  const rules = await prisma.categoryRule.findMany({ where: { userId } }) as unknown as DbCategoryRule[];
-  const txs = await prisma.transaction.findMany({
-    where: { account: { userId }, category_locked: false, is_transfer: false },
-    select: { id: true, counterparty: true, description: true, category: true, counterparty_iban: true, creditor_id: true },
-  });
-  const changes: { id: number; from: string | null; to: string }[] = [];
-  for (const t of txs) {
-    const r = categorizeWithRulesDetailed(t.description || '', t.counterparty || '', rules, { counterparty_iban: t.counterparty_iban, creditor_id: t.creditor_id });
-    if (r.matched && r.category !== t.category) changes.push({ id: t.id, from: t.category, to: r.category });
-  }
-  if (!dryRun) {
-    const byCat = new Map<string, number[]>();
-    for (const c of changes) byCat.set(c.to, [...(byCat.get(c.to) || []), c.id]);
-    for (const [category, ids] of byCat) {
-      await prisma.transaction.updateMany({ where: { id: { in: ids } }, data: { category, category_source: 'rule' } });
-    }
-  }
-  const summary = new Map<string, number>();
-  for (const c of changes) {
-    const key = `${c.from || '–'} → ${c.to}`;
-    summary.set(key, (summary.get(key) || 0) + 1);
-  }
-  res.json({
-    changed: changes.length,
-    applied: !dryRun,
-    summary: [...summary.entries()].map(([change, count]) => ({ change, count })).sort((a, b) => b.count - a.count).slice(0, 20),
-  });
+  res.json(await applyRules(req.userId, { dryRun: !!req.body?.dry_run, rebuild: !!req.body?.rebuild }));
 });
 
 export default router;

@@ -122,12 +122,11 @@ export function AccountEditDialog({ account, groups, onClose }: { account: Accou
 
         <div className="pt-3 border-t border-border space-y-3">
           <SectionLabel>Erkennung in Buchungen anderer Konten</SectionLabel>
-          <Field label="Name des Empfängers"><FieldInput value={form.match_names} onChange={set('match_names')} placeholder="z. B. Trade Republic Bank GmbH" /></Field>
-          <Field
-            label="Weitere IBANs"
-            hint="IBANs oder Namen, mit Komma getrennt."
-          >
+          <Field label="Weitere IBANs" hint="Mit Komma getrennt. Die IBAN entscheidet: Nennt eine Buchung eine andere, gehört sie nicht zu diesem Konto.">
             <FieldInput value={form.match_ibans} onChange={set('match_ibans')} />
+          </Field>
+          <Field label="Name des Empfängers (wenn die IBAN fehlt)" hint="Gilt nur für Buchungen ohne IBAN. Mehrere Namen mit Komma trennen.">
+            <FieldInput value={form.match_names} onChange={set('match_names')} placeholder="z. B. Trade Republic Bank GmbH" />
           </Field>
         </div>
 

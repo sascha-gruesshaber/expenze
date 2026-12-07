@@ -40,7 +40,7 @@ function ReviewPage() {
   const [rows, setRows] = useState<Record<number, RowState>>({});
   const rowOf = (s: CategorySuggestion): RowState => rows[s.id] ?? {
     category: s.suggested_category === 'Sonstiges' ? '' : s.suggested_category,
-    createRule: s.confidence !== 'low',
+    createRule: s.confidence !== 'low' && s.rule.recurring && !!s.rule.pattern,
   };
   const setRow = (id: number, patch: Partial<RowState>, s: CategorySuggestion) =>
     setRows(r => ({ ...r, [id]: { ...rowOf(s), ...patch } }));
@@ -298,10 +298,13 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
           Ablehnen
         </Button>
       </div>
-      <label className="mt-2 flex items-center gap-2 text-[11px] text-text-3 cursor-pointer">
-        <input type="checkbox" checked={row.createRule} onChange={(e) => onChange({ createRule: e.target.checked })} className="accent-accent" />
-        Künftige Buchungen automatisch zuordnen · Regel: {s.rule.label}
-      </label>
+      {/* Ohne Muster gibt es keine brauchbare Regel (Empfänger trägt den eigenen Namen) */}
+      {s.rule.pattern && (
+        <label className="mt-2 flex items-center gap-2 text-[11px] text-text-3 cursor-pointer">
+          <input type="checkbox" checked={row.createRule} onChange={(e) => onChange({ createRule: e.target.checked })} className="accent-accent" />
+          Künftige Buchungen automatisch zuordnen · Regel: {s.rule.label}
+        </label>
+      )}
     </div>
   );
 }

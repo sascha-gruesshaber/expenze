@@ -140,8 +140,8 @@ describe('Regeln', () => {
 
   it('trifft Regeln auf IBAN exakt', async () => {
     const acc = await seedAccount();
-    await seedTransaction(acc.id, { counterparty: 'X', counterparty_iban: 'DE00120300000000202051' });
-    const res = await api().post('/api/category-rules/preview').send({ pattern: 'DE00 1203 0000 0000 2020 51', match_field: 'counterparty_iban' });
+    await seedTransaction(acc.id, { counterparty: 'X', counterparty_iban: 'DE36000000000000202051' });
+    const res = await api().post('/api/category-rules/preview').send({ pattern: 'DE36 0000 0000 0000 2020 51', match_field: 'counterparty_iban' });
     expect(res.body.matches).toBe(1);
   });
 });

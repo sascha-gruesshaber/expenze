@@ -35,7 +35,7 @@ import { ZipWriter } from '../zip.js';
 // ── CSV-Vorlage und Testdaten (erfunden) ─────────────────────────────────────
 
 const HEADER = 'IBAN Auftragskonto;Bankname Auftragskonto;Buchungstag;Name Zahlungsbeteiligter;Buchungstext;Verwendungszweck;Betrag';
-const IBAN_GIRO = 'DE00370400440532013000';
+const IBAN_GIRO = 'DE57000000000532013000';
 const IBAN_SPAR = 'DE00370400440532013999';
 
 const csv = (iban: string, rows: [string, string, string][]) =>

@@ -3,7 +3,9 @@ import { stripPageBreak } from './parsers/pdfScript.js';
 import { knownFurnitureLines, pageFurniture, stripFurniture } from './parsers/pdfFurniture.js';
 import type { PdfLayout } from './parsers/pdfLayout.js';
 import { getSetting, setSetting } from './settings.js';
-import { nowIso } from './util.js';
+import { redetectTransfers } from './flows.js';
+import { removeOwnAccountRules } from './ownAccounts.js';
+import { isCreditorId, isDateAsNumber, isIban, nowIso, splitIbanField } from './util.js';
 
 const CLEANED_KEY = 'pdf_furniture_cleaned';
 
@@ -74,4 +76,59 @@ export async function cleanPageBreakTexts(): Promise<number> {
     });
   }
   return rows.length;
+}
+
+const IBAN_FIRST = 'iban_first_migrated';
+
+/**
+ * Einmalig je Nutzer: den Bestand auf „die IBAN entscheidet“ umstellen.
+ *  1. IBAN-Felder und Kontostände bereinigen (`cleanIdentifierFields`),
+ *  2. automatische Umbuchungen nach der neuen Erkennung neu bestimmen; IBANs, die sich aus den bisherigen
+ *     Verknüpfungen ergeben, wandern vorher in die Erkennung der Konten (`redetectTransfers`),
+ *  3. Regeln auf eigene Konten oder den eigenen Namen entfernen.
+ * Kategorien von Buchungen ändert das nicht; dafür gibt es „Regeln anwenden“ und „Zuordnung neu aufbauen“.
+ */
+export async function migrateToIbanFirst(userId: string) {
+  if (await getSetting(userId, IBAN_FIRST)) return null;
+  const fields = await cleanIdentifierFields(userId);
+  const transfers = await redetectTransfers(userId);
+  const ownRules = await removeOwnAccountRules(userId);
+  await setSetting(userId, IBAN_FIRST, nowIso());
+  return { fields, transfers, ownRules };
+}
+
+/**
+ * Für den Bestand, was `cleanParsedFields` bei neuen Importen tut. Im IBAN-Feld bleibt nur eine gültige IBAN
+ * (Gläubiger-IDs wandern in ihr Feld, Regeln darauf ebenso), und Kontostände, die in Wahrheit das
+ * Buchungsdatum sind, entfallen. Erst danach stimmt die Erkennung von Umbuchungen über die IBAN.
+ */
+export async function cleanIdentifierFields(userId: string) {
+  const rows = await prisma.transaction.findMany({
+    where: { account: { userId }, OR: [{ counterparty_iban: { not: null } }, { balance_after: { not: null } }] },
+    select: { id: true, counterparty_iban: true, creditor_id: true, balance_after: true, bu_date: true, value_date: true },
+  });
+  const noIban: number[] = [];
+  const toCreditor = new Map<string, number[]>();
+  const noBalance: number[] = [];
+  for (const r of rows) {
+    if (r.counterparty_iban && !isIban(r.counterparty_iban)) {
+      const fixed = splitIbanField(r.counterparty_iban, r.creditor_id);
+      if (fixed.creditor_id && fixed.creditor_id !== r.creditor_id) toCreditor.set(fixed.creditor_id, [...(toCreditor.get(fixed.creditor_id) || []), r.id]);
+      else noIban.push(r.id);
+    }
+    if (isDateAsNumber(r.balance_after, r.bu_date, r.value_date)) noBalance.push(r.id);
+  }
+  const rules = (await prisma.categoryRule.findMany({ where: { userId, match_field: 'counterparty_iban' }, select: { id: true, pattern: true } }))
+    .filter(r => !isIban(r.pattern) && isCreditorId(r.pattern)).map(r => r.id);
+  const chunks = (ids: number[]) => Array.from({ length: Math.ceil(ids.length / 500) }, (_, i) => ids.slice(i * 500, (i + 1) * 500));
+  await prisma.$transaction(async tx => {
+    for (const ids of chunks(noIban)) await tx.transaction.updateMany({ where: { id: { in: ids } }, data: { counterparty_iban: null } });
+    for (const [creditor_id, all] of toCreditor) {
+      for (const ids of chunks(all)) await tx.transaction.updateMany({ where: { id: { in: ids } }, data: { counterparty_iban: null, creditor_id } });
+    }
+    for (const ids of chunks(noBalance)) await tx.transaction.updateMany({ where: { id: { in: ids } }, data: { balance_after: null } });
+    if (rules.length) await tx.categoryRule.updateMany({ where: { id: { in: rules } }, data: { match_field: 'creditor_id' } });
+  });
+  const creditorIds = [...toCreditor.values()].reduce((n, ids) => n + ids.length, 0);
+  return { ibans: noIban.length + creditorIds, creditorIds, balances: noBalance.length, rules: rules.length };
 }

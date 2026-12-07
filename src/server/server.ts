@@ -11,7 +11,7 @@ import { seedDefaultCategoriesForUser } from './seedCategories.js';
 import { startImportWorker } from './importManager.js';
 import { resetBusyParsers } from './pdfLearning.js';
 import { detectTransfers, migrateTransferCategories, releaseRecategorizedTransfers } from './flows.js';
-import { cleanFurnitureTexts, cleanPageBreakTexts } from './cleanup.js';
+import { cleanFurnitureTexts, cleanPageBreakTexts, migrateToIbanFirst } from './cleanup.js';
 import { getSetting, setSetting } from './settings.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -77,6 +77,12 @@ async function migrateData() {
       await prisma.categorySuggestion.deleteMany({
         where: { userId: user.id, status: 'pending', suggested_category: { in: [...RETIRED_CATEGORIES.filter(n => !stillThere.has(n)), ...(migrated?.categories ?? [])] } },
       });
+      const ibanFirst = await migrateToIbanFirst(user.id).catch(e => { console.error('Umstellung auf IBAN-Erkennung:', e); return null; });
+      if (ibanFirst) {
+        const { fields, transfers, ownRules } = ibanFirst;
+        console.log(`  Umstellung auf IBAN-Erkennung: IBAN-Feld bei ${fields.ibans} Buchungen bereinigt (${fields.creditorIds} Gläubiger-IDs umgehängt), ${fields.balances} falsche Kontostände entfernt, `
+          + `${transfers.adopted} IBANs in die Erkennung übernommen, Umbuchungen: ${transfers.released} gelöst, ${transfers.moved} umgehängt, ${transfers.added} neu; ${ownRules} Regeln auf eigene Konten entfernt`);
+      }
       if (migrated) console.log(`  Kategorien ${migrated.categories.join(', ')} aufgelöst: ${migrated.transactions} Buchungen, davon ${migrated.marked} neu als Umbuchung markiert, ${migrated.rules} Regeln entfernt`);
       await detectTransfers(user.id).catch(e => console.error('Transfer-Erkennung:', e));
     }
