@@ -36,14 +36,14 @@ function ImportLogRow({ entry, isExpanded, onToggle }: { entry: ImportJob; isExp
           <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-none">
             {entry.bank && <BankLogo bank={entry.bank} size={18} />}
             <span className="text-text font-medium truncate">{entry.filename}</span>
-            {entry.source && <span className="text-[11px] text-text-3 shrink-0 whitespace-nowrap" title="Automatisch hochgeladen">per Skript „{entry.source}“</span>}
+            {entry.source && <span className="text-[11px] text-text-3 shrink-0 whitespace-nowrap">per Skript „{entry.source}“</span>}
           </div>
           <div className="text-text-3 text-[12px] shrink-0 basis-full md:basis-auto pl-[30px] md:pl-0 whitespace-nowrap">{fmtDateTime(entry.imported_at)}</div>
           <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent shrink-0 ml-[30px] md:ml-0">
             +{entry.records_imported} neu
           </span>
           {(entry.records_skipped ?? 0) > 0 ? (
-            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-surface text-text-2 shrink-0" title="Schon vorhanden, nicht noch einmal importiert">
+            <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-surface text-text-2 shrink-0">
               {entry.records_skipped} schon vorhanden
             </span>
           ) : <span className="hidden md:block" />}
@@ -53,7 +53,6 @@ function ImportLogRow({ entry, isExpanded, onToggle }: { entry: ImportJob; isExp
             to="/transactions"
             search={{ import_id: String(entry.id) }}
             className="shrink-0 text-[12px] text-accent hover:underline px-2 whitespace-nowrap"
-            title="Die Buchungen aus diesem Import anzeigen"
           >
             Buchungen
           </Link>
@@ -91,10 +90,10 @@ function ImportTransactionTable({ transactions }: { transactions: ImportTransact
     <div>
       <div className="px-4 py-2.5 bg-surface-2/60 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text-3">
         <span>{transactions.length} Buchungen</span>
-        <span className="text-accent">{credits.length} Eingänge</span>
-        <span className="text-exp-red">{debits.length} Ausgänge</span>
+        <span className="text-good">{credits.length} Eingänge</span>
+        <span className="text-text">{debits.length} Ausgänge</span>
         <span className="ml-auto font-medium text-text-2">
-          Saldo: <span className={total >= 0 ? 'text-accent' : 'text-exp-red'}>{formatEUR(total, { sign: true })}</span>
+          Saldo: <span className={total >= 0 ? 'text-good' : 'text-exp-red'}>{formatEUR(total, { sign: true })}</span>
         </span>
       </div>
       <TxPreviewTable rows={transactions} showCategory className="max-h-[400px]" />

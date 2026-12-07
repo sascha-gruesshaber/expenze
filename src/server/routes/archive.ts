@@ -86,7 +86,7 @@ router.get('/archive/zip', async (req, res) => {
   const documents = await findDocuments(req.query, req.userId);
   if (!documents.length) throw new HttpError(404, 'Zu diesem Filter liegt nichts im Archiv.');
   if (documents.length > ZIP_MAX_FILES || documents.reduce((s, d) => s + d.file_size, 0) > ZIP_MAX_BYTES) {
-    throw new HttpError(400, 'Das sind zu viele Auszüge für eine ZIP-Datei. Schränke Zeitraum oder Konto ein.');
+    throw new HttpError(400, 'Zu viele Auszüge für eine ZIP-Datei. Schränke Zeitraum oder Konto ein.');
   }
   const { from, to } = periodFromQuery(req.query);
   const label = from && to && from.slice(0, 4) === to.slice(0, 4) ? from.slice(0, 4) : new Date().toISOString().slice(0, 10);

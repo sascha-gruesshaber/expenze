@@ -125,9 +125,9 @@ export function AccountEditDialog({ account, groups, onClose }: { account: Accou
           <Field label="Name des Empfängers"><FieldInput value={form.match_names} onChange={set('match_names')} placeholder="z. B. Trade Republic Bank GmbH" /></Field>
           <Field
             label="Weitere IBANs"
-            hint="Buchungen an diese IBANs oder Namen gelten als Umbuchung auf dieses Konto. Mehrere mit Komma trennen."
+            hint="IBANs oder Namen, mit Komma getrennt."
           >
-            <FieldInput value={form.match_ibans} onChange={set('match_ibans')} placeholder="falls das Konto unter mehreren IBANs auftaucht" />
+            <FieldInput value={form.match_ibans} onChange={set('match_ibans')} />
           </Field>
         </div>
 

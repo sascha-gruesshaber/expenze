@@ -16,8 +16,8 @@ import { Loading } from '../ui/States';
 
 const STATUS: Record<PdfParserStatus, { label: string; cls: string; hint?: string }> = {
   learning: { label: 'Lernt', cls: 'bg-exp-amber/10 text-exp-amber', hint: 'Sammelt Beweise. Freischalten geht ab einem Beweis.' },
-  ready: { label: 'Bereit zur Freischaltung', cls: 'bg-exp-blue/10 text-exp-blue', hint: 'Genug Beweise. Beim nächsten Import fragen wir, ob die Vorlage übernehmen soll.' },
-  active: { label: 'Aktiv · liest ohne KI', cls: 'bg-accent/10 text-accent', hint: 'Liest ohne KI, nichts verlässt den Server. Stichproben prüfen weiter.' },
+  ready: { label: 'Bereit zur Freischaltung', cls: 'bg-exp-blue/10 text-exp-blue', hint: 'Beim nächsten Import fragen wir, ob die Vorlage übernehmen soll.' },
+  active: { label: 'Aktiv · liest ohne KI', cls: 'bg-good/10 text-good', hint: 'Nichts verlässt den Server. Stichproben prüfen weiter.' },
   attention: { label: 'Prüfung nötig', cls: 'bg-exp-red/10 text-exp-red', hint: 'Passt bei einem Auszug nicht mehr (neues Layout?). Diese Auszüge liest wieder die KI.' },
   disabled: { label: 'Aus', cls: 'bg-surface-2 text-text-3' },
 };
@@ -33,11 +33,11 @@ function StatusBadge({ status }: { status: PdfParserStatus }) {
 
 export function ProofDots({ proofs, required }: { proofs: number; required: number }) {
   return (
-    <span className="inline-flex items-center gap-1" title={`${proofs} von ${required} Beweisen`}>
+    <span className="inline-flex items-center gap-1">
       {Array.from({ length: Math.max(required, Math.min(proofs, 10)) }, (_, i) => (
         <span key={i} className={`w-2 h-2 rounded-full ${i < proofs ? 'bg-accent' : 'bg-border-2'}`} />
       ))}
-      <span className="text-[11px] text-text-3 ml-1 tabular-nums">{proofs}/{required} Beweise</span>
+      <span className="text-[11px] text-text-3 ml-1">{proofs}/{required} Beweise</span>
     </span>
   );
 }
@@ -50,11 +50,11 @@ function useParserAction() {
     action.mutate({ id, action: a, body }, { onSuccess: () => toast(msg), onError: (e) => toastError(e) });
 }
 
-function ActivateButton({ p, required, onActivate }: { p: { status: PdfParserStatus; proofs: number }; required: number; onActivate: () => void }) {
+function ActivateButton({ p, onActivate }: { p: { status: PdfParserStatus; proofs: number }; onActivate: () => void }) {
   if (!canActivate(p)) return null;
   const ready = p.status === 'ready';
   return (
-    <Button size="sm" variant={ready ? 'primary' : 'secondary'} icon={<Unlock size={13} />} onClick={onActivate} title={ready ? undefined : `${p.proofs} von ${required} Beweisen`}>
+    <Button size="sm" variant={ready ? 'primary' : 'secondary'} icon={<Unlock size={13} />} onClick={onActivate}>
       {ready ? 'Freischalten' : 'Schon jetzt freischalten'}
     </Button>
   );
@@ -75,13 +75,13 @@ export function PdfParserSection() {
     <div>
       <SectionLabel className="mb-1">PDF-Vorlagen (lernen mit)</SectionLabel>
       <p className="text-[12px] text-text-3 mb-3 max-w-2xl leading-relaxed">
-        Für jede Bank schreibt die KI eine Vorlage, die Auszüge ohne KI liest. Lesen mindestens zwei Modelle einen Auszug genau wie die
-        Vorlage, zählt das als Beweis. Ab {required} Beweisen fragen wir beim Import, ob du sie nutzen willst.
+        Die KI schreibt je Bank eine Vorlage, die Auszüge ohne KI liest. Liest sie einen Auszug wie mindestens zwei Modelle, ist das
+        ein Beweis. Ab {required} Beweisen fragen wir beim Import, ob du sie nutzen willst.
       </p>
 
       {parsers.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border px-5 py-6 text-[13px] text-text-3">
-          Noch keine PDF-Vorlagen. Sobald du einen PDF-Auszug importierst, entsteht die erste.
+          Noch keine PDF-Vorlagen. Die erste entsteht beim ersten PDF-Import.
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -107,7 +107,7 @@ export function PdfParserSection() {
               {!p.busy && p.last_error && <Notice tone="error" className="mt-3">{p.last_error}</Notice>}
 
               <div className="mt-3 flex flex-wrap gap-2">
-                <ActivateButton p={p} required={required} onActivate={() => run(p.id, 'activate', `${p.name} freigeschaltet: liest jetzt ohne KI`)} />
+                <ActivateButton p={p} onActivate={() => run(p.id, 'activate', `${p.name} freigeschaltet`)} />
                 <Button
                   size="sm"
                   variant="secondary"
@@ -127,7 +127,7 @@ export function PdfParserSection() {
       {disputed.length > 0 && (
         <Notice tone="warn" className="mt-4">
           <div className="font-medium text-text mb-1">Auszüge ohne Einigung der Modelle</div>
-          Diese Auszüge haben die Modelle unterschiedlich gelesen. Sie zählen nicht als Beweis:
+          Sie zählen nicht als Beweis:
           <ul className="mt-1 list-disc pl-5">
             {disputed.map(s => (
               <li key={s.id}>
@@ -149,7 +149,7 @@ function SampleCheck({ s }: { s: PdfSampleInfo }) {
   // Mit Referenz: exakter Vergleich Vorlage ↔ Einigung der Modelle; ohne Referenz bleibt nur die Saldo-Probe
   if (s.status === 'agreed') {
     return check.equal && check.saldo_ok
-      ? <span className="text-[11px] font-semibold text-accent inline-flex items-center gap-1"><ShieldCheck size={13} /> Beweis{check.current ? '' : ' (alte Version)'}</span>
+      ? <span className="text-[11px] font-semibold text-good inline-flex items-center gap-1"><ShieldCheck size={13} /> Beweis{check.current ? '' : ' (alte Version)'}</span>
       : <span className="text-[11px] font-semibold text-exp-red inline-flex items-center gap-1"><X size={13} /> weicht ab</span>;
   }
   return check.saldo_ok
@@ -187,7 +187,7 @@ function SampleRow({ s, onDelete }: { s: PdfSampleInfo; onDelete: () => Promise<
             <span
               key={v.model}
               title={v.error || `${v.tx_count} Buchungen, Saldo-Probe ${v.saldo_ok ? 'stimmt' : 'stimmt nicht'}`}
-              className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium ${v.agreed ? 'bg-accent/10 text-accent' : v.ok ? 'bg-exp-amber/10 text-exp-amber' : 'bg-exp-red/10 text-exp-red'}`}
+              className={`px-1.5 py-0.5 rounded-sm text-[10px] font-medium ${v.agreed ? 'bg-good/10 text-good' : v.ok ? 'bg-exp-amber/10 text-exp-amber' : 'bg-exp-red/10 text-exp-red'}`}
             >
               {v.agreed ? '✓' : v.ok ? '≠' : '!'} {shortModel(v.model)}
             </span>
@@ -240,7 +240,7 @@ function PdfParserDialog({ id, onClose }: { id: number; onClose: () => void }) {
             {!p.busy && p.last_error && <Notice tone="error">{p.last_error}</Notice>}
 
             <div className="flex flex-wrap gap-2">
-              <ActivateButton p={p} required={p.proofs_required} onActivate={() => act('activate', 'Freigeschaltet')} />
+              <ActivateButton p={p} onActivate={() => act('activate', 'Freigeschaltet')} />
               {(p.status === 'active' || p.status === 'attention') && (
                 <Button size="sm" variant="secondary" icon={<Lock size={13} />} onClick={() => act('deactivate', 'Zurück in der Lernphase')}>Zurück in die Lernphase</Button>
               )}
@@ -333,9 +333,7 @@ export function PdfAiSettingsSection() {
 
   return (
     <Section title="PDF-Import mit Gegenprüfung">
-      <p className="text-[12px] text-text-3 mb-4 leading-relaxed">
-        {data.zdr ? 'Die Liste zeigt nur Modelle mit Zero Data Retention.' : 'Ein Modell genügt zum Lesen. Vorlagen lernt expenze erst ab zwei Modellen.'}
-      </p>
+      {!data.zdr && <p className="text-[12px] text-text-3 mb-4 leading-relaxed">Ein Modell genügt zum Lesen. Vorlagen lernt expenze erst ab zwei Modellen.</p>}
       <div className="space-y-4">
         <div>
           <div className="text-[12px] text-text font-medium mb-1">Modelle für die Gegenprüfung ({minVerify}–4, möglichst aus verschiedenen Familien)</div>
@@ -354,7 +352,7 @@ export function PdfAiSettingsSection() {
           </div>
         </div>
         <div>
-          <div className="text-[12px] text-text font-medium mb-1">Modell, das die Vorlagen schreibt und repariert</div>
+          <div className="text-[12px] text-text font-medium mb-1">Modell, das die Vorlagen schreibt</div>
           <FieldSelect value={data.scriptModel} onChange={(v) => persist({ scriptModel: v })} options={options(data.scriptModel)} />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

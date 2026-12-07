@@ -1,5 +1,9 @@
 @import 'tailwindcss';
 
+/* Mona Sans mit Breiten- und Stärkenachse, selbst gehostet (kein Abruf bei Google) */
+@import '@fontsource-variable/mona-sans/wdth.css';
+@import '@fontsource-variable/mona-sans/wdth-italic.css';
+
 @layer base {
   /* Sichtbarer Tastatur-Fokus überall, wo keine eigene Fokus-Darstellung gesetzt ist */
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -8,31 +12,63 @@
   }
 }
 
-@theme {
-  --color-bg: #f7f6f3;
-  --color-surface: #ffffff;
-  --color-surface-2: #f0efeb;
-  --color-border: #e5e3dc;
-  --color-border-2: #d4d2cb;
-  --color-text: #1c1917;
-  --color-text-2: #625b56;
-  --color-text-3: #7f7872;
-  --color-accent: #0d9373;
-  --color-accent-2: #0a7d62;
-  --color-exp-red: #dc5944;
-  --color-exp-blue: #4a7ae5;
-  --color-exp-amber: #d4930d;
-  --color-exp-purple: #7c5cdb;
+/*
+  Zwei Themes aus zwei Materialien: „Papier“ (hell) und „Tinte“ (dunkel). Die Werte hier sind Papier;
+  Tinte überschreibt sie weiter unten. Dieselben Werte stehen für Diagramme in lib/colors.ts.
 
-  --font-body: 'DM Sans', system-ui, sans-serif;
-  --font-heading: 'Bricolage Grotesque', system-ui, sans-serif;
+  Farbe gehört den Daten: `accent` ist die Schriftfarbe des Themes (Hauptknöpfe, Auswahl, Links),
+  `on-accent` die Schrift darauf. `good` steht für Einnahmen und Erfolg, `exp-red` für Fehler und
+  Überschreitungen, `exp-amber` für Warnungen, `exp-blue` für Hinweise. `cat-1` bis `cat-7` sind die
+  Kategoriefarben, `cat-rest` ist der graue Rest.
+
+  `static`: Tailwind lässt sonst Variablen weg, die in keiner Klasse vorkommen. Die Kategoriefarben
+  stehen aber nur in style-Attributen (lib/categoryColors.ts).
+*/
+@theme static {
+  --color-bg: #f4f6fc;
+  --color-sunk: #e9edf7;
+  --color-surface: #ffffff;
+  --color-surface-2: #e9edf7;
+  --color-border: rgba(16, 23, 58, 0.12);
+  --color-border-2: rgba(16, 23, 58, 0.26);
+  --color-text: #10173a;
+  --color-text-2: #4b5478;
+  --color-text-3: #5f6789;
+  --color-accent: #10173a;
+  --color-accent-2: #2a3468;
+  --color-on-accent: #f4f6fc;
+  --color-good: #0f7a2e;
+  --color-danger: #c93536;
+  --color-exp-red: #c93536;
+  --color-exp-blue: #1f6fd0;
+  --color-exp-amber: #a86500;
+  --color-exp-purple: #6a4ce2;
+
+  --color-cat-1: #257de0;
+  --color-cat-2: #f47230;
+  --color-cat-3: #00b894;
+  --color-cat-4: #f2a600;
+  --color-cat-5: #ee7fac;
+  --color-cat-6: #6a4ce2;
+  --color-cat-7: #ec4647;
+  --color-cat-rest: #a3aac4;
+  /* Schrift auf Kategorieflächen: je Farbe die mit dem höheren Kontrast, meist die dunkle */
+  --color-on-cat: #10173a;
+  --color-on-cat-6: #ffffff;
+  --color-on-cat-rest: #10173a;
+
+  --font-body: 'Mona Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-heading: 'Mona Sans Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
   --animate-confirm-slide-in: confirm-slide-in 0.3s ease-out;
+  --animate-sheet-up: sheetUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-pop: dropdownIn 0.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-slide-in: slideInRight 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
 
-  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
-  --shadow-card-hover:
-    0 4px 12px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
-  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.03);
+  /* Karten haben eine Haarlinie statt eines Schattens */
+  --shadow-card: 0 0 0 1px var(--color-border);
+  --shadow-card-hover: 0 0 0 1px var(--color-border-2);
+  --shadow-soft: 0 0 0 0 transparent;
 
   @keyframes confirm-slide-in {
     0% {
@@ -44,6 +80,44 @@
       transform: translateY(0) scale(1);
     }
   }
+}
+
+:root {
+  color-scheme: light;
+}
+
+/* Tinte. `data-theme` setzt lib/theme.ts (und vor dem ersten Bild das Skript in index.html). */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-bg: #10173a;
+  --color-sunk: #0b1130;
+  --color-surface: #182052;
+  --color-surface-2: #252f68;
+  --color-border: rgba(255, 255, 255, 0.11);
+  --color-border-2: rgba(255, 255, 255, 0.24);
+  --color-text: #f1f3fb;
+  --color-text-2: #a9b0d0;
+  --color-text-3: #8d94bb;
+  --color-accent: #f1f3fb;
+  --color-accent-2: #d3d8ee;
+  --color-on-accent: #10173a;
+  --color-good: #53c556;
+  --color-danger: #c93536;
+  --color-exp-red: #f47575;
+  --color-exp-blue: #62a8f5;
+  --color-exp-amber: #f0b03a;
+  --color-exp-purple: #a797f5;
+
+  --color-cat-1: #338ced;
+  --color-cat-2: #e76624;
+  --color-cat-3: #00a888;
+  --color-cat-4: #d28e05;
+  --color-cat-5: #e24d8b;
+  --color-cat-6: #9887ef;
+  --color-cat-7: #eb6263;
+  --color-cat-rest: #5d6791;
+  --color-on-cat-6: #10173a;
+  --color-on-cat-rest: #ffffff;
 }
 
 /* Rahmen ohne eigene Farbe bekommen die Theme-Rahmenfarbe (v4 nimmt sonst die Textfarbe) */
@@ -59,7 +133,7 @@
   /* Platzhalterfarbe wie in v3 (v4: aktuelle Textfarbe mit 50 %) */
   input::placeholder,
   textarea::placeholder {
-    color: var(--color-gray-400);
+    color: var(--color-text-3);
   }
 }
 
@@ -79,7 +153,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-body);
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.55;
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -89,10 +163,20 @@ body {
   position: relative;
 }
 
+/* Überschriften laufen breit, Beträge schmal: eine Schrift, die Breite zeigt die Rolle */
+.font-heading {
+  font-stretch: 112%;
+  letter-spacing: -0.012em;
+}
+.num {
+  font-stretch: 88%;
+  white-space: nowrap;
+}
+
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--color-border-2); border-radius: 3px; }
-::-webkit-scrollbar-thumb:hover { background: #a8a29e; }
+::-webkit-scrollbar-thumb:hover { background: var(--color-text-3); }
 
 @keyframes fadeSlideUp {
   from { opacity: 0; transform: translateY(12px); }
@@ -118,12 +202,26 @@ body {
   animation: fadeIn 0.2s ease-out both;
 }
 
-@keyframes slideInLeft {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(0); }
+@keyframes slideInRight {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
 }
-.animate-slide-in-left {
-  animation: slideInLeft 0.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+/* Der eine Auftritt beim Laden der Übersicht: Die Kurve zeichnet sich, das Band rollt aus. */
+@keyframes paceDraw { to { stroke-dashoffset: 0; } }
+@keyframes paceAppear { from { opacity: 0; } }
+@keyframes bandUnroll {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pace-line { stroke-dasharray: 1; stroke-dashoffset: 1; animation: paceDraw 0.9s cubic-bezier(0.3, 0, 0.2, 1) 0.1s forwards; }
+  .pace-late { animation: paceAppear 0.35s ease-out 0.95s backwards; }
+  .band-unroll { animation: bandUnroll 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) 0.35s backwards; }
 }
 
 /* Horizontal scrollbar ohne sichtbare Leiste */
@@ -131,7 +229,7 @@ body {
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
 ::selection {
-  background: color-mix(in srgb, var(--color-accent) 15%, transparent);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
   color: var(--color-text);
 }
 
@@ -155,14 +253,14 @@ body {
 .chat-markdown h2 { font-size: 1.08em; }
 .chat-markdown h3 { font-size: 1em; }
 .chat-markdown code {
-  background: rgba(0,0,0,0.05);
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
   padding: 0.15em 0.35em;
   border-radius: 4px;
   font-size: 0.9em;
-  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 .chat-markdown pre {
-  background: rgba(0,0,0,0.05);
+  background: color-mix(in srgb, var(--color-text) 7%, transparent);
   border-radius: 8px;
   padding: 0.6em 0.8em;
   margin: 0.4em 0;
@@ -185,7 +283,7 @@ body {
   text-align: left;
 }
 .chat-markdown th {
-  background: rgba(0,0,0,0.03);
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
   font-weight: 600;
 }
 .chat-markdown hr {
@@ -209,4 +307,6 @@ body {
    die Regel die Tailwind-Utilities (text-[13px]) schlägt. */
 @media (pointer: coarse) {
   input, select, textarea { font-size: 16px !important; }
+  /* Die größere Schrift soll Felder nicht höher machen als die Knöpfe daneben (13 px × 1,55 ≈ 20 px) */
+  input, select { line-height: 20px !important; }
 }

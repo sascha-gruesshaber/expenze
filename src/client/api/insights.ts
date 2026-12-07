@@ -11,11 +11,26 @@ export interface CategoryMonthStat {
   projected: number;
 }
 
+/** Aufgelaufene Ausgaben je Tag; Index 0 ist der 1. des Monats */
+export interface MonthPace {
+  days: number;
+  /** Tag der neuesten Buchung im laufenden Monat, sonst der letzte Tag */
+  elapsed: number;
+  current: number[];
+  /** Schnitt der Vormonate, `null` ohne Vormonate */
+  typical: number[] | null;
+  /** Zahl der Vormonate im Schnitt */
+  months: number;
+  /** Hochrechnung zum Monatsende, nur im laufenden Monat */
+  projected: number | null;
+}
+
 export interface MonthOverview {
   month: string;
   latest_date: string | null;
   is_current: boolean;
   progress: number;
+  pace: MonthPace;
   income: number;
   expenses: number;
   categories: CategoryMonthStat[];

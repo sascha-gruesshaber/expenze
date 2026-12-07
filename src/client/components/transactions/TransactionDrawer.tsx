@@ -12,7 +12,7 @@ import { inputCls } from '../ui/Field';
 import { SectionLabel } from '../ui/Card';
 
 
-/** Seitenpanel mit allen Details einer Buchung. */
+/** Alle Details einer Buchung: am Handy ein Sheet von unten, sonst ein Panel rechts. */
 export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   tx: Transaction | null;
   onClose: () => void;
@@ -90,7 +90,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const ownZone = zoneOf(accounts.find(a => a.id === tx.account_id)?.account_type);
   /** Was die Umbuchung bedeutet, aus den Zonen beider Konten */
   const meaning = (() => {
-    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Keine Umbuchung? Dann Häkchen raus.';
+    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit.';
     const other = zoneOf(counter.account_type);
     if (ownZone === other) return `Beide Konten gehören zu „${ZONE_LABELS[other]}“: neutral.`;
     const [from, to] = outgoing ? [ownZone, other] : [other, ownZone];
@@ -116,19 +116,20 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
     update.mutate(data, { onSuccess: () => toast(msg), onError: (e) => toast((e as Error).message, 'error') });
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Buchungsdetails">
+    <div className="fixed inset-0 z-50 flex justify-end max-sm:items-end" role="dialog" aria-modal="true" aria-label="Buchungsdetails">
       {newAccount && (
         <NewAccountDialog
           preset={{ name: tx.counterparty || '', iban: tx.counterparty_iban, matchName: tx.counterparty_iban ? '' : tx.counterparty }}
           onClose={() => setNewAccount(false)}
         />
       )}
-      <div className="absolute inset-0 bg-black/30" onClick={close} />
-      <div ref={panelRef} tabIndex={-1} className="relative w-full max-w-md h-full bg-surface shadow-card-hover overflow-y-auto animate-fade-slide-up outline-hidden">
+      <div className="absolute inset-0 bg-black/45 animate-fade-in" onClick={close} />
+      <div ref={panelRef} tabIndex={-1} className="relative w-full sm:max-w-md sm:h-full max-sm:max-h-[90dvh] max-sm:rounded-t-3xl max-sm:pb-[env(safe-area-inset-bottom)] bg-surface sm:border-l border-border overflow-y-auto max-sm:animate-sheet-up sm:animate-slide-in outline-hidden">
+        <div className="sm:hidden w-10 h-1 rounded-full bg-border-2 mx-auto mt-2.5" aria-hidden="true" />
         <div className="px-6 py-5 border-b border-border flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="font-heading font-semibold text-[16px] text-text break-words">{tx.counterparty || '–'}</div>
-            <div className={`text-[22px] font-bold tabular-nums mt-1 ${tx.direction === 'credit' ? 'text-accent' : 'text-exp-red'}`}>
+            <div className={`num text-[26px] font-semibold tracking-tight mt-1 ${tx.direction === 'credit' ? 'text-good' : 'text-text'}`}>
               {formatEUR(tx.direction === 'credit' ? tx.amount : -(tx.amount ?? 0), { sign: true })}
             </div>
           </div>

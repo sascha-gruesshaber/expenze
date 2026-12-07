@@ -10,7 +10,7 @@ import { inputCls } from '../ui/Field';
 import { Notice } from '../ui/Notice';
 
 const PROVIDER_HINTS: Record<AiProviderId, string> = {
-  openrouter: 'Viele Modelle über einen Key. expenze nutzt nur Anbieter mit Zero Data Retention: Sie speichern nichts und trainieren nicht mit deinen Daten.',
+  openrouter: 'Viele Modelle über einen Key, nur Anbieter mit Zero Data Retention: Sie speichern nichts und trainieren nicht mit deinen Daten.',
   anthropic: 'Claude-Modelle direkt bei Anthropic.',
   openai: 'GPT-Modelle direkt bei OpenAI.',
   custom: 'Eigener KI-Server mit OpenAI-kompatibler Schnittstelle, z. B. llama.cpp, Ollama, vLLM oder LM Studio.',
@@ -114,7 +114,7 @@ export function ProviderSection() {
             <p className="text-[11px] text-text-3 mt-1">
               {data.instance.baseUrl && isInstanceProvider
                 ? <>Leer lassen für den Server dieser Installation ({data.instance.baseUrl}).</>
-                : <>Basis-Adresse der OpenAI-kompatiblen API, meist mit <span className="font-mono">/v1</span> am Ende.</>}
+                : <>Basis-Adresse, meist mit <span className="font-mono">/v1</span> am Ende.</>}
             </p>
           </div>
         )}
@@ -175,9 +175,9 @@ export function ProviderSection() {
             <span>
               <span className="block text-[13px] text-text font-medium">Denken ausschalten</span>
               <span className="block text-[12px] text-text-3 leading-relaxed">
-                Modelle mit Denkphase (z. B. Qwen, DeepSeek, Claude) antworten ohne sie deutlich schneller, bei schwierigen Aufgaben aber oft schlechter.
-                {isCustom && ' Geht als chat_template_kwargs an den Server (llama.cpp, vLLM).'}
-                {current.id === 'anthropic' && ' Bei Claude heißt das: geringster Denkaufwand.'}
+                Schneller, bei schwierigen Aufgaben aber oft schlechter.
+                {isCustom && ' Geht als chat_template_kwargs an den Server.'}
+                {current.id === 'anthropic' && ' Bei Claude: geringster Denkaufwand.'}
               </span>
             </span>
             <input

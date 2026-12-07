@@ -2,10 +2,10 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 
 const VARIANTS = {
-  primary: 'bg-accent text-white hover:bg-accent-2',
+  primary: 'bg-accent text-on-accent hover:bg-accent-2',
   secondary: 'border border-border-2 text-text-2 hover:text-text hover:bg-surface-2',
   ghost: 'text-text-2 hover:text-text hover:bg-surface-2',
-  danger: 'bg-exp-red text-white hover:bg-exp-red/90',
+  danger: 'bg-danger text-white hover:bg-danger/90',
 };
 const SIZES = { sm: 'px-2.5 py-1 text-[12px] gap-1.5', md: 'px-3.5 py-2 text-[13px] gap-2' };
 
@@ -15,9 +15,14 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** Zeigt einen Spinner statt des Icons und sperrt den Knopf */
   busy?: boolean;
   icon?: ReactNode;
+  /**
+   * Beschriftung unter `sm`, damit mehrere Knöpfe in eine Zeile passen; leer = nur das Icon (dann `icon` setzen).
+   * Screenreader lesen weiter die volle Beschriftung.
+   */
+  short?: string;
 };
 
-export function Button({ variant = 'primary', size = 'md', busy, icon, className = '', disabled, children, type = 'button', ...rest }: ButtonProps) {
+export function Button({ variant = 'primary', size = 'md', busy, icon, short, className = '', disabled, children, type = 'button', ...rest }: ButtonProps) {
   return (
     <button
       type={type}
@@ -26,7 +31,12 @@ export function Button({ variant = 'primary', size = 'md', busy, icon, className
       {...rest}
     >
       {busy ? <Loader2 size={size === 'sm' ? 12 : 14} className="animate-spin" /> : icon}
-      {children}
+      {short === undefined ? children : (
+        <>
+          <span className="max-sm:sr-only">{children}</span>
+          {short && <span className="sm:hidden" aria-hidden="true">{short}</span>}
+        </>
+      )}
     </button>
   );
 }

@@ -13,6 +13,7 @@ import { Notice } from '../components/ui/Notice';
 import { Loading } from '../components/ui/States';
 import { Button } from '../components/ui/Button';
 import { chatErrorText } from '../lib/chatErrors';
+import { clearChatDraft, peekChatDraft } from '../lib/chatDraft';
 
 export const Route = createFileRoute('/chat')({
   validateSearch: (s: Record<string, unknown>): { thread?: string } => (typeof s.thread === 'string' ? { thread: s.thread } : {}),
@@ -45,7 +46,8 @@ function ChatPage() {
   const open = (id: string) => { setShowHistory(false); navigate({ to: '/chat', search: { thread: id } }); };
 
   return (
-    <div className="flex h-[calc(100dvh-65px)] -m-4 md:-m-6">
+    // Füllt den Platz unter der Kopfzeile (der Rahmen in __root gibt dieser Seite keinen Rand)
+    <div className="relative flex flex-1 min-w-0 min-h-0">
       <ThreadList
         threads={threads ?? []}
         activeId={thread}
@@ -54,7 +56,7 @@ function ChatPage() {
         newId={newId}
         className={`${showHistory ? 'flex' : 'hidden'} md:flex`}
       />
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         <div className="md:hidden flex items-center gap-2 px-4 py-2 border-b border-border">
           <button onClick={() => setShowHistory(v => !v)} className="flex items-center gap-1.5 text-[12px] text-text-2">
             <History size={14} /> Verlauf <ChevronDown size={12} className={showHistory ? 'rotate-180' : ''} />
@@ -108,7 +110,7 @@ function messagesToSave(messages: readonly ChatMessage[]): ChatMessage[] {
 }
 
 function ChatView({ threadId, initialMessages }: { threadId: string; initialMessages: ChatMessage[] }) {
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(peekChatDraft);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const save = useSaveChatThread();
@@ -134,6 +136,8 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [messages]);
   useEffect(() => { inputRef.current?.focus(); }, []);
+  // Frage aus der Suche in der Kopfzeile: steht im Eingabefeld, abgeschickt wird sie erst von dir
+  useEffect(() => { clearChatDraft(); }, []);
 
   // Ergebnis einer Vorschlagskarte im Verlauf vermerken (übersteht Reload). Über eine Ref, sonst sehen
   // zwei Karten kurz nacheinander beide den alten Stand und die zweite überschreibt die erste.
@@ -168,7 +172,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             </div>
             <h2 className="font-heading font-bold text-lg text-text mb-1">Frag deine Finanzen</h2>
             <p className="text-[13px] text-text-3 mb-8 text-center max-w-md">
-              Frag nach Ausgaben, Abos oder Auffälligkeiten. Änderungen schlage ich nur vor, du entscheidest.
+              Änderungen schlage ich nur vor, du entscheidest.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl">
               {SUGGESTIONS.map((s) => (
@@ -202,14 +206,14 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
         </div>
       )}
 
-      <div className="border-t border-border bg-surface px-4 md:px-6 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="border-t border-border bg-surface px-4 md:px-6 pt-4 pb-4 md:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <form onSubmit={(e) => { e.preventDefault(); submit(input); }} className="max-w-3xl mx-auto flex gap-2">
           <textarea
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(input); } }}
-            placeholder={noKey ? 'Erst einen KI-Anbieter einrichten (Einstellungen)' : 'Frage zu deinen Finanzen…'}
+            placeholder="Frage zu deinen Finanzen…"
             rows={1}
             className="flex-1 resize-none rounded-xl border border-border bg-surface-2 px-4 py-3 text-[13px] text-text placeholder:text-text-3 focus:outline-hidden focus:border-accent/40 focus:ring-1 focus:ring-accent/20 transition-colors"
             style={{ minHeight: '44px', maxHeight: '120px' }}
@@ -222,7 +226,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             </button>
           ) : (
             <button type="submit" disabled={!input.trim() || noKey} title="Senden" aria-label="Senden"
-              className="h-[44px] w-[44px] rounded-xl bg-accent text-white hover:bg-accent-2 transition-colors flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer">
+              className="h-[44px] w-[44px] rounded-xl bg-accent text-on-accent hover:bg-accent-2 transition-colors flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer">
               <Send size={16} />
             </button>
           )}

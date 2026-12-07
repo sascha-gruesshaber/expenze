@@ -26,8 +26,6 @@ export default function BasicSettingsStep({ values, headers, onUpdate }: {
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-text-2">Die meisten Werte sind schon erkannt.</p>
-
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Name">
           <FieldInput
@@ -61,7 +59,7 @@ export default function BasicSettingsStep({ values, headers, onUpdate }: {
       </div>
 
       <Field label="Erkennen an (Kopfzeile beginnt mit)">
-        <FieldInput value={headerStartsWith} onChange={(v) => onUpdate({ headerStartsWith: v })} placeholder="Anfang der Kopfzeile" className="font-mono" />
+        <FieldInput value={headerStartsWith} onChange={(v) => onUpdate({ headerStartsWith: v })} className="font-mono" />
       </Field>
 
       {headers.length > 0 && (

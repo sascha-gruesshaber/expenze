@@ -40,7 +40,7 @@ function AccountsPage() {
   };
 
   const newAccountButton = (
-    <Button icon={<Plus size={16} />} onClick={() => setNewAccount({})}>Konto ohne Auszüge anlegen</Button>
+    <Button icon={<Plus size={16} />} short="Konto anlegen" onClick={() => setNewAccount({})}>Konto ohne Auszüge anlegen</Button>
   );
 
   let content;
@@ -52,7 +52,7 @@ function AccountsPage() {
         <EmptyState
           icon={<Landmark size={40} />}
           title="Noch keine Konten"
-          text="Konten entstehen beim ersten Import. Tagesgeld, Depot und andere Konten ohne Auszüge legst du hier selbst an."
+          text="Konten entstehen beim ersten Import."
           action={newAccountButton}
         />
       </div>
@@ -74,7 +74,7 @@ function AccountsPage() {
         <div className="flex flex-wrap items-center gap-2">
           {newAccountButton}
           {showNewGroup ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-sm:w-full">
               <input
                 autoFocus
                 value={newGroupName}
@@ -82,13 +82,13 @@ function AccountsPage() {
                 onKeyDown={(e) => e.key === 'Enter' && handleCreateGroup()}
                 placeholder="Gruppenname…"
                 aria-label="Name der neuen Gruppe"
-                className={`${inputCls} w-48`}
+                className={`${inputCls} w-48 max-sm:flex-1 max-sm:min-w-0`}
               />
               <Button onClick={handleCreateGroup} disabled={!newGroupName.trim()} busy={createGroup.isPending}>Erstellen</Button>
               <IconButton title="Abbrechen" onClick={() => { setShowNewGroup(false); setNewGroupName(''); }}><X size={16} /></IconButton>
             </div>
           ) : (
-            <Button variant="secondary" icon={<FolderPlus size={16} />} onClick={() => setShowNewGroup(true)}>Neue Gruppe erstellen</Button>
+            <Button variant="secondary" icon={<FolderPlus size={16} />} short="Gruppe" onClick={() => setShowNewGroup(true)}>Neue Gruppe erstellen</Button>
           )}
         </div>
 

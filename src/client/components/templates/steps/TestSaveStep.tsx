@@ -50,15 +50,13 @@ export default function TestSaveStep({ templateName, templateId, config, csvText
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-text-2">Prüf das Ergebnis und speichere die Vorlage.</p>
-
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
         <div>
-          <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-1">Name</div>
+          <div className="text-[11px] font-semibold text-text-3 mb-1">Name</div>
           <div className="text-text font-medium truncate">{templateName || '–'}</div>
         </div>
         <div>
-          <div className="text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-1">Kennung</div>
+          <div className="text-[11px] font-semibold text-text-3 mb-1">Kennung</div>
           <div className="text-text font-mono truncate">{templateId || '–'}</div>
         </div>
       </div>

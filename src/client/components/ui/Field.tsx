@@ -4,7 +4,7 @@ import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTML
 export const inputCls = 'w-full px-3 py-2 rounded-lg bg-surface-2 border border-border text-[13px] text-text outline-hidden focus:border-accent transition-colors disabled:opacity-50';
 
 export function FieldLabel({ children, htmlFor }: { children: ReactNode; htmlFor?: string }) {
-  return <label htmlFor={htmlFor} className="block text-[11px] font-semibold text-text-3 uppercase tracking-wide mb-1.5">{children}</label>;
+  return <label htmlFor={htmlFor} className="block text-[11px] font-semibold text-text-3 mb-1.5">{children}</label>;
 }
 
 export function FieldHint({ children }: { children: ReactNode }) {

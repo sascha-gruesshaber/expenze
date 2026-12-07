@@ -1,11 +1,13 @@
 import { createRootRoute, Outlet, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useCallback } from 'react';
 import { useUrlState, validateGlobalSearch } from '../lib/urlState';
-import { Sidebar } from '../components/layout/Sidebar';
+import { Rail } from '../components/layout/Rail';
+import { TabBar } from '../components/layout/TabBar';
 import { Topbar } from '../components/layout/Topbar';
 import { FilterContext, type FilterState } from '../lib/filterContext';
 import { useSession } from '../lib/auth';
-import { SidebarProvider } from '../lib/sidebarContext';
+// Setzt das Theme und hält es aktuell (Wechsel am Gerät, anderer Tab)
+import '../lib/theme';
 import { Loading } from '../components/ui/States';
 
 export const Route = createRootRoute({
@@ -38,18 +40,18 @@ function RootLayout() {
   if (!session) return null;
 
   return (
-    <SidebarProvider>
-      <FilterContext.Provider value={{ filters, setFilters }}>
-        <div className="flex h-dvh overflow-hidden bg-bg">
-          <Sidebar />
-          <main className="flex-1 overflow-y-auto flex flex-col min-w-0">
-            <Topbar filters={filters} setFilters={setFilters} />
-            <div className="p-4 md:p-6 flex-1">
-              <Outlet />
-            </div>
-          </main>
-        </div>
-      </FilterContext.Provider>
-    </SidebarProvider>
+    <FilterContext.Provider value={{ filters, setFilters }}>
+      <div className="flex max-md:flex-col h-dvh overflow-hidden bg-bg">
+        <Rail />
+        <main className="flex-1 overflow-y-auto flex flex-col min-w-0 min-h-0">
+          <Topbar filters={filters} setFilters={setFilters} />
+          {/* Der Chat füllt den Platz bis zum Rand und scrollt selbst */}
+          <div className={location.pathname === '/chat' ? 'flex-1 min-h-0 flex' : 'p-4 md:px-8 md:py-6 flex-1'}>
+            <Outlet />
+          </div>
+        </main>
+        <TabBar />
+      </div>
+    </FilterContext.Provider>
   );
 }

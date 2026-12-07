@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Chart } from 'chart.js';
+import { FONT } from '../lib/colors';
+
+Chart.defaults.font.family = FONT;
 
 /**
  * Rahmen für ein Chart.js-Diagramm. Die Größe kommt allein aus dem Layout (`className`, z. B. eine Höhe):
@@ -10,7 +13,7 @@ import { Chart } from 'chart.js';
  * - Das Diagramm erscheint erst mit geladener Schrift: Chart.js merkt sich Textbreiten und würde die Achse sonst
  *   mit der schmaleren Ersatzschrift bemessen, die Beschriftung wäre links abgeschnitten.
  */
-const CHART_FONT = "11px 'DM Sans'";
+const CHART_FONT = "11px 'Mona Sans Variable'";
 const fontLoaded = () => !document.fonts || document.fonts.check(CHART_FONT);
 
 export function ChartBox({ className = '', children }: { className?: string; children: ReactNode }) {

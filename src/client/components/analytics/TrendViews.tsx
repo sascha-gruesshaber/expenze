@@ -69,7 +69,7 @@ export function CategoryTrendTable() {
                   </td>
                   <td className="px-2"><Sparkline values={r.values} /></td>
                   {r.values.map((v, i) => (
-                    <td key={i} className="text-right px-2 tabular-nums">
+                    <td key={i} className="text-right px-2">
                       <Link
                         to="/transactions"
                         search={txSearch({ category: r.category, ...monthSearch(data.months[i]) }, filters.account)}
@@ -79,8 +79,8 @@ export function CategoryTrendTable() {
                       </Link>
                     </td>
                   ))}
-                  <td className="text-right pl-3 tabular-nums text-text-2">{eur0(r.avg)}</td>
-                  <td className={`text-right pl-3 tabular-nums font-medium ${r.delta_pct === null ? 'text-text-3' : r.delta_pct > 15 ? 'text-exp-red' : r.delta_pct < -15 ? 'text-accent' : 'text-text-3'}`}>
+                  <td className="text-right pl-3 text-text-2">{eur0(r.avg)}</td>
+                  <td className={`text-right pl-3 font-medium ${r.delta_pct === null ? 'text-text-3' : r.delta_pct > 15 ? 'text-exp-red' : r.delta_pct < -15 ? 'text-good' : 'text-text-3'}`}>
                     {r.delta_pct === null ? 'neu' : `${r.delta_pct > 0 ? '+' : ''}${formatPct(r.delta_pct)}`}
                   </td>
                 </tr>
@@ -91,14 +91,14 @@ export function CategoryTrendTable() {
             <tr className="border-t-2 border-border font-semibold text-text">
               <td className="py-2 pr-3 sticky left-0 bg-surface">Summe</td>
               <td />
-              {data.totals.map(t => <td key={t.month} className="text-right px-2 tabular-nums">{eur0(t.expenses)}</td>)}
+              {data.totals.map(t => <td key={t.month} className="text-right px-2">{eur0(t.expenses)}</td>)}
               <td colSpan={2} />
             </tr>
           </tfoot>
         </table>
       </div>
       <div className="flex items-center justify-between mt-3 text-[12px] text-text-3">
-        <span>„zuletzt“ = letzter Monat ggü. dem Schnitt davor · Klick auf einen Betrag öffnet die Buchungen</span>
+        <span>„zuletzt“ = letzter Monat ggü. dem Schnitt davor</span>
         {data.rows.length > 12 && (
           <button onClick={() => setShowAll(v => !v)} className="hover:text-text">{showAll ? 'weniger' : `alle ${data.rows.length}`}</button>
         )}

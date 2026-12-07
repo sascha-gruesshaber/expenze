@@ -113,7 +113,7 @@ function FieldRow({
       >
         <div className="flex items-center gap-2.5">
           {isRequired && (
-            <div className={`w-1.5 h-1.5 rounded-full ${mapped ? 'bg-accent' : 'bg-exp-red'}`} />
+            <div className={`w-1.5 h-1.5 rounded-full ${mapped ? 'bg-good' : 'bg-exp-red'}`} />
           )}
           <span className="text-[13px] font-medium text-text">{FIELD_LABELS[field] || field}</span>
           <span className="text-[11px] font-mono text-text-3">{field}</span>
@@ -139,7 +139,7 @@ function FieldRow({
                 key={m}
                 onClick={() => setMode(m)}
                 className={`px-3 py-1.5 text-[11px] font-medium rounded-lg transition-colors ${
-                  mode === m ? 'bg-accent text-white' : 'bg-surface-2 text-text-3 hover:text-text'
+                  mode === m ? 'bg-accent text-on-accent' : 'bg-surface-2 text-text-3 hover:text-text'
                 }`}
               >
                 {m === 'single' ? 'Einzelne Spalte' : m === 'join' ? 'Spalten verbinden' : 'Standardwert'}
@@ -184,7 +184,7 @@ function FieldRow({
                         onChange({ ...mapping, joinColumns: next, column: undefined, defaultValue: undefined });
                       }}
                       className={`text-[11px] font-mono px-2.5 py-1 rounded-full transition-colors ${
-                        selected ? 'bg-accent text-white' : 'bg-surface-2 text-text-3 hover:text-text hover:bg-surface-2/80'
+                        selected ? 'bg-accent text-on-accent' : 'bg-surface-2 text-text-3 hover:text-text hover:bg-surface-2/80'
                       }`}
                     >
                       {h}

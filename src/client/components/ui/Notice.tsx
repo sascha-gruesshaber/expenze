@@ -5,7 +5,7 @@ const TONES = {
   info: { cls: 'bg-exp-blue/6 border-exp-blue/20 text-text-2', icon: <Info size={14} className="text-exp-blue" /> },
   warn: { cls: 'bg-exp-amber/8 border-exp-amber/25 text-text-2', icon: <AlertTriangle size={14} className="text-exp-amber" /> },
   error: { cls: 'bg-exp-red/6 border-exp-red/20 text-exp-red', icon: <XCircle size={14} className="text-exp-red" /> },
-  success: { cls: 'bg-accent/6 border-accent/20 text-text-2', icon: <CheckCircle2 size={14} className="text-accent" /> },
+  success: { cls: 'bg-good/8 border-good/25 text-text-2', icon: <CheckCircle2 size={14} className="text-good" /> },
 };
 
 /** Hinweisbalken für Fehler, Warnungen und Infos. */

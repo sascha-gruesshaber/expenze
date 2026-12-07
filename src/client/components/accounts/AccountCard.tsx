@@ -21,11 +21,11 @@ export function AccountCard({ account, groups }: { account: Account; groups: Acc
           <div className="flex items-center gap-3 min-w-0">
             <BankLogo bank={account.bank} />
             <div className="min-w-0">
-              <div className="text-[11px] font-medium text-text-3 uppercase tracking-wide truncate">{account.bank}</div>
+              <div className="text-[11px] font-medium text-text-3 truncate">{account.bank}</div>
               <div className="font-heading font-semibold text-[15px] text-text flex flex-wrap items-center gap-x-2">
                 {account.name}
                 {account.is_virtual && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-exp-blue/10 text-exp-blue text-[10px] font-semibold uppercase tracking-wide" title="Ohne Auszüge: Buchungen kommen von deinen anderen Konten">
+                  <span className="px-1.5 py-0.5 rounded-md bg-exp-blue/10 text-exp-blue text-[10px] font-semibold" title="Buchungen kommen von deinen anderen Konten">
                     Ohne Auszüge
                   </span>
                 )}
@@ -53,7 +53,7 @@ export function AccountCard({ account, groups }: { account: Account; groups: Acc
           </InfoRow>
           {account.balance != null ? (
             <InfoRow label={`Stand${account.balance_date ? ` am ${fmtDate(account.balance_date)}` : ''}`}>
-              <span className="font-semibold tabular-nums">{formatEUR(account.balance)}</span>
+              <span className="font-semibold">{formatEUR(account.balance)}</span>
             </InfoRow>
           ) : account.is_virtual && (
             <InfoRow label="Stand">

@@ -111,7 +111,7 @@ export function ProposalCard({ data, state, onDone }: { data: Proposal; state?: 
   }
 
   return (
-    <div className={`rounded-xl border px-4 py-3 flex flex-col gap-2 ${done ? 'border-accent/30 bg-accent/5' : 'border-border bg-surface'} ${dismissed ? 'opacity-60' : ''}`}>
+    <div className={`rounded-xl border px-4 py-3 flex flex-col gap-2 ${done ? 'border-good/30 bg-good/8' : 'border-border bg-surface'} ${dismissed ? 'opacity-60' : ''}`}>
       <div className="flex items-start gap-2 text-[13px] text-text">
         <span className="mt-0.5 text-accent">{icon}</span>
         <div className="flex-1">{title}</div>
@@ -119,14 +119,14 @@ export function ProposalCard({ data, state, onDone }: { data: Proposal; state?: 
       {data.reason && <div className="text-[12px] text-text-2 italic">{data.reason}</div>}
       {body}
       {err && <div className="text-[12px] text-exp-red">{err}</div>}
-      {result && <div className="text-[12px] text-accent">{result}</div>}
+      {result && <div className="text-[12px] text-good">{result}</div>}
       {!done && !dismissed && (
         <div className="flex gap-2 pt-1">
           <Button size="sm" busy={busy} disabled={action.disabled} icon={<Check size={12} />} onClick={() => run(action.fn)}>{action.label}</Button>
           <Button size="sm" variant="secondary" disabled={busy} icon={<X size={12} />} onClick={() => onDone('dismissed')}>Verwerfen</Button>
         </div>
       )}
-      {done && <div className="text-[12px] text-accent flex items-center gap-1"><Check size={12} /> Übernommen</div>}
+      {done && <div className="text-[12px] text-good flex items-center gap-1"><Check size={12} /> Übernommen</div>}
       {dismissed && <div className="text-[12px] text-text-3">Verworfen</div>}
     </div>
   );
@@ -142,7 +142,7 @@ function SampleList({ samples, more }: { samples: ProposalSample[] | undefined; 
           <span className="order-first sm:order-none basis-full sm:basis-auto sm:flex-1 min-w-0 break-words sm:truncate text-text-2">{s.counterparty || '–'}</span>
           <span className="order-first text-text-3 flex-1 sm:flex-none sm:w-[72px] shrink-0">{fmtDate(s.bu_date)}</span>
           {s.category && <span className="hidden sm:inline text-text-3 truncate max-w-[110px]">{s.category}</span>}
-          <span className={`tabular-nums shrink-0 ${s.direction === 'credit' ? 'text-accent' : 'text-text'}`}>
+          <span className={` shrink-0 ${s.direction === 'credit' ? 'text-good' : 'text-text'}`}>
             {formatEUR(s.direction === 'credit' ? Math.abs(s.amount ?? 0) : -Math.abs(s.amount ?? 0), { sign: true })}
           </span>
         </div>

@@ -38,6 +38,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fontsource-variable/mona-sans": "^5.3.1",
     "@nivo/calendar": "^0.99.0",
     "@nivo/core": "^0.99.0",
     "@nivo/sankey": "^0.99.0",

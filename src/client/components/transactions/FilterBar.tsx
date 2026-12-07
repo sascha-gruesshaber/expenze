@@ -10,8 +10,11 @@ interface FilterBarProps {
   exportHref: string;
 }
 
-const selectCls = 'bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft cursor-pointer transition-colors';
-const inputCls = 'bg-surface border border-border text-text font-body text-[13px] px-3 py-2 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft transition-colors';
+// Eine Höhe für Felder und Knöpfe der Leiste, auch am Handy, wo Felder größere Schrift haben
+const selectCls = 'h-[38px] bg-surface border border-border text-text font-body text-[13px] px-3 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft cursor-pointer transition-colors';
+const inputCls = 'h-[38px] bg-surface border border-border text-text font-body text-[13px] px-3 rounded-xl outline-hidden focus:border-accent focus:ring-1 focus:ring-accent/20 shadow-soft transition-colors';
+const toolCls = 'h-[38px] flex items-center gap-1.5 px-3 rounded-xl text-[13px] border transition-colors cursor-pointer';
+const phoneSelectCls = 'max-sm:order-3 max-sm:mt-2 max-sm:basis-0 max-sm:min-w-0 flex-1 md:flex-none';
 
 /** Debounced Texteingabe, die externe Änderungen (z. B. „Filter zurücksetzen“) übernimmt. */
 export function DebouncedInput({ value, onCommit, ...props }: { value: string; onCommit: (v: string) => void } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
@@ -48,40 +51,47 @@ export function FilterBar({ value, onChange, categories, exportHref }: FilterBar
 
   return (
     <div className="mb-4 space-y-2">
-      <div className="flex gap-2 items-center flex-wrap">
-        <div className="relative w-full md:w-auto md:flex-1 md:max-w-[340px]">
+      {/*
+        Am Handy zwei Zeilen: Suche mit den Knöpfen (nur Symbole), darunter die beiden Auswahlfelder nebeneinander.
+        Die Reihenfolge im Dokument bleibt die der breiten Ansicht; `order` und der Umbruch stellen sie um.
+      */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0 sm:gap-y-2">
+        <div className="relative max-sm:order-1 flex-1 basis-28 min-w-0 sm:flex-none sm:w-full md:w-auto md:flex-1 md:max-w-[340px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-3" />
           <DebouncedInput
             type="search"
             value={value.search}
             onCommit={(v) => onChange({ search: v })}
             placeholder="Empfänger, Zweck, IBAN, Notiz…"
+            aria-label="Buchungen durchsuchen"
             className={`${inputCls} pl-9 w-full`}
           />
         </div>
-        <select value={value.direction} onChange={(e) => onChange({ direction: e.target.value })} className={`${selectCls} flex-1 md:flex-none`}>
+        <span className="sm:hidden order-2 basis-full h-0" aria-hidden="true" />
+        <select value={value.direction} onChange={(e) => onChange({ direction: e.target.value })} aria-label="Richtung" className={`${selectCls} ${phoneSelectCls}`}>
           <option value="">Ein- und Ausgaben</option>
           <option value="credit">Nur Einnahmen</option>
           <option value="debit">Nur Ausgaben</option>
         </select>
-        <select value={value.category} onChange={(e) => onChange({ category: e.target.value })} className={`${selectCls} flex-1 md:flex-none`}>
+        <select value={value.category} onChange={(e) => onChange({ category: e.target.value })} aria-label="Kategorie" className={`${selectCls} ${phoneSelectCls}`}>
           <option value="">Alle Kategorien</option>
           {categories.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
         <button
           onClick={() => setShowAdvanced(s => !s)}
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] border transition-colors ${advancedActive ? 'border-accent/40 text-accent bg-accent/5' : 'border-border text-text-2 bg-surface hover:bg-surface-2'}`}
+          aria-expanded={showAdvanced}
+          className={`max-sm:order-1 ${toolCls} ${advancedActive ? 'border-border-2 text-text bg-surface-2' : 'border-border text-text-2 bg-surface hover:bg-surface-2'}`}
         >
-          <SlidersHorizontal size={14} /> Mehr Filter
+          <SlidersHorizontal size={14} /> <span className="max-sm:sr-only">Mehr Filter</span>
         </button>
         {anyActive && (
-          <button onClick={() => onChange({ ...TX_FILTER_DEFAULTS })} className="flex items-center gap-1 px-2 py-2 text-[12px] text-text-3 hover:text-text-2">
-            <X size={13} /> Zurücksetzen
+          <button onClick={() => onChange({ ...TX_FILTER_DEFAULTS })} className="max-sm:order-1 flex items-center gap-1 px-2 h-[38px] text-[12px] text-text-3 hover:text-text-2 cursor-pointer">
+            <X size={13} /> <span className="max-sm:sr-only">Zurücksetzen</span>
           </button>
         )}
         <a
           href={exportHref}
-          className="ml-auto flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] border border-border text-text-2 bg-surface hover:bg-surface-2"
+          className={`max-sm:order-1 sm:ml-auto ${toolCls} border-border text-text-2 bg-surface hover:bg-surface-2`}
           title="Gefilterte Buchungen als CSV herunterladen"
         >
           <Download size={14} /> CSV
@@ -100,17 +110,18 @@ export function FilterBar({ value, onChange, categories, exportHref }: FilterBar
 
       {showAdvanced && (
         <div className="flex gap-2 items-center flex-wrap">
-          <div className="flex items-center gap-1.5">
+          {/* Am Handy eine eigene Zeile für den Betrag, darunter die beiden Auswahlfelder nebeneinander */}
+          <div className="flex items-center gap-1.5 max-sm:w-full">
             <span className="text-[12px] text-text-3">Betrag</span>
-            <DebouncedInput value={value.min} onCommit={(v) => onChange({ min: v })} inputMode="decimal" placeholder="von €" className={`${inputCls} w-24`} />
+            <DebouncedInput value={value.min} onCommit={(v) => onChange({ min: v })} inputMode="decimal" placeholder="von €" aria-label="Betrag von" className={`${inputCls} w-24 max-sm:flex-1 max-sm:min-w-0`} />
             <span className="text-text-3">–</span>
-            <DebouncedInput value={value.max} onCommit={(v) => onChange({ max: v })} inputMode="decimal" placeholder="bis €" className={`${inputCls} w-24`} />
+            <DebouncedInput value={value.max} onCommit={(v) => onChange({ max: v })} inputMode="decimal" placeholder="bis €" aria-label="Betrag bis" className={`${inputCls} w-24 max-sm:flex-1 max-sm:min-w-0`} />
           </div>
-          <select value={value.source} onChange={(e) => onChange({ source: e.target.value })} className={selectCls} title="Wer hat die Kategorie gesetzt?">
+          <select value={value.source} onChange={(e) => onChange({ source: e.target.value })} className={`${selectCls} max-sm:flex-1 max-sm:basis-0 max-sm:min-w-0`} title="Wer hat die Kategorie gesetzt?">
             <option value="">Kategorie von allen</option>
             {['user', 'ai', 'rule', 'none'].map(k => <option key={k} value={k}>{CATEGORY_SOURCE_LABELS[k]}</option>)}
           </select>
-          <select value={value.transfer} onChange={(e) => onChange({ transfer: e.target.value })} className={selectCls}>
+          <select value={value.transfer} onChange={(e) => onChange({ transfer: e.target.value })} className={`${selectCls} max-sm:flex-1 max-sm:basis-0 max-sm:min-w-0`}>
             <option value="">Mit Umbuchungen</option>
             <option value="exclude">Ohne Umbuchungen</option>
             <option value="only">Nur Umbuchungen</option>

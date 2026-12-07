@@ -20,11 +20,11 @@ function AnalyticsPage() {
         <Suspense fallback={fallback}><CategoryTrendTable /></Suspense>
       </Card>
 
-      <Card title="Ausgaben nach Kategorie" right="Anteil je Kategorie">
+      <Card title="Ausgaben nach Kategorie">
         <Suspense fallback={fallback}><SpendingTreemap /></Suspense>
       </Card>
 
-      <Card title="Ausgaben-Kalender" right="Ausgaben je Tag">
+      <Card title="Ausgaben-Kalender">
         <Suspense fallback={fallback}><SpendingCalendar /></Suspense>
       </Card>
 

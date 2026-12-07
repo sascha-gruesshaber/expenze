@@ -45,7 +45,11 @@ Run `npm run typecheck`, `npm test` and `npm run build` before handing in; CI ru
 - In raw SQL use single quotes for strings, e.g. `strftime('%Y', …)`; double quotes are identifiers in SQLite.
 
 **UI**
-- All user-facing text in German, du-form, short. Terms: „Buchung“ (not Transaktion), „Vorlage“ (not Template/Parser), „Empfänger“ for the counterparty, „Gegenkonto“ only for the own account of a transfer, „festgeschrieben“ for locked categories. Typography: „…“ quotes, `…`, ` – `, `z. B.`, `12 %`. Server error messages that reach the user follow the same rules. Tailwind with the theme tokens from `globals.css` (no dark mode, no raw color classes). Global filters (year, month, account, dateFrom, dateTo) live in URL search params (`src/client/lib/urlState.ts`).
+- All user-facing text in German, du-form, short. Terms: „Buchung“ (not Transaktion), „Vorlage“ (not Template/Parser), „Empfänger“ for the counterparty, „Gegenkonto“ only for the own account of a transfer, „festgeschrieben“ for locked categories. Typography: „…“ quotes, `…`, ` – `, `z. B.`, `12 %`. Server error messages that reach the user follow the same rules. Global filters (year, month, account, dateFrom, dateTo) live in URL search params (`src/client/lib/urlState.ts`).
+- Two themes, „Papier“ (light) and „Tinte“ (dark), both from the tokens in `globals.css`; never use raw color classes or `dark:` variants, a token that works in one theme works in the other. There is no accent hue: `accent` is the theme's text color (primary buttons, selection) with `on-accent` on top. Color belongs to data: `good` for income and success, `exp-red` for errors and overruns, `exp-amber` warnings, `exp-blue` hints, `cat-1`…`cat-7` + `cat-rest` for categories (`lib/categoryColors.ts`). Expense amounts are plain `text-text`, only income is `text-good`.
+- Charts draw on canvas and read `C` from `lib/colors.ts` at render time (`chartColors()`, `nivoTheme()`, …), never module-level color constants. Every component that reads `C` calls `useChartTheme()` (`lib/theme.ts`) so it redraws on a theme change; put the theme into `useMemo` dependencies when colors are computed there.
+- One typeface, Mona Sans: `font-heading` (wide) for headings, `num` (narrow) for amounts. No `tabular-nums` (Mona Sans only has tabular figures with a slashed zero) and no all-caps labels.
+- Phones get the tab bar (`layout/TabBar.tsx`), wider screens the rail (`layout/Rail.tsx`); both read `layout/nav.ts`. `Modal` and `TransactionDrawer` turn into bottom sheets below `sm`. Button rows stay on one line on phones: give `Button` a `short` label (empty = icon only) or hide part of the text with `max-sm:sr-only` instead of letting the row wrap.
 - Fetch calls use `credentials: 'include'`; a 401 redirects to `/login`.
 
 ## Workflow
@@ -53,3 +57,26 @@ Run `npm run typecheck`, `npm test` and `npm run build` before handing in; CI ru
 - Work on a branch, hand in via pull request against `main`; never push to `main`.
 - One PR per batch of related changes; open it only when it is finished and self-reviewed.
 - Environment variables are documented in `README.md` (table) and `.env.template`; add new ones to both.
+
+## Pull requests
+
+Title and description are in English, short and to the point; the UI stays German. The title becomes the commit on `main`, so it says what changes, not how. The description follows this template; drop a section that has nothing to say:
+
+```markdown
+## What
+
+- <what changes for the user and why, 1–5 bullets; no file lists, nothing the diff already shows>
+
+## Screenshots
+
+<only for visible UI changes: the few states that show the change>
+
+## Testing
+
+- <what was run and looked at>
+- <what was not checked>
+```
+
+- Screenshots show demo data only (`npm run demo`), never real bank data; the repo is public. Take them at the size that matters for the change (phone width for phone layouts) and in the theme where it shows.
+- `scripts/pr-screenshots.sh <pr-number> <image>…` stores them on the `pr-assets` branch (never merged) and prints the Markdown to paste. Use a table to put before/after or several phone screens side by side.
+- A later round on the same PR updates the description instead of appending a log of rounds.

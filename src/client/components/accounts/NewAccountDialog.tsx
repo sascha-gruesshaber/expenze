@@ -65,7 +65,7 @@ export function NewAccountDialog({ preset, onClose, onCreated }: {
     <Modal onClose={onClose} size="lg">
       <ModalHeader title="Konto ohne Auszüge anlegen" onClose={onClose}>
         <p className="text-[12px] text-text-3 mt-0.5 leading-snug">
-          Für Konten ohne Auszüge, z. B. Tagesgeld oder Depot. Überweisungen dorthin zählen dann als Sparen, nicht als Ausgabe.
+          Z. B. Tagesgeld oder Depot.
         </p>
       </ModalHeader>
       <ModalBody className="space-y-4">
@@ -78,7 +78,7 @@ export function NewAccountDialog({ preset, onClose, onCreated }: {
         </Field>
 
         <div className="pt-3 border-t border-border space-y-3">
-          <SectionLabel>Woran erkenne ich das Konto in deinen Buchungen?</SectionLabel>
+          <SectionLabel>Erkennung in Buchungen anderer Konten</SectionLabel>
           <Field label="IBAN"><FieldInput value={iban} onChange={setIban} placeholder="DE00 0000 0000 0000 0000 00" /></Field>
           <Field label="Name des Empfängers (wenn die IBAN fehlt)" hint="Genau so, wie er in den Buchungen steht. Mehrere Namen mit Komma trennen.">
             <FieldInput value={names} onChange={setNames} placeholder="z. B. Trade Republic Bank GmbH" />
