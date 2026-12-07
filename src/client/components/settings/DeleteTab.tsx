@@ -6,8 +6,8 @@ import { ConfirmButton } from '../ui/Confirm';
 type ResetKind = 'transactions' | 'accounts' | 'templates';
 
 const RESETS: { kind: ResetKind; title: string; text: string; done: string }[] = [
-  { kind: 'transactions', title: 'Alle Buchungen löschen', text: 'Löscht alle Buchungen und den Import-Verlauf. Konten, Kategorien und Vorlagen bleiben.', done: 'Alle Buchungen gelöscht' },
-  { kind: 'accounts', title: 'Alle Konten löschen', text: 'Löscht alle Konten, Kontogruppen und ihre Buchungen. Kategorien und Vorlagen bleiben.', done: 'Alle Konten gelöscht' },
+  { kind: 'transactions', title: 'Alle Buchungen löschen', text: 'Löscht alle Buchungen, den Import-Verlauf und das Archiv der Auszüge. Konten, Kategorien und Vorlagen bleiben.', done: 'Alle Buchungen gelöscht' },
+  { kind: 'accounts', title: 'Alle Konten löschen', text: 'Löscht alle Konten, Kontogruppen, ihre Buchungen und das Archiv der Auszüge. Kategorien und Vorlagen bleiben.', done: 'Alle Konten gelöscht' },
   { kind: 'templates', title: 'Eigene Vorlagen löschen', text: 'Löscht alle CSV-Vorlagen, eigene und von der KI. Die eingebauten Formate (MT940, CAMT.052) bleiben.', done: 'Eigene Vorlagen gelöscht' },
 ];
 

@@ -1,4 +1,4 @@
-import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, MessageCircle, Settings, Sparkles, PiggyBank } from 'lucide-react';
+import { LayoutDashboard, ArrowLeftRight, Upload, Landmark, Tag, BarChart2, MessageCircle, Settings, Sparkles, PiggyBank, Archive } from 'lucide-react';
 
 /** Navigation der Seitenleiste; die Kopfzeile nimmt daraus den Seitentitel. */
 export const NAV_SECTIONS = [
@@ -19,6 +19,7 @@ export const NAV_SECTIONS = [
       { to: '/categories', icon: Tag, label: 'Kategorien' },
       { to: '/review', icon: Sparkles, label: 'KI-Vorschläge' },
       { to: '/import', icon: Upload, label: 'Import' },
+      { to: '/archive', icon: Archive, label: 'Archiv' },
       { to: '/settings', icon: Settings, label: 'Einstellungen' },
     ],
   },

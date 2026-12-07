@@ -9,6 +9,13 @@ export function parseJson<T>(s: string | null | undefined, fallback: T): T {
 }
 
 /** Heutiges Datum (YYYY-MM-DD) in der Zeitzone des Nutzers, für „Heute weiter mit KI“. */
+/** „2026-02-28“ ja, „2026-02-31“ oder „2026-13-01“ nein: ein Tag, den es im Kalender gibt. */
+export function isRealDay(d: unknown): d is string {
+  if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const t = new Date(`${d}T00:00:00Z`);
+  return !isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+}
+
 export function todayLocal(d = new Date()): string {
   return d.toLocaleDateString('sv-SE', { timeZone: process.env.TZ || 'Europe/Berlin' });
 }

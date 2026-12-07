@@ -5,6 +5,8 @@ import { invalidateTemplateCache } from './parsers/registry.js';
 import { categorizeWithRulesDetailed, computeHash, type DbCategoryRule, type ParsedTransaction, type BankTemplateConfig } from './parsers/types.js';
 import { detectTransfers, promoteImportedVirtualAccounts } from './flows.js';
 import { readPdfForImport, toParsedTransactions, type PdfReadInfo } from './pdfLearning.js';
+import { archiveImport, sha256 } from './archive.js';
+import type { StatementInfo } from './parsers/pdfScript.js';
 import { getSetting } from './settings.js';
 import { normIban, nowIso as now } from './util.js';
 
@@ -48,6 +50,8 @@ export interface StoredPreview {
   generatedConfig?: { config: BankTemplateConfig; bankName: string };
   /** Wie ein PDF gelesen wurde (Skript oder Gegenprüfung durch Modelle) */
   pdfInfo?: PdfReadInfo;
+  /** Überschrift und Zeitraum aus dem Auszug, für das Archiv */
+  statement?: StatementInfo;
 }
 
 // Live-Fortschritt beim Einfügen (nur im Speicher; der Endstand steht in der DB)
@@ -89,6 +93,33 @@ export function disambiguateHashes(transactions: ParsedTransaction[]): void {
   }
 }
 
+/** Die Datei nennt für diese Buchung kein Konto (weder IBAN noch Kontonummer). */
+const noAccount = (tx: ParsedTransaction) => !tx.iban && (!tx.account_number || tx.account_number === 'unknown');
+
+/**
+ * Auf welchen Konten liegen die Buchungen, die als Dubletten erkannt wurden? Konto → Anzahl.
+ * Gleiche Abgrenzung wie in planDuplicates: Ohne Konto in der Datei zählen nur Buchungen derselben Bank.
+ */
+async function accountsOfDuplicates(transactions: ParsedTransaction[], dedupKeys: string[], isDuplicate: boolean[], userId: string): Promise<Map<number, number>> {
+  const scopes = new Map<string | null, Set<string>>();
+  transactions.forEach((tx, i) => {
+    if (!isDuplicate[i] || !dedupKeys[i]) return;
+    const bank = noAccount(tx) ? tx.bank_name || '' : null;
+    if (!scopes.has(bank)) scopes.set(bank, new Set());
+    scopes.get(bank)!.add(dedupKeys[i]);
+  });
+  const votes = new Map<number, number>();
+  for (const [bank, keys] of scopes) {
+    // Für die Mehrheit reicht ein Ausschnitt
+    const rows = await prisma.transaction.findMany({
+      where: { dedup_key: { in: [...keys].slice(0, 500) }, account: bank === null ? { userId } : { userId, bank } },
+      select: { account_id: true },
+    });
+    for (const r of rows) if (r.account_id != null) votes.set(r.account_id, (votes.get(r.account_id) || 0) + 1);
+  }
+  return votes;
+}
+
 /**
  * Bestimmt Duplikate als Multimenge: Kommt ein Schlüssel in der Datei n-mal
  * und in der DB k-mal vor, sind genau min(n, k) Zeilen Duplikate. Zeilen, deren
@@ -101,7 +132,6 @@ export async function planDuplicates(transactions: ParsedTransaction[], userId: 
 
   // Nennt die Datei kein Konto, enthält der Schlüssel keins: Dann zählen nur Buchungen derselben Bank als
   // vorhanden, sonst wäre eine gleich hohe Buchung vom selben Tag bei einer anderen Bank eine „Dublette“.
-  const noAccount = (tx: ParsedTransaction) => !tx.iban && (!tx.account_number || tx.account_number === 'unknown');
   const scopes = new Map<string | null, Set<string>>();
   transactions.forEach((tx, i) => {
     if (!dedupKeys[i]) return;
@@ -246,7 +276,20 @@ async function resolveAccountInMemory(
 
 // ── Job anlegen ──────────────────────────────────────────────────────
 
-export async function enqueueImport(userId: string, file: { buffer: Buffer; originalname: string; size: number }) {
+/**
+ * Der jüngste Import dieser Datei (gleicher SHA-256), egal in welchem Zustand: Auch was verworfen, rückgängig
+ * gemacht wurde oder fehlschlug, soll der automatische Upload nicht von selbst noch einmal einreichen.
+ * Ein rückgängig gemachter Import bleibt dafür als „discarded“ stehen.
+ */
+export function findImportByHash(userId: string, hash: string) {
+  return prisma.importLog.findFirst({ where: { userId, file_hash: hash }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+}
+
+export async function enqueueImport(
+  userId: string,
+  file: { buffer: Buffer; originalname: string; size: number },
+  opts: { hash?: string; source?: string } = {},
+) {
   const job = await prisma.importLog.create({
     data: {
       userId,
@@ -254,6 +297,8 @@ export async function enqueueImport(userId: string, file: { buffer: Buffer; orig
       status: 'queued',
       file_data: new Uint8Array(file.buffer),
       file_size: file.size,
+      file_hash: opts.hash ?? sha256(file.buffer),
+      source: opts.source ?? null,
       created_at: now(),
       updated_at: now(),
     },
@@ -304,6 +349,7 @@ async function parseJob(jobId: number) {
     }
     let parsed: Awaited<ReturnType<typeof parseFile>>;
     let pdfInfo: PdfReadInfo | undefined;
+    let statement: StatementInfo | undefined;
     if (ext === 'pdf') {
       // Freigeschaltetes Skript braucht keine KI; sonst lesen mehrere Modelle gegen (nur mit Zustimmung)
       const once = job.consent_reason === AI_ONCE_REASON || job.consent_reason === AI_ONCE_CONSENT;
@@ -318,6 +364,7 @@ async function parseJob(jobId: number) {
         return;
       }
       pdfInfo = read.info;
+      statement = read.result.statement;
       const bank = read.result.account?.bank || read.info.parser?.name || 'PDF-Import';
       parsed = {
         transactions: toParsedTransactions(read.result, filename, bank),
@@ -346,6 +393,7 @@ async function parseJob(jobId: number) {
       accountInfo,
       generatedConfig,
       pdfInfo,
+      statement,
     };
 
     // Automatisch übernehmen, wenn gewünscht und nichts Auffälliges vorliegt
@@ -403,6 +451,8 @@ async function importJob(jobId: number) {
     });
     const accounts: InMemoryAccount[] = rawAccounts.map(a => ({ ...a }));
     const accountCache = new Map<string, number>();
+    // Wie viele neue Buchungen auf welchem Konto landen (für das Konto des Auszugs im Archiv)
+    const perAccount = new Map<number, number>();
 
     const p = { processed: 0, total: transactions.length };
     progress.set(jobId, p);
@@ -420,6 +470,7 @@ async function importJob(jobId: number) {
         accountId = await resolveAccountInMemory(tx, userId, accounts);
         accountCache.set(accountKey, accountId);
       }
+      perAccount.set(accountId, (perAccount.get(accountId) || 0) + 1);
 
       const { category, matched } = categorizeWithRulesDetailed(tx.description || '', tx.counterparty || '', dbRules, {
         counterparty_iban: tx.counterparty_iban,
@@ -474,6 +525,7 @@ async function importJob(jobId: number) {
       await prisma.transaction.deleteMany({ where: { import_id: jobId } });
       return;
     }
+    const fileHash = job.file_hash ?? (job.file_data ? sha256(Buffer.from(job.file_data)) : null);
     await setJob(jobId, {
       status: 'done',
       imported_at: now(),
@@ -481,10 +533,29 @@ async function importJob(jobId: number) {
       records_skipped: transactions.length - imported,
       duplicates,
       bank: override || job.bank,
-      // Rohdaten nach erfolgreichem Import verwerfen
+      file_hash: fileHash,
+      // Rohdaten nach erfolgreichem Import verwerfen (die Datei geht gleich ins Archiv)
       file_data: null,
       preview_json: null,
     });
+
+    // Originaldatei ins Archiv – erst jetzt, wo der Import abgeschlossen ist: So hält immer ein Import den Eintrag,
+    // und was gleichzeitig rückgängig gemacht oder zurückgesetzt wird, räumt archiveImport selbst wieder ab.
+    // Scheitert das Archivieren, bleibt der Import trotzdem gültig
+    if (job.file_data) {
+      try {
+        // Konto des Auszugs: das mit den meisten Buchungen der Datei, neue wie schon vorhandene (Dubletten)
+        const votes = await accountsOfDuplicates(transactions, dedupKeys, isDuplicate, userId);
+        for (const [id, n] of perAccount) votes.set(id, (votes.get(id) || 0) + n);
+        const docAccount: number | null = [...votes.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        await archiveImport({
+          userId, importId: jobId, filename: job.filename || 'import', data: job.file_data, fileHash,
+          dates: transactions.map(tx => tx.bu_date), statement: preview.statement, accountId: docAccount, imported,
+        });
+      } catch (err) {
+        console.error(`[Import ${jobId}] Archivieren fehlgeschlagen:`, err);
+      }
+    }
 
     await promoteImportedVirtualAccounts(userId);
     await detectTransfers(userId).catch(e => console.error('Transfer-Erkennung fehlgeschlagen:', e));

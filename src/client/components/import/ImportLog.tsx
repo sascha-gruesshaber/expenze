@@ -36,6 +36,7 @@ function ImportLogRow({ entry, isExpanded, onToggle }: { entry: ImportJob; isExp
           <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-none">
             {entry.bank && <BankLogo bank={entry.bank} size={18} />}
             <span className="text-text font-medium truncate">{entry.filename}</span>
+            {entry.source && <span className="text-[11px] text-text-3 shrink-0 whitespace-nowrap" title="Automatisch hochgeladen">per Skript „{entry.source}“</span>}
           </div>
           <div className="text-text-3 text-[12px] shrink-0 basis-full md:basis-auto pl-[30px] md:pl-0 whitespace-nowrap">{fmtDateTime(entry.imported_at)}</div>
           <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-medium bg-accent/8 text-accent shrink-0 ml-[30px] md:ml-0">
@@ -60,7 +61,7 @@ function ImportLogRow({ entry, isExpanded, onToggle }: { entry: ImportJob; isExp
         <span className="shrink-0 mr-2">
           <ConfirmDeleteButton
             title="Import rückgängig machen"
-            message={`Import rückgängig machen und ${entry.records_imported ?? 0} Buchungen löschen?`}
+            message={`Import rückgängig machen und ${entry.records_imported ?? 0} Buchungen löschen? Die Datei geht auch aus dem Archiv.`}
             onConfirm={() => deleteImport.mutateAsync(entry.id)}
           />
         </span>

@@ -26,7 +26,7 @@ export function filterQs(filters: ScopeFilters) {
 
 const TX_DEPENDENT = [
   'summary', 'transactions', 'monthly', 'categories', 'categoryList', 'accounts', 'accountGroups', 'categoryOverview',
-  'insights', 'suggestions', 'suggestionTx', 'rulePreview', 'flows', 'dailySpending',
+  'insights', 'suggestions', 'suggestionTx', 'rulePreview', 'flows', 'dailySpending', 'archive',
 ];
 
 /** Alles neu laden, was von Buchungen abhängt */

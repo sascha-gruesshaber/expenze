@@ -12,6 +12,11 @@ The interface is in German.
 - MT940 and CAMT.052 work out of the box. For a CSV layout it hasn't seen yet, the AI writes a column template once from the first lines of the file; after that that bank's files import without AI.
 - PDF statements are read by several AI models and checked against the statement balance. From these readings expenze learns a parser script per bank; once you unlock it, that bank's PDFs import without AI.
 - Imports run in the background and survive closing the tab or restarting the server. Duplicates are detected per account, so re-importing an overlapping export is safe.
+- Automatic upload: under Einstellungen → Auto-Upload you generate a small script (with its own upload token) that syncs a folder on your computer or NAS with expenze, e.g. once a week: Bash for Linux, macOS and NAS (cron), PowerShell for Windows (Task Scheduler). It uploads only files expenze has not seen; the token can submit files and nothing else.
+
+**Archive**
+- The original file of every finished import is kept in the archive, with its account, the statement period and a title (for PDFs the heading read from the statement, e.g. "Kontoauszug 11/2026").
+- Filter by account, period and text, open a PDF in the browser, download single files or everything in the filter as a ZIP with one folder per account.
 
 **Categories**
 - Rules by keyword, exact text, regex, IBAN or creditor ID, with default rules for common German merchants.
@@ -53,7 +58,7 @@ docker compose up -d
 
 Open <http://localhost:3000> and log in with your e-mail address. Without SMTP settings the login link is printed in the container log (`docker compose logs expenze`).
 
-The database lives in the volume `expenze-data` (`/app/data` in the container). For access from other machines, put a reverse proxy with TLS in front of port 3000 (Caddy, Traefik, nginx) and set `BETTER_AUTH_URL` to exactly the address you open in the browser, e.g. `https://expenze.example.com`; passkeys need HTTPS.
+The database and the archive of original statements (`/app/data/archive`) live in the volume `expenze-data` (`/app/data` in the container); back up that volume. For access from other machines, put a reverse proxy with TLS in front of port 3000 (Caddy, Traefik, nginx) and set `BETTER_AUTH_URL` to exactly the address you open in the browser, e.g. `https://expenze.example.com`; passkeys need HTTPS.
 
 The published image is built for `linux/amd64`. For a Raspberry Pi or another ARM machine, build it on the device (`docker build -t expenze .`) or let GitHub build it in your fork: set the repository variable `DOCKER_PLATFORMS=linux/arm64` (Settings → Secrets and variables → Actions → Variables), and every push to `main` publishes `ghcr.io/<your-account>/expenze:latest`.
 
@@ -102,6 +107,7 @@ All settings are environment variables, read from `.env` (see [.env.template](.e
 | `BETTER_AUTH_URL` | yes in production | Address users open in the browser, e.g. `https://expenze.example.com`; default `http://localhost:5173` |
 | `BETTER_AUTH_TRUSTED_ORIGINS` | no | Further allowed origins, comma-separated |
 | `DATABASE_URL` | no | SQLite file, default `file:./data/banking.db` (Docker: `file:/app/data/banking.db`) |
+| `ARCHIVE_DIR` | no | Folder for the archived original statements, default `archive` next to the database |
 | `PORT` | no | Port in production, default `3000` |
 | `TZ` | no | Time zone for "today", default `Europe/Berlin` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | no | Mail server for login links; without it links are printed to the log |

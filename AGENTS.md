@@ -28,6 +28,8 @@ Run `npm run typecheck`, `npm test` and `npm run build` before handing in; CI ru
 - Every query is scoped to the user. Most tables carry `userId`; transactions are scoped through their account, so raw SQL must `INNER JOIN bank_accounts a ON t.account_id = a.id AND a.userId = ?`. Built-in templates (`is_builtin`) are shared by all users.
 - Never commit real bank data. Test fixtures use made-up names, amounts and invalid IBANs (`DE00 0000 …`). PDF tests mock `extractPdfLayout` and the AI calls.
 - AI calls go through `src/server/aiProvider.ts` (`resolveAiConfig`, `aiComplete`), never `fetch` a provider directly. With OpenRouter, bank data may only go to Zero Data Retention endpoints (`provider.zdr`, `assertZdrModel` in `openrouter.ts`). A key from `AI_API_KEY` is only sent to the installation's own provider/URL.
+- Upload tokens (`/api/upload/*`, mounted before `requireAuth`) may only submit files and ask whether a file hash is known. Never add a route there that returns user data.
+- Original statement files live outside the database in `ARCHIVE_DIR` (`archive.ts`). Whatever deletes imports or a user must also remove the files (`releaseDocument`, `removeArchiveFiles`).
 - Chat tools are read-only or `propose*` (return a proposal, the user confirms via REST). The `runAnalysis` sandbox (QuickJS) is the only place model-written code runs.
 - Rows with `category_locked` are never changed by rules or AI.
 

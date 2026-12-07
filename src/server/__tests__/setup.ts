@@ -1,7 +1,14 @@
 // Set DATABASE_URL before anything else imports prisma
 process.env.DATABASE_URL = 'file:./prisma/test.db';
+// Archivdateien der Tests nicht ins Repo, sondern ins Temp-Verzeichnis
+process.env.ARCHIVE_DIR = join(tmpdir(), `expenze-test-archive-${process.pid}`);
 
-import { vi } from 'vitest';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { rmSync } from 'fs';
+import { afterAll, vi } from 'vitest';
+
+afterAll(() => rmSync(process.env.ARCHIVE_DIR!, { recursive: true, force: true }));
 
 // Anmeldung: immer der Testnutzer
 vi.mock('../authMiddleware.js', () => ({

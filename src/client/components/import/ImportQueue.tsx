@@ -88,6 +88,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
         >
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-medium truncate text-text">{job.filename}</span>
+            {job.source && <span className="text-[11px] text-text-3 shrink-0 whitespace-nowrap" title="Automatisch hochgeladen">per Skript „{job.source}“</span>}
             {job.bank && <BankLogo bank={job.bank} size={20} />}
           </div>
           <div className="text-[11px] text-text-3 mt-0.5">
