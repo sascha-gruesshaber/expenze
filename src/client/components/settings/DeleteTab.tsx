@@ -6,9 +6,9 @@ import { ConfirmButton } from '../ui/Confirm';
 type ResetKind = 'transactions' | 'accounts' | 'templates';
 
 const RESETS: { kind: ResetKind; title: string; text: string; done: string }[] = [
-  { kind: 'transactions', title: 'Alle Buchungen löschen', text: 'Löscht alle Buchungen, den Import-Verlauf und das Archiv der Auszüge. Konten, Kategorien und Vorlagen bleiben.', done: 'Alle Buchungen gelöscht' },
-  { kind: 'accounts', title: 'Alle Konten löschen', text: 'Löscht alle Konten, Kontogruppen, ihre Buchungen und das Archiv der Auszüge. Kategorien und Vorlagen bleiben.', done: 'Alle Konten gelöscht' },
-  { kind: 'templates', title: 'Eigene Vorlagen löschen', text: 'Löscht alle CSV-Vorlagen, eigene und von der KI. Die eingebauten Formate (MT940, CAMT.052) bleiben.', done: 'Eigene Vorlagen gelöscht' },
+  { kind: 'transactions', title: 'Alle Buchungen löschen', text: 'Auch Import-Verlauf und Archiv der Auszüge. Konten, Kategorien und Vorlagen bleiben.', done: 'Alle Buchungen gelöscht' },
+  { kind: 'accounts', title: 'Alle Konten löschen', text: 'Auch Kontogruppen, ihre Buchungen und das Archiv der Auszüge. Kategorien und Vorlagen bleiben.', done: 'Alle Konten gelöscht' },
+  { kind: 'templates', title: 'Eigene Vorlagen löschen', text: 'Alle CSV-Vorlagen, eigene und von der KI. Die eingebauten Formate (MT940, CAMT.052) bleiben.', done: 'Eigene Vorlagen gelöscht' },
 ];
 
 function DeleteAction({ title, text, onConfirm }: { title: string; text: string; onConfirm: () => Promise<unknown> }) {
@@ -19,12 +19,12 @@ function DeleteAction({ title, text, onConfirm }: { title: string; text: string;
         <p className="text-[13px] text-text-2 leading-relaxed">{text}</p>
       </div>
       <ConfirmButton
-        message={<><strong className="text-text">{title}?</strong> {text}</>}
+        message={<><strong className="text-text">{title}?</strong> Das lässt sich nicht rückgängig machen.</>}
         confirmLabel={title}
         onConfirm={onConfirm}
         className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium rounded-lg border border-exp-red/30 text-exp-red hover:bg-exp-red/8 transition-colors cursor-pointer whitespace-nowrap"
       >
-        <Trash2 size={14} /> {title}
+        <Trash2 size={14} /> Löschen
       </ConfirmButton>
     </div>
   );
@@ -49,7 +49,7 @@ export function DeleteTab() {
       ))}
       <DeleteAction
         title="Benutzerkonto löschen"
-        text="Löscht dein Benutzerkonto mit allen Konten, Buchungen, Kategorien und Regeln. Das lässt sich nicht rückgängig machen."
+        text="Mit allen Konten, Buchungen, Kategorien und Regeln."
         onConfirm={() => deleteAccount.mutateAsync().then(() => { window.location.href = '/login'; }, fail)}
       />
     </div>

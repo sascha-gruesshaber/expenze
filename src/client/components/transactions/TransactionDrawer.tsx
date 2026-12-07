@@ -90,7 +90,7 @@ export function TransactionDrawer({ tx, onClose, onFilterCounterparty }: {
   const ownZone = zoneOf(accounts.find(a => a.id === tx.account_id)?.account_type);
   /** Was die Umbuchung bedeutet, aus den Zonen beider Konten */
   const meaning = (() => {
-    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit. Keine Umbuchung? Dann Häkchen raus.';
+    if (!counter) return 'Ohne Gegenkonto zählt die Umbuchung nirgends mit.';
     const other = zoneOf(counter.account_type);
     if (ownZone === other) return `Beide Konten gehören zu „${ZONE_LABELS[other]}“: neutral.`;
     const [from, to] = outgoing ? [ownZone, other] : [other, ownZone];

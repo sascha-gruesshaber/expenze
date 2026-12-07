@@ -52,7 +52,7 @@ function AccountsPage() {
         <EmptyState
           icon={<Landmark size={40} />}
           title="Noch keine Konten"
-          text="Konten entstehen beim ersten Import. Tagesgeld, Depot und andere Konten ohne Auszüge legst du hier selbst an."
+          text="Konten entstehen beim ersten Import."
           action={newAccountButton}
         />
       </div>

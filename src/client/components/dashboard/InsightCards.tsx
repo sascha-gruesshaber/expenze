@@ -79,7 +79,7 @@ export function ReviewCard({ month, running = false, latestDate }: { month?: str
         ) : (
           <div className="rounded-xl border border-dashed border-border p-4 text-center">
             <p className="text-[13px] text-text-3 mb-3">
-              {running ? 'Der Monat läuft noch. Der bisherige Stand in drei Sätzen.' : `${monthLong(month)} in drei Sätzen: was auffällt und ein Tipp.`}
+              {running ? 'Der bisherige Stand in drei Sätzen.' : 'In drei Sätzen: was auffällt und ein Tipp.'}
             </p>
             <Button onClick={() => month && generate.mutate(month)} disabled={!month} busy={generate.isPending} icon={<Sparkles size={14} />}>
               {running ? 'Zwischenstand erstellen' : 'Rückblick erstellen'}

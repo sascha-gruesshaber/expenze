@@ -25,7 +25,7 @@ export function AccountCard({ account, groups }: { account: Account; groups: Acc
               <div className="font-heading font-semibold text-[15px] text-text flex flex-wrap items-center gap-x-2">
                 {account.name}
                 {account.is_virtual && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-exp-blue/10 text-exp-blue text-[10px] font-semibold" title="Ohne Auszüge: Buchungen kommen von deinen anderen Konten">
+                  <span className="px-1.5 py-0.5 rounded-md bg-exp-blue/10 text-exp-blue text-[10px] font-semibold" title="Buchungen kommen von deinen anderen Konten">
                     Ohne Auszüge
                   </span>
                 )}

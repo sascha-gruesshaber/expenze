@@ -122,8 +122,7 @@ function LoginPage() {
             </div>
           ) : (
             <>
-              <h1 className="font-heading font-semibold text-[22px] text-text mb-1">Anmelden</h1>
-              <p className="text-[14px] text-text-2 mb-6">Wir schicken dir einen Anmeldelink.</p>
+              <h1 className="font-heading font-semibold text-[22px] text-text mb-6">Anmelden</h1>
               <form onSubmit={handleSubmit}>
                 <label htmlFor="login-email" className="block text-[12.5px] font-medium text-text-2 mb-1.5">
                   E-Mail-Adresse

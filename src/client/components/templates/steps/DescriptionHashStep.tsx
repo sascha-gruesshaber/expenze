@@ -39,7 +39,6 @@ export default function DescriptionHashStep({ descriptionTemplate, hashFields, h
     <div className="space-y-5">
       <div>
         <FieldLabel>Beschreibung</FieldLabel>
-        <p className="text-[12px] text-text-3 mb-2">Daraus setzt sich die Beschreibung jeder Buchung zusammen.</p>
         <FieldInput
           value={descriptionTemplate}
           onChange={(v) => onUpdate({ descriptionTemplate: v })}
@@ -84,7 +83,6 @@ export default function DescriptionHashStep({ descriptionTemplate, hashFields, h
 
       <div>
         <FieldLabel>Doppelte Buchungen erkennen an</FieldLabel>
-        <p className="text-[12px] text-text-3 mb-2">Stimmen diese Felder überein, gilt eine Buchung als schon vorhanden.</p>
         <div className="flex flex-wrap gap-2">
           {HASH_OPTIONS.map((field) => {
             const selected = hashFields.includes(field);

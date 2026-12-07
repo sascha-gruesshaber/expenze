@@ -3,7 +3,7 @@ import { setThemePref, useTheme, type ThemePref } from '../../lib/theme';
 import { Section } from '../ui/Card';
 
 const CHOICES: { id: ThemePref; label: string; hint: string; icon: typeof Sun }[] = [
-  { id: 'system', label: 'Wie das Gerät', hint: 'Folgt der Einstellung deines Geräts', icon: Monitor },
+  { id: 'system', label: 'Automatisch', hint: 'Wie dein Gerät', icon: Monitor },
   { id: 'light', label: 'Papier', hint: 'Immer hell', icon: Sun },
   { id: 'dark', label: 'Tinte', hint: 'Immer dunkel', icon: Moon },
 ];

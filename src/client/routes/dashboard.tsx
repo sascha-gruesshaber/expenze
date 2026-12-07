@@ -71,7 +71,7 @@ function DashboardPage() {
     return (
       <div className="max-w-lg mx-auto text-center py-20">
         <h2 className="font-heading font-semibold text-[26px] leading-tight text-text mb-3">Willkommen bei expenze</h2>
-        <p className="text-[15px] text-text-2 mb-7">Lade einen Kontoauszug hoch (CSV, MT940, CAMT oder PDF). Danach siehst du hier, wohin dein Geld geht, was fest abgeht und was auffällt.</p>
+        <p className="text-[15px] text-text-2 mb-7">Lade einen Kontoauszug hoch (CSV, MT940, CAMT oder PDF).</p>
         <Link to="/import" className="inline-flex items-center gap-2 h-11 px-5 rounded-xl bg-accent text-on-accent text-[14px] font-semibold hover:bg-accent-2 transition-colors">
           <Upload size={16} /> Kontoauszug importieren
         </Link>
@@ -126,7 +126,7 @@ function DashboardPage() {
       </section>
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-4">
-        <Card title="Einnahmen und Ausgaben" right={`${chartData.length} Monate, ein Klick öffnet die Buchungen`}>
+        <Card title="Einnahmen und Ausgaben" right={`${chartData.length} Monate`}>
           <dl className="flex flex-wrap gap-x-8 gap-y-2 mb-4">
             <Fact small label={`Einnahmen ${periodLabel}`} value={eur0(income)} />
             <Fact small label={`Ausgaben ${periodLabel}`} value={eur0(expenses)} />
@@ -143,7 +143,7 @@ function DashboardPage() {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[repeat(auto-fit,minmax(min(440px,100%),1fr))] gap-4">
-        <Card title="Netto-Cashflow" right="Monatlich und aufgelaufen">
+        <Card title="Netto-Cashflow">
           <CashFlowChart data={chartData} />
         </Card>
         <BalanceCard account={filters.account} />

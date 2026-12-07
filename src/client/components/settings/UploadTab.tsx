@@ -22,8 +22,8 @@ const KINDS: { value: UploadScriptKind; label: string }[] = [
 ];
 
 const KIND_INFO: Record<UploadScriptKind, { folder: string; needs: string }> = {
-  bash: { folder: '~/Kontoauszuege', needs: ' Es braucht bash und curl; beides ist auf Linux, macOS und den meisten NAS schon da.' },
-  powershell: { folder: '~\\Kontoauszuege', needs: ' Es läuft mit der PowerShell, die bei Windows dabei ist.' },
+  bash: { folder: '~/Kontoauszuege', needs: ' Es braucht bash und curl.' },
+  powershell: { folder: '~\\Kontoauszuege', needs: '' },
 };
 
 /** Vorauswahl nach dem Gerät, an dem du gerade sitzt; läuft das Skript woanders, stellst du es um */
@@ -63,7 +63,7 @@ function CreatedPanel({ created, onClose }: { created: CreatedUploadToken; onClo
     <div className="mt-4 border border-accent/30 bg-accent/5 rounded-xl p-4 space-y-3">
       <div className="text-[13px] font-medium text-text">Skript für „{created.token.name}“ ist fertig</div>
       <p className="text-[12px] text-text-2 leading-relaxed">
-        Lade es jetzt herunter: Das Token steht im Skript und wird hier nicht noch einmal angezeigt.
+        Lade es jetzt herunter: Das Token wird nicht noch einmal angezeigt.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button icon={<Download size={14} />} onClick={() => saveTextFile(created.script_name, created.script)}>
@@ -83,7 +83,7 @@ function CreatedPanel({ created, onClose }: { created: CreatedUploadToken; onClo
             <code className={codeCls}>
               schtasks /Create /SC WEEKLY /D MON /ST 07:00 /TN "expenze Upload" /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Skripte\{created.script_name}"
             </code>{' '}
-            Ist der Rechner dann aus, fällt der Lauf aus; der nächste holt alles nach.
+            Verpasste Läufe holt der nächste nach.
           </li>
         </ol>
       ) : (
@@ -133,21 +133,21 @@ export function UploadTab() {
     <div className="space-y-6">
       <Section title="Automatischer Upload">
         <p className="text-[13px] text-text-2 leading-relaxed mb-4 max-w-2xl">
-          Ein kleines Skript gleicht einen Ordner mit expenze ab und lädt neue Kontoauszüge hoch, z. B. einmal pro Woche auf deinem Rechner
-          oder NAS. Du legst die Auszüge nur noch in den Ordner. Was expenze schon kennt, überspringt das Skript; die Dateien bleiben, wo sie sind.
+          Ein Skript auf deinem Rechner oder NAS lädt neue Kontoauszüge aus einem Ordner hoch, z. B. einmal pro Woche.
+          Was expenze schon kennt, überspringt es; die Dateien bleiben, wo sie sind.
         </p>
 
         <form onSubmit={submit} className="space-y-3 max-w-3xl">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-            <Field label="Name" hint="Woran du das Token erkennst.">
+            <Field label="Name">
               <FieldInput value={name} onChange={setName} placeholder="z. B. NAS" maxLength={40} required />
             </Field>
-            <Field label="Das Skript läuft auf" hint="Das Gerät, auf dem der Ordner liegt.">
+            <Field label="Das Skript läuft auf">
               <FieldSelect value={kind} onChange={(v) => setKind(v as UploadScriptKind)} options={KINDS} />
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-start">
-            <Field label="Ordner" hint="Pfad auf diesem Gerät. Unterordner zählen mit.">
+            <Field label="Ordner" hint="Unterordner zählen mit.">
               <FieldInput value={folder} onChange={setFolder} placeholder={KIND_INFO[kind].folder} maxLength={300} />
             </Field>
             <Button type="submit" busy={create.isPending} disabled={!name.trim()} icon={<Terminal size={14} />} className="sm:mt-[23px]">
@@ -159,7 +159,7 @@ export function UploadTab() {
         <Notice tone={local ? 'warn' : 'info'} className="mt-4 max-w-3xl">
           Das Skript erreicht expenze unter <code className={codeCls}>{origin}</code>.
           {local
-            ? ' Diese Adresse gilt nur auf diesem Gerät. Läuft das Skript woanders, öffne expenze über seine Adresse im Netz und erzeuge das Skript dort.'
+            ? ' Die gilt nur auf diesem Gerät. Für ein anderes Gerät öffne expenze über seine Adresse im Netz.'
             : KIND_INFO[kind].needs}
         </Notice>
 
@@ -168,7 +168,7 @@ export function UploadTab() {
 
       <Section title="Upload-Token">
         <p className="text-[13px] text-text-2 mb-4 max-w-2xl">
-          Ein Token kann nur Dateien einreichen. Buchungen, Konten und das Archiv lesen kann es nicht.
+          Ein Token kann nur Dateien einreichen, nichts lesen.
         </p>
         {isLoading ? (
           <Loading inline label="Lade Token…" className="py-4 text-[13px]" />
@@ -204,12 +204,9 @@ export function UploadTab() {
 
       <Section title="Nach dem Upload">
         <p className="text-[13px] text-text-2 leading-relaxed mb-3 max-w-2xl">
-          Hochgeladene Auszüge erscheinen im <Link to="/import" className="text-accent hover:underline">Import</Link> und warten dort auf deine
-          Bestätigung. Dateien in bekanntem Format, die ohne KI gelesen werden, kann expenze direkt übernehmen.
-        </p>
-        <p className="text-[13px] text-text-2 leading-relaxed mb-3 max-w-2xl">
-          Der erste Lauf lädt alles hoch, was im Ordner liegt; schon vorhandene Buchungen erkennt expenze als Dubletten. Jede Datei kommt
-          nur einmal: Was du verwirfst oder rückgängig machst, schickt das Skript nicht noch einmal. Lade es dann von Hand im Import hoch.
+          Hochgeladene Auszüge warten im <Link to="/import" className="text-accent hover:underline">Import</Link> auf deine Bestätigung;
+          schon vorhandene Buchungen überspringt expenze. Jede Datei kommt nur einmal: Was du verwirfst oder rückgängig machst, lädst du
+          von Hand hoch. Dateien in bekanntem Format kann expenze ohne KI direkt übernehmen.
         </p>
         <button
           onClick={() => setAuto.mutate(!auto?.enabled)}

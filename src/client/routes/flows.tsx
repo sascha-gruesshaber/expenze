@@ -175,7 +175,7 @@ function SavingsByMonth({ data }: { data: FlowSummary }) {
         />
       </ChartBox>
       <div className="mt-2 text-[12px] text-text-3">
-        Über null: Geld ging dorthin. Unter null: Geld kam zurück. „Girokonto“ ist, was im Alltag übrig blieb oder fehlte.
+        Unter null kam Geld zurück. „Girokonto“ ist, was im Alltag übrig blieb oder fehlte.
       </div>
     </div>
   );
@@ -281,7 +281,7 @@ function RentalCard({ data }: { data: FlowSummary }) {
         </div>
       </div>
       <div className="mt-3 text-[12px] text-text-3">
-        Der Zuschuss zählt weder als Ausgabe noch als Sparen. Darlehensraten sind noch nicht in Zins (Kosten) und Tilgung (Vermögensaufbau) geteilt.
+        Der Zuschuss zählt weder als Ausgabe noch als Sparen. Darlehensraten sind noch nicht in Zins und Tilgung geteilt.
       </div>
     </Card>
   );
@@ -308,7 +308,7 @@ function FlowsPage() {
         <div className="bg-surface rounded-2xl shadow-card border border-border p-4 md:p-5 flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1 text-[13px] text-text-2">
             {!hasTargets
-              ? 'Noch kein Spar-, Anlage- oder Mietkonto. Leg eins unter „Konten“ an, auch ohne Auszüge.'
+              ? 'Noch kein Spar-, Anlage- oder Mietkonto. Leg eins an, auch ohne Auszüge.'
               : `${openCandidates} ${openCandidates === 1 ? 'Empfänger von Umbuchungen ist' : 'Empfänger von Umbuchungen sind'} noch keinem Konto zugeordnet. Bis dahin zählen diese Buchungen nirgends mit.`}
           </div>
           <Link to="/accounts" search={keepGlobalSearch} className="shrink-0 px-3.5 py-2 rounded-lg text-[13px] font-medium bg-accent text-on-accent hover:bg-accent-2 transition-colors">
@@ -329,19 +329,19 @@ function FlowsPage() {
         />
       </div>
 
-      <Card title="Woher und wohin" right="Einnahmen und Entnahmen → Ausgaben, Sparen, Rest">
+      <Card title="Woher und wohin">
         <FlowSankey data={data} />
         <div className="mt-2 text-[12px] text-text-3">
           Gespart = Einnahmen − Ausgaben{data.rental.net !== 0 ? ' − Zuschuss zur Vermietung' : ''}. Geld vom Sparkonto steht links als Quelle: Wird es ausgegeben, sinkt das Gesparte.
         </div>
       </Card>
 
-      <Card title="Gespart je Monat" right="Wohin das Übriggebliebene floss">
+      <Card title="Gespart je Monat">
         <SavingsByMonth data={data} />
       </Card>
 
       {data.accounts.some(a => a.zone !== 'rental') && (
-        <Card title="Spar- und Anlagekonten" right="Flüsse im Zeitraum und Stand">
+        <Card title="Spar- und Anlagekonten">
           <AccountsTable data={data} />
         </Card>
       )}

@@ -48,8 +48,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
   return (
     <Card title="Sind das eigene Konten?">
       <div className="text-[12px] text-text-3 -mt-3 mb-3">
-        Diese Umbuchungen haben noch kein Gegenkonto und zählen nirgends mit. Ordne sie einem Konto zu, oder mach
-        sie mit „Keine Umbuchung“ wieder zu normalen Buchungen.
+        Diese Umbuchungen haben noch kein Gegenkonto und zählen nirgends mit.
       </div>
 
       {items.length === 0 ? (
@@ -151,7 +150,7 @@ export function CandidateList({ items, ignored, accounts, onCreate }: {
       )}
       {items.length > SHOWN && (
         <div className="pt-2 text-[11px] text-text-3">
-          {items.length - SHOWN === 1 ? '1 weiterer Vorschlag rückt' : `${items.length - SHOWN} weitere Vorschläge rücken`} nach, sobald du oben welche anlegst oder ausblendest.
+          {items.length - SHOWN === 1 ? '1 weiterer Vorschlag folgt.' : `${items.length - SHOWN} weitere Vorschläge folgen.`}
         </div>
       )}
 

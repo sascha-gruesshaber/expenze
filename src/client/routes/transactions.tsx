@@ -170,7 +170,7 @@ function TransactionsPage() {
             <span className="text-text">Ausgaben {formatEUR(head.expenses)}</span>
             <span className={` font-medium ${net >= 0 ? 'text-good' : 'text-exp-red'}`}>Saldo {formatEUR(net, { sign: true })}</span>
             {!!head.transfers && f.transfer !== 'only' && f.transfer !== 'open' && (
-              <span className="text-text-3 text-[12px]" title="Umbuchungen zwischen eigenen Konten zählen nicht als Einnahmen oder Ausgaben">
+              <span className="text-text-3 text-[12px]">
                 davon {head.transfers} Umbuchung{head.transfers === 1 ? '' : 'en'} (nicht in den Summen)
               </span>
             )}
@@ -240,7 +240,7 @@ function TransactionsPage() {
               title="Keine Buchungen gefunden"
               text={activeFilters.length > 0
                 ? <>Aktive Filter: {activeFilters.join(' · ')}{!pageFilterActive && <><br />Zeitraum oder Konto oben ändern.</>}</>
-                : 'Importiere einen Kontoauszug, um loszulegen.'}
+                : 'Importiere einen Kontoauszug.'}
               action={pageFilterActive && <Button onClick={() => setF({ ...TX_FILTER_DEFAULTS, sort: f.sort, order: f.order })}>Filter zurücksetzen</Button>}
               className="py-14"
             />

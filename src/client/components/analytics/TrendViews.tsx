@@ -98,7 +98,7 @@ export function CategoryTrendTable() {
         </table>
       </div>
       <div className="flex items-center justify-between mt-3 text-[12px] text-text-3">
-        <span>„zuletzt“ = letzter Monat ggü. dem Schnitt davor · Klick auf einen Betrag öffnet die Buchungen</span>
+        <span>„zuletzt“ = letzter Monat ggü. dem Schnitt davor</span>
         {data.rows.length > 12 && (
           <button onClick={() => setShowAll(v => !v)} className="hover:text-text">{showAll ? 'weniger' : `alle ${data.rows.length}`}</button>
         )}

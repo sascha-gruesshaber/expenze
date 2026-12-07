@@ -33,7 +33,7 @@ function ImportPage() {
           <div className="flex-1 min-w-[220px]">
             <div className="text-[13px] font-medium text-text">Neue Vorlage bereit: {t.name}</div>
             <div className="text-[12px] text-text-2 mt-0.5">
-              Liest Auszüge dieser Bank so genau wie die KI, aber ohne KI.
+              Liest Auszüge dieser Bank ohne KI.
             </div>
             <div className="mt-1.5"><ProofDots proofs={t.proofs} required={t.proofs_required} /></div>
           </div>
@@ -43,7 +43,7 @@ function ImportPage() {
             busy={activate.isPending}
             icon={<Unlock size={13} />}
             onClick={() => activate.mutate({ id: t.parser_id, action: 'activate' }, {
-              onSuccess: () => toast(`${t.name} freigeschaltet: Auszüge dieser Bank liest jetzt die Vorlage`),
+              onSuccess: () => toast(`${t.name} freigeschaltet`),
               onError: (e) => toastError(e),
             })}
           >

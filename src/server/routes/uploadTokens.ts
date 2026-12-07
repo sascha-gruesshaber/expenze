@@ -23,7 +23,7 @@ router.post('/upload-tokens', async (req, res) => {
   const folder = cleanFolder(req.body?.folder);
   const kind = cleanScriptKind(req.body?.kind);
   if (await prisma.uploadToken.count({ where: { userId: req.userId } }) >= MAX_TOKENS_PER_USER) {
-    throw new HttpError(409, `Mehr als ${MAX_TOKENS_PER_USER} Upload-Token gehen nicht. Lösche eines, das du nicht mehr brauchst.`);
+    throw new HttpError(409, `Höchstens ${MAX_TOKENS_PER_USER} Upload-Token. Lösche eines, das du nicht mehr brauchst.`);
   }
   const { token, token_hash, prefix } = newToken();
   const row = await prisma.uploadToken.create({ data: { userId: req.userId, name, token_hash, prefix, created_at: nowIso() }, select: listSelect });

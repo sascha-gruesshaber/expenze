@@ -35,7 +35,6 @@ export function ImportQueue({ jobs }: { jobs: ImportJob[] }) {
             {running > 0 && <>{running} in Arbeit</>}
             {running > 0 && attention > 0 && ' · '}
             {attention > 0 && <span className="text-exp-blue">{attention} {attention === 1 ? 'wartet' : 'warten'} auf dich</span>}
-            {running === 0 && attention === 0 && 'Läuft im Hintergrund weiter, auch wenn du die Seite verlässt.'}
           </div>
         </div>
         <button
@@ -88,7 +87,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
         >
           <div className="flex items-center gap-2">
             <span className="text-[13px] font-medium truncate text-text">{job.filename}</span>
-            {job.source && <span className="text-[11px] text-text-3 shrink-0 whitespace-nowrap" title="Automatisch hochgeladen">per Skript „{job.source}“</span>}
+            {job.source && <span className="text-[11px] text-text-3 shrink-0 whitespace-nowrap">per Skript „{job.source}“</span>}
             {job.bank && <BankLogo bank={job.bank} size={20} />}
           </div>
           <div className="text-[11px] text-text-3 mt-0.5">
@@ -99,7 +98,7 @@ function JobCard({ job, index, ask, waiting }: { job: ImportJob; index: number; 
             {job.status === 'error' && <span className="text-exp-red">{job.error}</span>}
             {job.status === 'conflict' && <span className="text-exp-amber">Mehrere Vorlagen passen. Welche ist richtig?</span>}
             {job.status === 'ai_consent' && <span className="text-exp-amber">Darf die KI diese Datei lesen?</span>}
-            {job.status === 'template_choice' && <span className="text-accent">{ask ? 'Vorlage erkannt. Wie soll es weitergehen?' : 'Wartet auf deine Entscheidung zur Vorlage (oben)'}</span>}
+            {job.status === 'template_choice' && <span className="text-accent">{ask ? 'Wie soll es weitergehen?' : 'Wartet auf deine Entscheidung zur Vorlage (oben)'}</span>}
             {job.status === 'needs_review' && (
               <span className="text-exp-blue">
                 {(job.total ?? 0) - (job.duplicates ?? 0)} neue Buchungen
@@ -244,7 +243,7 @@ function PreviewPanel({ job }: { job: ImportJob }) {
             {pdfInfo && (
               <div className={`mb-2.5 text-[11px] rounded-lg px-2.5 py-1.5 ${pdfInfo.mode === 'script' ? 'bg-good/10 text-good' : pdfInfo.mode === 'consensus' ? 'bg-exp-blue/8 text-exp-blue' : 'bg-exp-amber/10 text-exp-amber'}`}>
                 {pdfInfo.mode === 'script' && <>Mit Vorlage gelesen ({pdfInfo.parser?.name}, v{pdfInfo.parser?.version}), ohne KI.</>}
-                {pdfInfo.mode === 'consensus' && <>{agreedModels.length} KI-Modelle haben den Auszug unabhängig gelesen und dasselbe Ergebnis ({agreedModels.join(', ')}).</>}
+                {pdfInfo.mode === 'consensus' && <>{agreedModels.length} KI-Modelle kamen unabhängig zum selben Ergebnis ({agreedModels.join(', ')}).</>}
                 {pdfInfo.mode === 'single' && <>Die KI-Modelle sind sich nicht einig. Gezeigt wird das plausibelste Ergebnis, bitte genau prüfen.</>}
                 {pdfInfo.saldo_ok ? ' Saldo stimmt.' : pdfInfo.saldo_message ? ` ${pdfInfo.saldo_message}` : ''}
               </div>
@@ -265,7 +264,7 @@ function PreviewPanel({ job }: { job: ImportJob }) {
 
           {job.saldo_warning && (
             <Notice tone="warn" className="m-3 shrink-0">
-              <div className="font-medium">Saldo stimmt nicht, auch nach zweitem Versuch. Bitte prüfen.</div>
+              <div className="font-medium">Saldo stimmt nicht. Bitte prüfen.</div>
               <div className="mt-0.5 text-text-3">{job.saldo_warning}</div>
             </Notice>
           )}
@@ -315,13 +314,12 @@ function TemplateChoiceCard({ job, waiting }: { job: ImportJob; waiting: number 
         <div className="text-[12px] text-text-2 leading-relaxed">
           <div className="text-[13px] font-medium text-text">Vorlage erkannt: {t.name}</div>
           <div className="mt-1">
-            Die Vorlage hat {t.proofs} Auszüge genau wie die KI gelesen.
-            Mit ihr liest expenze {waiting > 1 ? `die ${waiting} wartenden Auszüge` : 'Auszüge dieser Bank'} ohne KI: schneller, kostenlos, nichts verlässt den Server.
+            Mit ihr liest expenze {waiting > 1 ? `die ${waiting} wartenden Auszüge` : 'Auszüge dieser Bank'} ohne KI, nichts verlässt den Server.
           </div>
           <div className="mt-2"><ProofDots proofs={t.proofs} required={t.proofs_required} /></div>
           <div className="text-text-3 mt-2">
-            Unsicher? Lass noch ein paar Auszüge von der KI lesen, das verbessert die Vorlage.
-            {spotCheckEvery > 0 && ` Jeden ${spotCheckEvery}. Import mit Vorlage prüft die KI ohnehin gegen.`}
+            Mehr Auszüge per KI verbessern die Vorlage.
+            {spotCheckEvery > 0 && ` Jeden ${spotCheckEvery}. Import prüft die KI ohnehin gegen.`}
           </div>
         </div>
       </div>

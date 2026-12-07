@@ -149,7 +149,7 @@ export function RuleForm({ initial, onSubmit, onCancel }: RuleFormProps) {
           {matchField === 'counterparty_iban' || matchField === 'creditor_id'
             ? 'Trifft genau diesen Empfänger, egal wie der Text lautet'
             : matchType === 'regex'
-              ? 'Regulärer Ausdruck: mehrere Begriffe mit | trennen'
+              ? 'Mehrere Begriffe mit | trennen'
               : matchType === 'exact'
               ? 'Ganzer Text muss passen, Groß- und Kleinschreibung egal'
               : 'Stichwort, Groß- und Kleinschreibung egal'}

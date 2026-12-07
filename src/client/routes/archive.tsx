@@ -49,7 +49,7 @@ function ArchivePage() {
           <a
             href={archiveZipHref(query)}
             className="ml-auto flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] border border-border text-text-2 bg-surface hover:bg-surface-2"
-            title="Alle angezeigten Auszüge als ZIP herunterladen, ein Ordner je Konto"
+            title="Ein Ordner je Konto"
           >
             <FileArchive size={14} /> {documents.length === 1 ? '1 Auszug' : `Alle ${documents.length} Auszüge`} als ZIP
           </a>
@@ -72,13 +72,13 @@ function ArchivePage() {
             <EmptyState
               icon={<Archive size={28} strokeWidth={1.5} />}
               title="Kein Auszug zu diesem Filter"
-              text="Ändere oben Zeitraum oder Konto oder die Suche. Ohne Kontoauswahl stehen hier nur die Auszüge der Girokonten."
+              text="Ohne Kontoauswahl stehen hier nur die Auszüge der Girokonten."
             />
           ) : (
             <EmptyState
               icon={<Archive size={28} strokeWidth={1.5} />}
               title="Noch nichts im Archiv"
-              text="Nach jedem abgeschlossenen Import liegt die Originaldatei hier, mit Konto und Zeitraum. Importe von früher sind nicht dabei."
+              text="Hier liegt nach jedem Import die Originaldatei. Importe von früher fehlen."
               action={<Link to="/import" className="text-[13px] text-accent hover:underline">Zum Import</Link>}
             />
           )
@@ -110,7 +110,7 @@ function DocumentRow({ doc }: { doc: ArchiveDocument }) {
       <div className="text-[12px] text-text-2 whitespace-nowrap md:w-[170px] shrink-0">{period(doc)}</div>
       <div className="text-[12px] text-text-3 whitespace-nowrap md:w-[150px] shrink-0 md:text-right">
         {doc.import_id ? (
-          <Link to="/transactions" search={{ import_id: String(doc.import_id), account: 'all' }} className="hover:text-accent hover:underline" title="Die Buchungen aus diesem Auszug anzeigen">
+          <Link to="/transactions" search={{ import_id: String(doc.import_id), account: 'all' }} className="hover:text-accent hover:underline">
             {doc.tx_count === 1 ? '1 Buchung' : `${doc.tx_count} Buchungen`}
           </Link>
         ) : (doc.tx_count === 1 ? '1 Buchung' : `${doc.tx_count} Buchungen`)}

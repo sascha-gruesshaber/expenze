@@ -172,7 +172,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             </div>
             <h2 className="font-heading font-bold text-lg text-text mb-1">Frag deine Finanzen</h2>
             <p className="text-[13px] text-text-3 mb-8 text-center max-w-md">
-              Frag nach Ausgaben, Abos oder Auffälligkeiten. Änderungen schlage ich nur vor, du entscheidest.
+              Änderungen schlage ich nur vor, du entscheidest.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl">
               {SUGGESTIONS.map((s) => (
@@ -213,7 +213,7 @@ function ChatView({ threadId, initialMessages }: { threadId: string; initialMess
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(input); } }}
-            placeholder={noKey ? 'Erst einen KI-Anbieter einrichten (Einstellungen)' : 'Frage zu deinen Finanzen…'}
+            placeholder="Frage zu deinen Finanzen…"
             rows={1}
             className="flex-1 resize-none rounded-xl border border-border bg-surface-2 px-4 py-3 text-[13px] text-text placeholder:text-text-3 focus:outline-hidden focus:border-accent/40 focus:ring-1 focus:ring-accent/20 transition-colors"
             style={{ minHeight: '44px', maxHeight: '120px' }}

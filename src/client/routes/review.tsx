@@ -128,7 +128,6 @@ function ReviewPage() {
             <Button
               onClick={() => refresh.mutate()}
               disabled={!!run?.running || refresh.isPending || noKey}
-              title={noKey ? 'Erst einen KI-Anbieter einrichten' : undefined}
               icon={run?.running ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
               short={run?.running ? `${run.done}/${run.total}` : 'Neue holen'}
             >
@@ -172,7 +171,7 @@ function ReviewPage() {
           ) : (
             <EmptyState
               title="Keine offenen Vorschläge"
-              text={(data?.unsuggested ?? 0) > 0 ? 'Hol dir neue Vorschläge für die übrigen Empfänger.' : 'Du hast alles entschieden.'}
+              text={(data?.unsuggested ?? 0) > 0 ? 'Hol dir neue Vorschläge für die übrigen Empfänger.' : undefined}
             />
           )}
         </div>
@@ -282,7 +281,6 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
         <Button
           variant="secondary"
           onClick={(e) => { e.stopPropagation(); onAct('keep'); }}
-          title="Diese Buchungen gehören wirklich zu „Sonstiges“"
           icon={<CircleSlash size={13} />}
           short="Sonstiges"
           className="max-sm:order-2"
@@ -292,7 +290,7 @@ function SuggestionCard({ s, idx, active, row, categories, onFocus, onChange, on
         <Button
           variant="ghost"
           onClick={(e) => { e.stopPropagation(); onAct('reject'); }}
-          title="Ablehnen und später selbst entscheiden"
+          title="Später selbst entscheiden"
           icon={<X size={14} />}
           short=""
           className="max-sm:order-1"

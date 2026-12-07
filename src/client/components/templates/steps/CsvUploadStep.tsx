@@ -21,8 +21,6 @@ export default function CsvUploadStep({ csvText, onCsvLoaded }: { csvText: strin
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] text-text-2">Lade eine CSV-Datei hoch oder füge den Inhalt ein.</p>
-
       <div
         role="button"
         tabIndex={0}

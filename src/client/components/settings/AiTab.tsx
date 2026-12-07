@@ -27,13 +27,12 @@ export function AiTab() {
 
       <Section title="KI-Modell">
         <p className="text-[13px] text-text-2 mb-4 leading-relaxed">Für Kategorien, Import und Chat.</p>
-        {modelData && !modelData.hasApiKey && <Notice tone="warn" className="mb-4">Richte zuerst oben den KI-Anbieter ein.</Notice>}
         {modelData?.listError && <Notice tone="warn" className="mb-4">Modellliste nicht abrufbar: {modelData.listError}</Notice>}
         <ModelSelect isOpenRouter={isOpenRouter} onBrowse={() => setShowBrowser(true)} />
         {isOpenRouter && (
           <p className="mt-3 text-[11px] text-text-3 leading-relaxed">
             <Shield size={10} className="inline text-accent mr-1" />
-            Schild = Zero Data Retention: Der Anbieter speichert nichts.
+            Schild = Zero Data Retention.
           </p>
         )}
       </Section>
@@ -50,7 +49,7 @@ export function AiTab() {
           <span>
             <span className="flex items-center gap-2 mb-1">
               <Brain size={15} className={allowed ? 'text-accent' : 'text-text-3'} />
-              <span className="text-[13px] text-text font-medium">KI beim Import erlauben</span>
+              <span className="text-[13px] text-text font-medium">Erlauben</span>
             </span>
             <span className="block text-[12px] text-text-3 leading-relaxed">
               PDFs gehen ganz an {providerLabel}, von unbekannten CSV-Formaten nur die ersten Zeilen. Freigeschaltete PDF-Vorlagen brauchen keine KI.
