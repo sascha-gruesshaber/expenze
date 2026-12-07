@@ -57,3 +57,26 @@ Run `npm run typecheck`, `npm test` and `npm run build` before handing in; CI ru
 - Work on a branch, hand in via pull request against `main`; never push to `main`.
 - One PR per batch of related changes; open it only when it is finished and self-reviewed.
 - Environment variables are documented in `README.md` (table) and `.env.template`; add new ones to both.
+
+## Pull requests
+
+Title and description are in English, short and to the point; the UI stays German. The title becomes the commit on `main`, so it says what changes, not how. The description follows this template; drop a section that has nothing to say:
+
+```markdown
+## What
+
+- <what changes for the user and why, 1–5 bullets; no file lists, nothing the diff already shows>
+
+## Screenshots
+
+<only for visible UI changes: the few states that show the change>
+
+## Testing
+
+- <what was run and looked at>
+- <what was not checked>
+```
+
+- Screenshots show demo data only (`npm run demo`), never real bank data; the repo is public. Take them at the size that matters for the change (phone width for phone layouts) and in the theme where it shows.
+- `scripts/pr-screenshots.sh <pr-number> <image>…` stores them on the `pr-assets` branch (never merged) and prints the Markdown to paste. Use a table to put before/after or several phone screens side by side.
+- A later round on the same PR updates the description instead of appending a log of rounds.
