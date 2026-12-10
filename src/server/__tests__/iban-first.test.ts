@@ -379,6 +379,45 @@ describe('KI-Vorschläge: Richtung und Kennung', () => {
     expect(ruleOf('Muster Versicherung AG')).toMatchObject({ match_field: 'creditor_id', pattern: CREDITOR_2, direction: 'debit', recurring: true });
   });
 
+  it('gruppiert Kartenzahlungen über einen Abwickler nach dem Händler und bietet keine Regel auf den Abwickler an', async () => {
+    await seedCategory('Versicherungen');
+    const acc = await seedAccount();
+    const card = (purpose: string, counterparty: string, extra: Parameters<typeof seedTransaction>[1] = {}) =>
+      prisma.transaction.create({ data: {
+        account_id: acc.id, bu_date: extra.bu_date ?? '2025-03-01', amount: 20, direction: 'debit', category: 'Sonstiges', type: 'Kartenzahlung',
+        counterparty, purpose, description: `Kartenzahlung ${purpose}`, creditor_id: extra.creditor_id ?? null, counterparty_iban: extra.counterparty_iban ?? null,
+        hash: `h-${Math.random()}`, dedup_key: `d-${Math.random()}`,
+      } });
+    // Bekannter Abwickler, seine Gläubiger-ID steht bei jedem Händler
+    await card('Gasthof Linde/Musterstadt/DE/0', 'DZ BANK AG', { creditor_id: CREDITOR });
+    await card('Gasthof Linde/Musterstadt/DE/0   02.04.2025 / 12:00', 'DZ BANK AG', { bu_date: '2025-04-02', creditor_id: CREDITOR });
+    await card('Eiscafe Venezia 36 GIR 79500001/MUSTERSTADT/DE', 'Nexi Germany GmbH');
+    await card('', 'Nexi Germany GmbH');
+    // Unbekannter Abwickler: Der Zweck sieht nach Kartenzahlung aus und nennt jemand anderen
+    await card('Buchladen Seite/Musterdorf/DE/0', 'Musterbank Kartenservice');
+    // Der Händler selbst als Empfänger bleibt, wie er ist
+    await card('Blumen Rose/Musterdorf/DE/0', 'Blumen Rose GmbH');
+    await seedTransaction(acc.id, { counterparty: 'Übertrag', description: 'Übertrag auf Konto' });
+
+    const list = await refreshSuggestions();
+    const byName = new Map<string, any>(list.items.map((s: any) => [s.counterparty, s]));
+    expect([...byName.keys()].sort()).toEqual(['Blumen Rose GmbH', 'Buchladen Seite', 'Eiscafe Venezia', 'Gasthof Linde', 'Nexi Germany GmbH', 'Übertrag']);
+    expect(byName.get('Gasthof Linde')).toMatchObject({ tx_count: 2 });
+    expect(byName.get('Gasthof Linde').rule).toMatchObject({ match_field: 'description', match_type: 'keyword', pattern: 'Gasthof Linde', direction: 'debit', recurring: true });
+    expect(byName.get('Eiscafe Venezia').rule).toMatchObject({ match_field: 'description', pattern: 'Eiscafe Venezia', recurring: false });
+    expect(byName.get('Buchladen Seite').rule.pattern).toBe('Buchladen Seite');
+    expect(byName.get('Blumen Rose GmbH').rule).toMatchObject({ match_field: 'counterparty', match_type: 'exact', pattern: 'Blumen Rose GmbH' });
+    // Abwickler ohne Händler im Text und eine Buchungsart als „Empfänger“: Vorschlag ja, Regel nein
+    expect(byName.get('Nexi Germany GmbH').rule.pattern).toBe('');
+    expect(byName.get('Übertrag').rule.pattern).toBe('');
+
+    const res = await api().post(`/api/suggestions/${byName.get('Gasthof Linde').id}/decide`).send({ action: 'accept', create_rule: true });
+    expect(res.body).toMatchObject({ updated: 2, rule_created: true });
+    expect(await prisma.categoryRule.findFirstOrThrow({ where: { userId: USER } })).toMatchObject({ match_field: 'description', pattern: 'Gasthof Linde', direction: 'debit' });
+    // Die anderen Zahlungen über denselben Abwickler bleiben offen
+    expect(await prisma.transaction.count({ where: { category: 'Sonstiges' } })).toBe(5);
+  });
+
   it('legt keine neue Kategorie fürs Sparen an', async () => {
     const acc = await seedAccount();
     await seedTransaction(acc.id, { counterparty: 'Depotbank', amount: 800 });

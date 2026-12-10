@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { prisma } from './prisma.js';
 import { aiJson } from './aiProvider.js';
 import { ensureCategoryExists } from './sqlHelpers.js';
-import { HttpError, isCreditorId, nowIso as now, normIban, validIban } from './util.js';
+import { HttpError, isCreditorId, nameTokens, nowIso as now, normIban, validIban } from './util.js';
 import { nameKey, ownIdentity, ownSide, type OwnIdentity } from './ownAccounts.js';
 
 // ── KI-Kategorievorschläge ──────────────────────────────────────────
@@ -16,6 +16,8 @@ import { nameKey, ownIdentity, ownSide, type OwnIdentity } from './ownAccounts.j
 // Das sind Umbuchungen, keine Frage der Kategorie (siehe ownAccounts.ts). Hat der
 // Nutzer „keine Umbuchung“ festgelegt, gibt es wieder einen Vorschlag, aber keine
 // Regel auf den eigenen Namen.
+// Kartenzahlungen über einen Zahlungsabwickler („DZ BANK AG“, „Nexi“) werden nach
+// dem Händler im Verwendungszweck gruppiert, nicht nach dem Abwickler.
 
 const FALLBACK = 'Sonstiges';
 
@@ -31,8 +33,59 @@ interface OpenTx {
   creditor_id: string | null;
 }
 
-export function groupKeyOf(tx: Pick<OpenTx, 'counterparty' | 'description' | 'direction'>): string {
+/**
+ * Zahlungsabwickler: Unter ihrem Namen laufen Kartenzahlungen bei vielen Händlern, der Händler steht nur im
+ * Verwendungszweck. Name, IBAN und Gläubiger-ID gehören dem Abwickler; eine Regel darauf träfe alle Händler.
+ */
+const PROCESSOR = /^(dz bank|nexi\b|adyen|payone|worldline|concardis|first data|telecash|elavon|evo payments|vr payment|global payments|unzer|computop|mollie)/i;
+/** Verwendungszweck einer Kartenzahlung: „Händler/Ort/Land“ */
+const CARD_PURPOSE = /^[^/]{3,40}\/[^/]{2,30}\/[A-Z]{2}(\/|\s|$)/;
+/** „Empfänger“, der nur die Buchungsart nennt */
+const NOT_A_PAYEE = /^(übertrag|uebertrag|umbuchung|gutschrift|lastschrift|überweisung|ueberweisung|dauerauftrag|kartenzahlung|abschluss|entgelt)$/i;
+
+/**
+ * Nennen zwei Schreibweisen denselben Händler? Das erste Wort ist gleich („DM Drogeriemarkt“ / „DM Fil. 2039“)
+ * oder sie teilen ein längeres Wort („AGIP“ / „AGIP,Kaufbeuren“).
+ */
+function sameMerchant(a: string, b: string): boolean {
+  const first = (s: string) => s.toLowerCase().split(/[^a-z0-9äöüß]+/).filter(Boolean)[0];
+  if (first(a) === first(b)) return true;
+  const words = (s: string) => nameTokens(s).filter(t => t.length >= 4 && t !== 'gmbh');
+  const other = new Set(words(b));
+  return words(a).some(t => other.has(t));
+}
+
+/** Der Händler am Anfang des Verwendungszwecks, ohne Ort, Terminal- und Filialnummern. */
+function merchantInPurpose(purpose: string | null): string | null {
+  const head = (purpose || '').trim().split('/')[0]
+    .replace(/\s{2,}.*$/, '')
+    .replace(/\s+GIR(\s+\d+)?$/i, '')
+    .replace(/(\s+\d+)+$/, '')
+    .replace(/\s+/g, ' ').trim();
+  return /[A-Za-zÄÖÜäöüß]{3}/.test(head) && head.length <= 40 ? head : null;
+}
+
+/**
+ * Läuft die Buchung über einen Zahlungsabwickler, ist der Händler aus dem Verwendungszweck der eigentliche
+ * Empfänger. Abwickler sind die bekannten Namen, außerdem jeder Empfänger ohne IBAN und Gläubiger-ID, dessen
+ * Verwendungszweck wie eine Kartenzahlung aussieht und jemand anderen nennt.
+ */
+export function merchantVia(tx: Pick<OpenTx, 'counterparty' | 'purpose' | 'counterparty_iban' | 'creditor_id'>): string | null {
+  const cp = (tx.counterparty || '').replace(/\s+/g, ' ').trim();
+  const merchant = cp ? merchantInPurpose(tx.purpose) : null;
+  if (!merchant) return null;
+  if (PROCESSOR.test(cp)) return merchant;
+  if (tx.counterparty_iban || tx.creditor_id || !CARD_PURPOSE.test((tx.purpose || '').trim())) return null;
+  return sameMerchant(cp, merchant) ? null : merchant;
+}
+
+/** Name, unter dem die Gruppe einer Buchung läuft: der Händler hinter einem Abwickler, sonst der Empfänger. */
+const payeeOf = (tx: OpenTx) => merchantVia(tx) || tx.counterparty;
+
+export function groupKeyOf(tx: Pick<OpenTx, 'counterparty' | 'description' | 'direction' | 'purpose' | 'counterparty_iban' | 'creditor_id'>): string {
   const dir = tx.direction === 'credit' ? 'in' : 'out';
+  const merchant = merchantVia(tx);
+  if (merchant) return `via:${merchant.toLowerCase()}|${dir}`;
   const cp = (tx.counterparty || '').toLowerCase().replace(/\s+/g, ' ').trim();
   if (cp) return `cp:${cp}|${dir}`;
   const d = (tx.description || '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 30);
@@ -119,6 +172,15 @@ export interface RuleProposal {
 function ruleProposal(txs: OpenTx[], counterparty: string, groupKey: string, owners: Map<string, Set<string>>, own: OwnIdentity): RuleProposal {
   const direction = groupKey.endsWith('|in') ? 'credit' : 'debit';
   const side = direction === 'credit' ? 'Einnahmen' : 'Ausgaben';
+  const none: RuleProposal = { match_field: 'counterparty', match_type: 'exact', pattern: '', direction, label: '', recurring: false };
+  // Über einen Abwickler: Es bleibt nur der Händler im Text, und nur, wenn er in jeder Buchung so steht
+  if (groupKey.startsWith('via:')) {
+    const inText = txs.every(t => (t.description || '').toLowerCase().includes(counterparty.toLowerCase()));
+    if (!inText) return none;
+    return { match_field: 'description', match_type: 'keyword', pattern: counterparty, direction, label: `${side}, Beschreibung enthält „${counterparty}“`, recurring: txs.length > 1 };
+  }
+  // Abwickler ohne erkennbaren Händler: gar keine Regel
+  if (PROCESSOR.test(counterparty.trim())) return none;
   const only = (ids: (string | null)[]) => {
     const set = new Set(ids);
     const id = set.size === 1 ? [...set][0] : null;
@@ -134,8 +196,9 @@ function ruleProposal(txs: OpenTx[], counterparty: string, groupKey: string, own
     const start = (txs[0]?.description || '').trim().slice(0, 30).trim();
     return { match_field: 'description', match_type: 'keyword', pattern: start, direction, label: `${side}, Beschreibung enthält „${start}“`, recurring };
   }
-  // Der eigene Name steht bei Umbuchungen auf jedes eigene Konto: keine Regel (leeres Muster)
-  if (ownSide(own, { counterparty }) === 'name') return { match_field: 'counterparty', match_type: 'exact', pattern: '', direction, label: '', recurring: false };
+  // Der eigene Name steht bei Umbuchungen auf jedes eigene Konto, und eine Buchungsart ist kein Empfänger:
+  // keine Regel (leeres Muster)
+  if (ownSide(own, { counterparty }) === 'name' || NOT_A_PAYEE.test(counterparty.trim())) return none;
   return { match_field: 'counterparty', match_type: 'exact', pattern: counterparty.replace(/\s+/g, ' ').trim(), direction, label: `${side}, Empfänger ist „${counterparty}“`, recurring };
 }
 
@@ -232,12 +295,13 @@ export async function refreshSuggestions(userId: string): Promise<void> {
         const debit = !g.key.endsWith('|in');
         return {
           index: idx,
-          empfaenger: first.counterparty || '(ohne Namen)',
+          empfaenger: payeeOf(first) || '(ohne Namen)',
           richtung: debit ? 'Ausgabe' : 'Einnahme',
           anzahl: g.txs.length,
           betraege: [...new Set(amounts.map(a => a.toFixed(2)))].slice(0, 4).map(a => `${a} €`),
           rhythmus: detectRhythm(g.txs.map(t => t.bu_date)) || undefined,
-          glaeubiger_id: first.creditor_id || undefined,
+          // Über einen Abwickler gehört die Gläubiger-ID dem Abwickler, nicht dem Händler
+          glaeubiger_id: g.key.startsWith('via:') ? undefined : first.creditor_id || undefined,
           verwendungszweck: [...new Set(g.txs.map(t => (t.purpose || t.description || '').slice(0, 90)))].slice(0, 3),
         };
       });
@@ -260,7 +324,7 @@ export async function refreshSuggestions(userId: string): Promise<void> {
         const category = isNew && NOT_A_CATEGORY.test(r.category) ? FALLBACK : r.category.trim();
         const debit = !g.key.endsWith('|in');
         const data = {
-          counterparty: first.counterparty || (first.description || '').slice(0, 40) || 'unbekannt',
+          counterparty: payeeOf(first) || (first.description || '').slice(0, 40) || 'unbekannt',
           direction: debit ? 'debit' : 'credit',
           suggested_category: category,
           is_new_category: category !== FALLBACK && !categories.includes(category),
