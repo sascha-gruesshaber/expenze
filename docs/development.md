@@ -4,7 +4,7 @@ How to run expenze on your machine, fill it with demo data and work on the code.
 
 ## Requirements
 
-- Node.js 24 (the Docker image uses `node:24-slim`; Node 22 works too)
+- Node.js 26 (the Docker image uses `node:26-slim`)
 - npm
 - Build tools for `better-sqlite3` if no prebuilt binary exists for your platform (`python3`, `make`, `g++`)
 
