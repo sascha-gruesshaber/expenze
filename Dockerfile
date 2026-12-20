@@ -1,5 +1,5 @@
 # ── Stage 1: Build ────────────────────────────────────────────────────
-FROM node:24-slim AS builder
+FROM node:26-slim AS builder
 
 RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
 
@@ -18,7 +18,7 @@ COPY . .
 RUN npx vite build && npm prune --omit=dev
 
 # ── Stage 2: Runtime ──────────────────────────────────────────────────
-FROM node:24-slim
+FROM node:26-slim
 
 RUN apt-get update && apt-get install -y openssl && rm -rf /var/lib/apt/lists/*
 
